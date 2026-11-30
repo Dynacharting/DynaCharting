@@ -641,6 +641,20 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1691_instruction_registry PRIVATE dc)
   add_test(NAME dc_enc1691_instruction_registry COMMAND dc_enc1691_instruction_registry)
 
+  # ENC-1709 — ONE VOCABULARY, TWO FRONT-ENDS (manifest-view-plan SPEC §2.1, D8).
+  # Feeds every unit example, the ContextKit anchors and DAG fixtures — plus every
+  # mechanical single-edit mutation of them — to Manifest::load AND
+  # ManifestValidator and asserts identical verdicts and messages; a validator on a
+  # registry missing one unit must disagree (the negative control); and a unit
+  # registered once (the test-only mark.dot@1, and a run-time transform unit) is
+  # recognised by both with no front-end edit.
+  add_executable(dc_enc1709_validator_parity
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1709_validator_parity.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1691_test_unit.cpp"
+  )
+  target_link_libraries(dc_enc1709_validator_parity PRIVATE dc)
+  add_test(NAME dc_enc1709_validator_parity COMMAND dc_enc1709_validator_parity)
+
   # ENC-620a (Epic ENC-620) — Manifest LOAD-TIME VALIDATOR: the four §6.1 anti-
   # nonsense checks run WITHOUT data (ref resolution; column-set + dtype inference
   # via each transform's inferSchema; channel↔scale↔dtype↔pipeline/format matrix;
