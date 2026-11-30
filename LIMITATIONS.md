@@ -1838,7 +1838,9 @@ test PASS, the node block PASS (22 assertions), 5,406,475 B, the four symbols PR
 > correctness SPEC §5 **Q1** consequence below ("D2/D4 hold on nothing a browser user sees") no
 > longer holds for a manifest-path view — it still holds for every recipe. The cost was
 > **+2,372,349 B** of `.wasm` (3,034,126 → 5,406,475), nineteen times this entry's EncodePass floor;
-> **DC-L-1693** says why. Everything below the re-check stamp is the ENC-1112 measurement at
+> **DC-L-1693** says why. One new `strings` trap with it: `LinearScale` is now a literal —
+> `N2dc11LinearScaleE`, the RTTI name of a linked polymorphic class — so a `strings` hit no longer
+> even means "bound" (`dc_engine_host.sections.test.ts` pins it). Everything below the re-check stamp is the ENC-1112 measurement at
 > `d66e500` and is kept as history (§H device 4); the re-check's expected output is updated.
 
 **Claim (ENC-1112, at `d66e500`).** `packages/dc-wasm/wasm/dc_engine_host.wasm` — the artifact `customer-layer` ships —
