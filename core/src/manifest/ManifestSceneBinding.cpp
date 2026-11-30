@@ -6,6 +6,8 @@
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Scene.hpp"
 
+#include <rapidjson/document.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -305,7 +307,11 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   }
 
   r = ensurePaneLayer();
-  if (r.ok() && next->model().layout.declared) r = ensureTransform();  // ENC-1711
+  // ENC-1711 (layout) / ENC-1698 (a follow policy moves the view through the
+  // same base transform): probe the reserved id now, so a squatter is refused
+  // by name at load rather than on the first append.
+  if (r.ok() && (next->model().layout.declared || next->model().follow.declared))
+    r = ensureTransform();
   if (!r.ok()) {
     r.message = "loadManifest: " + r.message;
     return r;
@@ -323,6 +329,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   columns_.clear();
   rows_.clear();
   hasXWindow_ = false;
+  viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   return wire(*manifest_);
 }
 
@@ -441,6 +448,7 @@ ManifestResult ManifestSceneBinding::ingestColumns(
 
   // 4) Append, rebuild, and on a (structural, so unexpected) build failure roll
   //    the bytes back off so the view stays what it was.
+  const ViewInputState viewBefore = manifest_->viewInput();  // ENC-1698
   std::vector<std::pair<Id, std::size_t>> before;
   for (auto& [id, bytes] : staged) {
     auto& dst = columns_[id];
@@ -460,6 +468,7 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     auto fresh = std::make_unique<Manifest>();
     if (fresh->load(json_).ok()) {
       if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
+      fresh->setViewInput(viewBefore);  // ENC-1698: keep the user's pan / zoom
       manifest_ = std::move(fresh);
     }
     if (!rebuild().ok()) unwireMarks();
@@ -695,6 +704,92 @@ ManifestResult ManifestSceneBinding::clearVisibleXWindow() {
   hasXWindow_ = false;
   manifest_->clearVisibleXWindow();
   return refitOnly();
+}
+
+// ===========================================================================
+// viewport input (ENC-1698)
+// ===========================================================================
+ManifestResult ManifestSceneBinding::setViewportInput(const ViewportInput& in) {
+  if (auto f = refuseInFrame("setViewportInput"); !f.ok()) return f;
+  if (!manifest_) {
+    return fail(ManifestStatus::MissingSection,
+                "setViewportInput: no manifest is loaded (call loadManifest first)");
+  }
+  // Validate + record, then refresh the window so the next input starts from
+  // where this one left the view.
+  const ViewInputState before = manifest_->viewInput();
+  if (ManifestResult r = manifest_->viewportInput(in); !r.ok()) return r;
+  ManifestResult r = refitOnly();
+  if (!r.ok()) manifest_->setViewInput(before);
+  return r;
+}
+
+ManifestResult ManifestSceneBinding::setViewportInput(const std::string& json) {
+  rapidjson::Document d;
+  d.Parse(json.c_str());
+  if (d.HasParseError() || !d.IsObject()) {
+    return fail(ManifestStatus::BadJson,
+                "setViewportInput: expected a JSON object {op, ...}");
+  }
+  auto op = d.FindMember("op");
+  if (op == d.MemberEnd() || !op->value.IsString()) {
+    return fail(ManifestStatus::MissingSection,
+                "setViewportInput: missing 'op' (\"pan\", \"zoom\" or \"reset\")");
+  }
+  const std::string name = op->value.GetString();
+  ViewportInput in;
+  std::vector<std::string> allowed;  // the op's params, besides `op`
+  std::vector<std::string> required;
+  if (name == "pan") {
+    in.op = ViewportInput::Op::Pan;
+    allowed = required = {"dx"};
+  } else if (name == "zoom") {
+    in.op = ViewportInput::Op::Zoom;
+    allowed = {"factor", "anchor"};
+    required = {"factor"};
+  } else if (name == "reset") {
+    in.op = ViewportInput::Op::Reset;
+  } else {
+    return fail(ManifestStatus::UnknownInstruction,
+                "setViewportInput: unknown op '" + name +
+                    "' (expected \"pan\", \"zoom\" or \"reset\")");
+  }
+  for (auto it = d.MemberBegin(); it != d.MemberEnd(); ++it) {
+    const std::string key = it->name.GetString();
+    if (key == "op") continue;
+    if (std::find(allowed.begin(), allowed.end(), key) == allowed.end()) {
+      return fail(ManifestStatus::UnknownParam,
+                  "setViewportInput: " + name + " takes no param '" + key + "'");
+    }
+    if (!it->value.IsNumber()) {
+      return fail(ManifestStatus::BadParam,
+                  "setViewportInput: " + name + " param '" + key + "' must be a number");
+    }
+    const double v = it->value.GetDouble();
+    if (key == "dx") in.dx = v;
+    else if (key == "factor") in.factor = v;
+    else if (key == "anchor") in.anchor = v;
+  }
+  for (const auto& key : required) {
+    if (!d.HasMember(key.c_str())) {
+      return fail(ManifestStatus::MissingSection,
+                  "setViewportInput: " + name + " needs param '" + key + "'");
+    }
+  }
+  return setViewportInput(in);
+}
+
+std::string ManifestSceneBinding::viewportJson() const {
+  if (!manifest_) return R"({"loaded":false})";
+  const ViewState& v = manifest_->view();
+  std::string out = R"({"loaded":true,"xScale":")" + v.xScaleId + R"(","active":)" +
+                    (v.active ? "true" : "false") + R"(,"following":)" +
+                    (v.following ? "true" : "false") + R"(,"x0":)" + num(v.x0) +
+                    R"(,"x1":)" + num(v.x1) + R"(,"extent":)";
+  out += v.hasExtent ? "[" + num(v.extentLo) + "," + num(v.extentHi) + "]" : "null";
+  out += R"(,"transform":{"sx":)" + num(v.transform.sx) + R"(,"tx":)" +
+         num(v.transform.tx) + "}}";
+  return out;
 }
 
 Id ManifestSceneBinding::fitTransformId(const std::string& scaleId) const {
