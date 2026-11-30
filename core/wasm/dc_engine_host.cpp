@@ -700,13 +700,46 @@ public:
     for (unsigned i = 0; i < n; ++i) {
       dc::ManifestSceneBinding::ColumnValues c;
       c.name = keys[i].as<std::string>();
-      c.values = emscripten::convertJSArrayToNumberVector<double>(columns[c.name]);
+      emscripten::val v = columns[c.name];
+      // Only a numeric typed array or an array of numbers. convertJSArrayTo-
+      // NumberVector would otherwise coerce: a string becomes one row per
+      // character, null becomes 0, "x" becomes NaN, and a BigInt64Array throws a
+      // JS TypeError instead of returning { ok:false }.
+      std::string bad = checkNumericColumn(v);
+      if (!bad.empty()) {
+        DcControlResult out;
+        out.ok = false;
+        out.error = "BadParam: ingestColumns: column '" + c.name + "' " + bad;
+        return out;
+      }
+      c.values = emscripten::convertJSArrayToNumberVector<double>(v);
       cols.push_back(std::move(c));
     }
     return toControlResult(manifest_.ingestColumns(sourceId, cols));
   }
 
 private:
+  // "" when `v` is a numeric typed array (not BigInt) or an Array whose every
+  // element is a JS number; otherwise why it is not.
+  static std::string checkNumericColumn(const emscripten::val& v) {
+    using emscripten::val;
+    if (val::global("ArrayBuffer").call<bool>("isView", v)) {
+      const std::string ctor = v["constructor"]["name"].as<std::string>();
+      if (ctor == "BigInt64Array" || ctor == "BigUint64Array")
+        return "is a " + ctor + "; pass numbers (epoch-ms timestamps are exact to 2^53)";
+      if (ctor == "DataView") return "is a DataView; pass a typed array or an array";
+      return "";
+    }
+    if (!val::global("Array").call<bool>("isArray", v))
+      return "must be a typed array or an array of numbers";
+    const unsigned len = v["length"].as<unsigned>();
+    for (unsigned i = 0; i < len; ++i) {
+      if (v[i].typeOf().as<std::string>() != "number")
+        return "row " + std::to_string(i) + " is not a number";
+    }
+    return "";
+  }
+
   static DcControlResult toControlResult(const dc::ManifestResult& r) {
     DcControlResult out;
     out.ok = r.ok();

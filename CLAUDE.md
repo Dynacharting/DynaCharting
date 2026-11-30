@@ -180,7 +180,7 @@ C++ `dc::*Recipe` family, `serializeScene`, `serializeChartState` and
 `DChartFileIO` are **not in the artifact a browser loads**. The manifest layer
 **is** (ENC-1693: `manifestCatalogue` / `loadManifest` / `ingestColumns`, over
 `dc::ManifestSceneBinding`), which brought `dc::EncodePass`, `dc::LinearScale`,
-`dc::TableStore` and the transform units in with it — at **+2.37 MB** of wasm,
+`dc::TableStore` and the transform units in with it — at **+2.40 MB** of wasm,
 LIMITATIONS.md DC-L-1693. Exposing recipes is ENC-990; ENC-989 provisioned the
 toolchain and did not by itself change what the module contains.
 

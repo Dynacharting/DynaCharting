@@ -154,9 +154,11 @@ export interface DcEngineHostInstance {
   loadManifest(json: string): { ok: boolean; error: string };
   /**
    * Append rows to the loaded manifest's data source `sourceId` (ENC-1693).
-   * `columns` names EVERY declared column of the source, all the same length;
-   * `timestamp` values are integral epoch-ms. The view is recompiled into the
-   * scene `render()` draws.
+   * `columns` names EVERY declared column of the source, all the same length,
+   * each a numeric typed array (not BigInt) or an array of numbers; `timestamp`
+   * values are integral epoch-ms, `f32` values finite. The view is recompiled
+   * into the scene `render()` draws. Refused while a beginFrame is open.
+   * LIMITATIONS.md DC-L-1693.
    */
   ingestColumns(
     sourceId: string,

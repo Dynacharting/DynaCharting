@@ -263,6 +263,68 @@ int main() {
           "clear: every binding-owned object removed");
   }
 
+  // 6) review findings (ENC-1693): each was reproduced before the fix.
+  {
+    Host h;
+    check(h.mb.load(kCandleSma).ok(), "review: load");
+    // (a) NaN / out-of-range f32 refused — NaN would poison the auto-domain.
+    {
+      Cols c = ohlc(2, 1700000000000.0);
+      c[1].values[0] = std::nan("");
+      auto r = h.mb.ingestColumns("ohlc", c);
+      check(!r.ok() && r.message.find("not a finite f32") != std::string::npos &&
+                h.mb.rowCount("ohlc") == 0,
+            "review: NaN f32 refused, nothing appended");
+      c[1].values[0] = 1e40;
+      r = h.mb.ingestColumns("ohlc", c);
+      check(!r.ok() && h.mb.rowCount("ohlc") == 0, "review: 1e40 f32 refused");
+    }
+    // (b) the control path deletes the manifest pane: the next ingest recreates it.
+    check(h.mb.ingestColumns("ohlc", ohlc(5, 1700000000000.0)).ok(), "review: ingest 5 rows");
+    const std::string del =
+        R"({"cmd":"delete","id":)" + std::to_string(h.mb.paneId()) + "}";
+    check(h.cp.applyJsonText(del).ok && !h.scene.getPane(h.mb.paneId()),
+          "review: control path deleted the manifest pane");
+    auto r = h.mb.ingestColumns("ohlc", ohlc(2, 1700000000000.0 + 5 * 60000.0));
+    if (!r.ok()) std::printf("    after pane delete -> %s\n", r.message.c_str());
+    check(r.ok() && h.scene.getPane(h.mb.paneId()) && h.scene.getLayer(h.mb.layerId()) &&
+              h.mb.drawItemIds().size() == 2 && sceneMatchesCompile(h),
+          "review: binding recovers — pane/layer recreated, marks rewired");
+    // (c) an open beginFrame transaction is refused, not joined.
+    check(h.cp.applyJsonText(R"({"cmd":"beginFrame"})").ok, "review: beginFrame");
+    r = h.mb.ingestColumns("ohlc", ohlc(1, 1800000000000.0));
+    check(!r.ok() && r.message.find("beginFrame") != std::string::npos &&
+              h.mb.rowCount("ohlc") == 7,
+          "review: ingest inside an open frame refused by name");
+    r = h.mb.load(kPoints);
+    check(!r.ok() && r.message.find("beginFrame") != std::string::npos,
+          "review: load inside an open frame refused by name");
+    check(h.cp.applyJsonText(R"({"cmd":"commitFrame"})").ok, "review: commitFrame");
+    check(h.mb.ingestColumns("ohlc", ohlc(1, 1800000000000.0)).ok() &&
+              h.mb.rowCount("ohlc") == 8,
+          "review: after commitFrame the ingest goes through");
+    // (d) an i32 column bound to a channel can never be read: refused at load.
+    r = h.mb.load(R"({"version":"dc-manifest/1",
+      "data":{"sources":[{"id":"s","columns":{"x":{"dtype":"f32"},"y":{"dtype":"i32"}}}]},
+      "scales":[{"id":"sx","type":"linear","domain":[0,1],"range":"width"}],
+      "marks":[{"id":"dots","type":"point","from":"s","pipeline":"points@1",
+        "encoding":{"x":{"scale":"sx","field":"x"},"y":{"field":"y"}}}]})");
+    if (r.ok() || r.message.find("i32 column 'y'") == std::string::npos)
+      std::printf("    i32 channel -> %s\n", r.message.c_str());
+    check(!r.ok() && r.message.find("i32 column 'y'") != std::string::npos &&
+              h.mb.rowCount("ohlc") == 8,
+          "review: i32 channel refused at load by name; previous view kept");
+    r = h.mb.load(R"({"version":"dc-manifest/1",
+      "data":{"sources":[{"id":"s","columns":{"x":{"dtype":"f32"},"y":{"dtype":"i32"}}}]},
+      "scales":[{"id":"sy","type":"linear","domainFrom":{"data":"s","field":"y"},"range":"height"}],
+      "marks":[{"id":"dots","type":"point","from":"s","pipeline":"points@1",
+        "encoding":{"x":{"field":"x"},"y":{"field":"x","scale":"sy"}}}]})");
+    if (r.ok() || r.message.find("auto-domains over i32") == std::string::npos)
+      std::printf("    i32 domain -> %s\n", r.message.c_str());
+    check(!r.ok() && r.message.find("auto-domains over i32") != std::string::npos,
+          "review: auto-domain over an i32 column refused at load by name");
+  }
+
   // 5c) a control-path object holding a reserved id is refused, by name
   {
     Host h;

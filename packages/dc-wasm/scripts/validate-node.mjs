@@ -347,6 +347,27 @@ assert(!missing.ok && /'high' is missing/.test(missing.error), `a missing column
 const unknownSrc = host.ingestColumns("nope", cols);
 assert(!unknownSrc.ok && /'nope'/.test(unknownSrc.error), `an unknown source is refused by name (${unknownSrc.error})`);
 
+// The JS boundary refuses what convertJSArrayToNumberVector would coerce
+// (ENC-1693 review): a string (one row per character), a non-number element,
+// a BigInt64Array (a TypeError, not { ok:false }), a scalar.
+const withCol = (name, v) => ({ ...cols, [name]: v });
+const asStr = host.ingestColumns("ohlc", withCol("open", "12345678901234567890"));
+assert(!asStr.ok && /'open' must be/.test(asStr.error), `a string column is refused (${asStr.error})`);
+const nullEl = host.ingestColumns("ohlc", withCol("open", [...cols.open].map((x, i) => (i === 3 ? null : x))));
+assert(!nullEl.ok && /row 3 is not a number/.test(nullEl.error), `a null element is refused by row (${nullEl.error})`);
+let bigintRes;
+try {
+  bigintRes = host.ingestColumns("ohlc", withCol("t", BigInt64Array.from(cols.t.map(BigInt))));
+} catch (e) {
+  bigintRes = { ok: false, error: `THREW ${e}` };
+}
+assert(!bigintRes.ok && /BigInt64Array/.test(bigintRes.error) && !/THREW/.test(bigintRes.error), `a BigInt64Array is refused, not thrown (${bigintRes.error})`);
+const scalar = host.ingestColumns("ohlc", withCol("close", 5));
+assert(!scalar.ok && /'close' must be/.test(scalar.error), `a scalar column is refused (${scalar.error})`);
+const nanRow = host.ingestColumns("ohlc", withCol("high", Float32Array.from(cols.high, (x, i) => (i === 0 ? NaN : x))));
+assert(!nanRow.ok && /not a finite f32/.test(nanRow.error), `a NaN f32 is refused (${nanRow.error})`);
+assert(host.drawItemCount() === controlDrawItems, "none of the refusals created a draw item");
+
 const ing = host.ingestColumns("ohlc", cols);
 assert(ing.ok, `ingestColumns(ohlc, ${N} rows) ok${ing.ok ? "" : ` — ${ing.error}`}`);
 const manifestDrawItems = host.drawItemCount() - controlDrawItems;

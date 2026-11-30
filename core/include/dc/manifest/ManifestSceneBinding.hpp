@@ -78,15 +78,22 @@ class ManifestSceneBinding {
   // fails here, not on the first ingest), and replace the current view with it.
   // Over empty columns no mark has vertices, so no draw item exists until the
   // first ingest gives a mark rows (bindDrawItem refuses a 0-vertex geometry).
+  // A channel or auto-domain over an i32 column is refused here too: the
+  // encode pass and the scales read only f32/timestamp, so it could never draw.
   // On failure the previous view, its data and its scene objects are untouched.
   ManifestResult load(const std::string& jsonText);
 
   // Append rows to source `sourceId`. Every declared column of the source must
   // be given, no undeclared one may be, and all must have the same length.
   // Values are checked against the column dtype before any byte is appended:
-  // i32 / timestamp must be integral and in range; `cat` and `list` columns are
-  // refused (no dictionary / offsets path yet — LIMITATIONS.md DC-L-1693).
-  // Then the view is rebuilt and the scene objects replaced.
+  // f32 must be finite and in float range; i32 / timestamp must be integral and
+  // in range; `cat` and `list` columns are refused (no dictionary / offsets
+  // path yet — LIMITATIONS.md DC-L-1693). Then the view is rebuilt and the
+  // scene objects replaced — so the manifest owns its draw items' style: a
+  // control-path edit to one is overwritten by the next ingest.
+  //
+  // Both load() and ingestColumns() refuse while a beginFrame transaction is
+  // open: they edit the active scene and must not join the caller's frame.
   ManifestResult ingestColumns(const std::string& sourceId,
                                const std::vector<ColumnValues>& columns);
 
@@ -111,6 +118,9 @@ class ManifestSceneBinding {
 
   ManifestResult rebuild();
   ManifestResult wire(const Manifest& m);
+  ManifestResult ensurePaneLayer();
+  ManifestResult checkReadableColumns(const Manifest& m) const;
+  ManifestResult refuseInFrame(const char* who) const;
   void unwireMarks();
   bool command(const std::string& json, std::string* err);
 
@@ -120,6 +130,7 @@ class ManifestSceneBinding {
   Id idBase_;
 
   std::unique_ptr<Manifest> manifest_;
+  std::string json_;  // the loaded manifest's text (an ingest rollback re-loads it)
   // Column bytes keyed by the manifest's column buffer id.
   std::unordered_map<Id, std::vector<std::uint8_t>> columns_;
   std::unordered_map<std::string, Rows> rows_;  // per source id
