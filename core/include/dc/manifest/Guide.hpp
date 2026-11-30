@@ -65,11 +65,16 @@ struct GuideOutput {
   double lineWidthPx{1.0};      // layout px
   std::vector<GuideText> texts;
   Rgba textColor{0.8f, 0.8f, 0.85f, 1.0f};
+  // Things the author should know (a label that did not fit its gutter and was
+  // dropped, a scale with no domain yet). The binding publishes them.
+  std::vector<std::string> warnings;
 };
 
-// Measures a run: its advance width in canvas clip units at `fontPx` (layout
-// px). Returns false when no font is loaded (nothing can be measured or drawn).
-using GuideMeasure = std::function<bool(const std::string& text, double fontPx, double& width)>;
+// Measures a run's drawn box (the union of its glyph quads) in canvas clip units
+// at `fontPx` (layout px). Returns false when no font is loaded, or the run has
+// no drawable glyph — then nothing can be measured or drawn.
+using GuideMeasure =
+    std::function<bool(const std::string& text, double fontPx, double& width, double& height)>;
 
 struct GuideContext {
   const Manifest& manifest;
