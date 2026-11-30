@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <set>
 #include <unordered_set>
 
 namespace dc {
@@ -372,6 +373,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   json_ = jsonText;
   columns_.clear();
   rows_.clear();
+  bucketIndex_.clear();  // ENC-1721
   hasXWindow_ = false;
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   return sync(*manifest_);
@@ -398,6 +400,14 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     return fail(ManifestStatus::TransformNotExecuted,
                 "ingestColumns: '" + sourceId + "' is the output of transform '" +
                     table->producer + "', not a declared source");
+  }
+  if (table->consume == ManifestModel::Source::Consume::LatestPerBucket) {
+    // ENC-1721: columnar rows would bypass the consume rule (a repeated bucket
+    // would append, and its first row would then never be rewritten again).
+    return fail(ManifestStatus::BadParam,
+                "ingestColumns: '" + sourceId +
+                    "' is a source.stream@1 with consume 'latestPerBucket'; its records "
+                    "arrive through ingestFrame, which applies the consume rule");
   }
 
   // 1) Every given column is declared, once.
@@ -537,6 +547,38 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
   }
   if (merge) return mergeAppend(staged);
   std::vector<std::pair<Id, std::size_t>> before;
+  // ENC-1721: latestPerBucket rewrites of held rows, applied BEFORE the appends
+  // (they address rows that existed before this call). The old bytes are kept,
+  // in order, so a failure restores them in reverse.
+  struct Undo {
+    Id bufferId;
+    std::size_t offset;
+    std::uint8_t bytes[4];
+  };
+  std::vector<Undo> undo;
+  for (auto& s : staged) {
+    for (const auto& w : s.rewrites) {
+      auto& dst = columns_[w.bufferId];
+      Undo u{w.bufferId, w.offset, {}};
+      std::memcpy(u.bytes, dst.data() + w.offset, 4);
+      std::memcpy(dst.data() + w.offset, w.bytes, 4);
+      undo.push_back(u);
+    }
+  }
+  // Some held row's bytes actually changed, judged on the NET result (a cell
+  // written A -> B -> A in one call is not a change).
+  // Only a cell's FIRST undo entry holds its original bytes.
+  bool rewrote = false;
+  {
+    std::set<std::pair<Id, std::size_t>> seen;
+    for (const Undo& u : undo) {
+      if (!seen.insert({u.bufferId, u.offset}).second) continue;
+      if (std::memcmp(columns_[u.bufferId].data() + u.offset, u.bytes, 4) != 0) {
+        rewrote = true;
+        break;
+      }
+    }
+  }
   for (auto& s : staged) {
     for (auto& [id, bytes] : s.columns) {
       auto& dst = columns_[id];
@@ -546,17 +588,49 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
     rows_[s.sourceId].count += s.rows;
   }
 
+  // ENC-1721: a rewritten row invalidates every running O(Δ) fold (the scales'
+  // auto-domains, the lifetime fits, the discovered extent all only ever widen)
+  // and every packed vertex of that row. Fold from row 0 on a fresh load of the
+  // same manifest — the rollback below does exactly this — and repack. The
+  // result is what one full build over the rewritten columns draws. The old
+  // manifest is kept until the rebuild is known to have written something, so
+  // a refusal before any write leaves the view exactly as it was. A rewrite
+  // that changes no byte (a replay of a bucket already held, unchanged) is not
+  // a rewrite and costs nothing extra. LIMITATIONS.md DC-L-1721.
+  std::unique_ptr<Manifest> prev;
+  if (rewrote) {
+    auto fresh = std::make_unique<Manifest>();
+    if (fresh->load(json_).ok()) {
+      if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
+      fresh->setViewInput(viewBefore);
+      prev = std::move(manifest_);
+      manifest_ = std::move(fresh);
+    } else {
+      manifest_->resetIncremental();  // unreachable (json_ loaded before)
+    }
+  }
+
   ManifestResult r = rebuild();
   if (!r.ok()) {
     // Reverse order: a column staged twice (two frames for one source are
     // merged before staging, so this is defensive) unwinds to its first size.
     for (auto it = before.rbegin(); it != before.rend(); ++it)
       columns_[it->first].resize(it->second);
+    for (auto it = undo.rbegin(); it != undo.rend(); ++it)
+      std::memcpy(columns_[it->bufferId].data() + it->offset, it->bytes, 4);
     for (auto& s : staged) rows_[s.sourceId].count -= s.rows;
     // ENC-1710: refused by reconcile() before any scale folded or any byte was
     // written — the view is still the previous one, so leave it be (a re-load
     // and rebuild would meet the same refusal and unwire everything).
-    if (refusedBeforeWrite_) return r;
+    if (refusedBeforeWrite_) {
+      if (prev) {
+        // ENC-1721: its folds are still valid. reconcile() may have dropped a
+        // damaged mark (and reset only the fresh manifest), so repack next time.
+        manifest_ = std::move(prev);
+        manifest_->resetIncremental();
+      }
+      return r;
+    }
     recoverView(viewBefore);
     return r;
   }
@@ -613,11 +687,26 @@ ManifestResult ManifestSceneBinding::mergeAppend(std::vector<StagedRows>& staged
       rp.fromRow = from;
       notes.emplace_back(s.sourceId, std::move(newX));
     }
+    // ENC-1721: latestPerBucket rewrites address HELD rows (by their position
+    // before this call): apply them to a copy of the held bytes before the
+    // merge moves anything. A rewrite keeps its row's bucket x, so the order
+    // the merge computed from the held x still holds.
+    for (const auto& rw : s.rewrites) rp.fromRow = std::min(rp.fromRow, rw.offset / 4);
     for (std::size_t c = 0; c < src->columns.size(); ++c) {
       const Id id = src->columns[c].bufferId;
       const std::size_t w = dtypeWidth(src->columns[c].dtype);
       const auto* nb = bytesOf(id);
-      const auto& held = columns_[id];
+      std::vector<std::uint8_t> patched;
+      const std::vector<std::uint8_t>* heldp = &columns_[id];
+      for (const auto& rw : s.rewrites) {
+        if (rw.bufferId != id) continue;
+        if (heldp != &patched) {
+          patched = *heldp;
+          heldp = &patched;
+        }
+        std::memcpy(patched.data() + rw.offset, rw.bytes, 4);
+      }
+      const auto& held = *heldp;
       auto& dst = rp.cols[c];
       dst.resize(w * order.size());
       for (std::size_t k = 0; k < order.size(); ++k) {
@@ -711,6 +800,9 @@ ManifestResult ManifestSceneBinding::replaceRows(std::vector<Replacement>& repl,
   const ViewInputState viewBefore = manifest_->viewInput();
   std::vector<std::size_t> oldCount;
   for (auto& rp : repl) {
+    // ENC-1721's bucket index maps x -> ROW; the rows are about to move (or,
+    // on a failure, move back), so it is rebuilt lazily from row 0.
+    bucketIndex_.erase(rp.src->id);
     for (std::size_t c = 0; c < rp.src->columns.size(); ++c)
       columns_[rp.src->columns[c].bufferId].swap(rp.cols[c]);  // rp.cols now holds the old
     auto& rows = rows_[rp.src->id];
@@ -974,6 +1066,38 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
 }
 
 // ===========================================================================
+// ENC-1721 — latestPerBucket's bucket index (SPEC D13)
+// ===========================================================================
+// The bucket key is the record's x lane (the bar ordinal) as f32 bits, with -0
+// folded onto +0 so the two spellings of zero are one bucket. NaN never gets
+// here (ingestFrame refuses a non-finite lane).
+std::uint32_t ManifestSceneBinding::bucketKey(float x) {
+  if (x == 0.0f) x = 0.0f;
+  std::uint32_t k;
+  std::memcpy(&k, &x, 4);
+  return k;
+}
+
+ManifestSceneBinding::BucketIndex& ManifestSceneBinding::bucketIndex(
+    const ManifestModel::Source& src) {
+  BucketIndex& idx = bucketIndex_[src.id];
+  const Id xBuf = src.columns[src.columnByName.at("x")].bufferId;
+  const auto& col = columns_[xBuf];
+  const std::size_t n = std::min(rowCount(src.id), col.size() / 4);
+  if (n < idx.indexedRows) {  // rows went away (a rollback): start over
+    idx.rowOf.clear();
+    idx.indexedRows = 0;
+  }
+  for (std::size_t r = idx.indexedRows; r < n; ++r) {
+    float xf;
+    std::memcpy(&xf, col.data() + 4 * r, 4);
+    idx.rowOf[bucketKey(xf)] = r;  // a repeated x (appended by ingestColumns): the later row
+  }
+  idx.indexedRows = n;
+  return idx;
+}
+
+// ===========================================================================
 // ENC-1695 — stream schemas + ingestFrame (SPEC D2, D3, D9)
 // ===========================================================================
 ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
@@ -1128,8 +1252,8 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     if (op == kOpUpdateRange) {
       return refuse(ManifestStatus::BadParam,
                     where + ": op 2 (updateRange) is not consumed on the manifest path; "
-                            "records are appended (a consume rule for repeated buckets "
-                            "is ENC-1721)");
+                            "send records as appends (op 1) — the source's `consume` "
+                            "rule decides whether a repeated bucket rewrites its row");
     }
     if (op != kOpAppend) {
       return refuse(ManifestStatus::BadParam, where + ": unknown op " + std::to_string(op));
@@ -1197,10 +1321,52 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     if (g.rows == 0) continue;
     StagedRows s;
     s.sourceId = g.src->id;
-    s.rows = g.rows;
-    for (std::size_t c = 0; c < g.src->columns.size(); ++c)
-      s.columns.emplace_back(g.src->columns[c].bufferId, std::move(g.cols[c]));
     records += g.rows;
+    if (g.src->consume != ManifestModel::Source::Consume::LatestPerBucket) {
+      s.rows = g.rows;
+      for (std::size_t c = 0; c < g.src->columns.size(); ++c)
+        s.columns.emplace_back(g.src->columns[c].bufferId, std::move(g.cols[c]));
+      staged.push_back(std::move(s));
+      continue;
+    }
+    // ENC-1721 — latestPerBucket: a record whose x is a bucket already held
+    // rewrites that row (in place, last write wins); one whose x is new to the
+    // source appends a row, and a later record for that same new bucket in
+    // this call rewrites the staged row. The index is not touched here: the
+    // new rows are indexed lazily on the next call, so a rolled-back call
+    // leaves nothing to undo.
+    const std::size_t ncol = g.src->columns.size();
+    const std::size_t xcol = g.src->columnByName.at("x");
+    const BucketIndex& idx = bucketIndex(*g.src);
+    std::unordered_map<std::uint32_t, std::size_t> fresh;  // key -> staged row
+    s.columns.resize(ncol);
+    for (std::size_t c = 0; c < ncol; ++c) s.columns[c].first = g.src->columns[c].bufferId;
+    for (std::size_t r = 0; r < g.rows; ++r) {
+      float xf;
+      std::memcpy(&xf, g.cols[xcol].data() + 4 * r, 4);
+      const std::uint32_t key = bucketKey(xf);
+      auto hit = idx.rowOf.find(key);
+      if (hit != idx.rowOf.end()) {
+        for (std::size_t c = 0; c < ncol; ++c) {
+          StagedRows::Rewrite w;
+          w.bufferId = g.src->columns[c].bufferId;
+          w.offset = 4 * hit->second;
+          std::memcpy(w.bytes, g.cols[c].data() + 4 * r, 4);
+          s.rewrites.push_back(w);
+        }
+        continue;
+      }
+      auto [it, isNew] = fresh.emplace(key, s.rows);
+      if (isNew) {
+        for (std::size_t c = 0; c < ncol; ++c)
+          s.columns[c].second.insert(s.columns[c].second.end(), g.cols[c].data() + 4 * r,
+                                     g.cols[c].data() + 4 * r + 4);
+        ++s.rows;
+      } else {
+        for (std::size_t c = 0; c < ncol; ++c)
+          std::memcpy(s.columns[c].second.data() + 4 * it->second, g.cols[c].data() + 4 * r, 4);
+      }
+    }
     staged.push_back(std::move(s));
   }
   if (!staged.empty()) {
@@ -1907,6 +2073,7 @@ void ManifestSceneBinding::clear() {
   manifest_.reset();
   columns_.clear();
   rows_.clear();
+  bucketIndex_.clear();  // ENC-1721
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();
   dropUnregFrames_ = dropUnregBytes_ = dropUnboundFrames_ = dropUnboundBytes_ = 0;

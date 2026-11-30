@@ -39,7 +39,7 @@ const schema = {
 const manifest = {
   version: "dc-manifest/1",
   id: "enc1743-bars",
-  data: { sources: [{ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] }] },
+  data: { sources: [{ id: "bars", type: "stream", consume: "append", stream: "bars", fields: ["o", "h", "l", "c"] }] },
   scales: [
     { id: "sx", type: "linear", domainFrom: { data: "bars", field: "x" }, range: "width" },
     { id: "sy", type: "linear", range: "height" },
