@@ -126,6 +126,7 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerAxesSection(r);  // ENC-1696
 
   registerSourceColumnsV1(r);
+  registerSourceStreamV1(r);  // ENC-1695
   registerTransformFilterV1(r);
   registerTransformFormulaV1(r);
   registerTransformWindowV1(r);
