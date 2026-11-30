@@ -83,6 +83,17 @@ struct ManifestResult {
   // failure), `path` the JSON path to it (e.g. "marks['candles']").
   std::string nodeId;
   std::string path;
+
+  // Constructors (not aggregate init) so the two-field `{status, message}` form
+  // every unit uses stays warning-free under -Wmissing-field-initializers.
+  ManifestResult() = default;
+  ManifestResult(ManifestStatus s, std::string msg, std::string node = {},
+                 std::string jsonPath = {})
+      : status(s),
+        message(std::move(msg)),
+        nodeId(std::move(node)),
+        path(std::move(jsonPath)) {}
+
   bool ok() const { return status == ManifestStatus::Ok; }
 };
 
