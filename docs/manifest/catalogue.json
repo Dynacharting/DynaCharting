@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:121bea5aa0b03799",
+  "fingerprint": "fnv1a64:59d4bbc58b4f353f",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -2240,6 +2240,7 @@
             "string"
           ],
           "required": false,
+          "nonEmpty": true,
           "doc": "Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind."
         }
       ],

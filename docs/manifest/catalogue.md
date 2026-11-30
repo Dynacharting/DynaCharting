@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:121bea5aa0b03799`
+- Fingerprint: `fnv1a64:59d4bbc58b4f353f`
 - 27 instructions in 7 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -1158,7 +1158,7 @@ A data source bound to a logical stream by name. The host binds the name to a bi
 | `stream` | string | yes | non-empty | The logical stream name, as the stream schema's `name` carries it (e.g. `bars`). Never a buffer id or a request id. |
 | `fields` | array | yes |  | The stream fields this source uses, by name (e.g. `["o","h","l","c"]`). Each becomes an f32 column of that name; the record's x lane is always the column `x`, so `x` is not listed. Every field must be one the bound schema carries. |
 | `fields[]` | string | yes | non-empty | A stream field name. |
-| `kind` | string |  |  | Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind. |
+| `kind` | string |  | non-empty | Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind. |
 
 Example:
 
