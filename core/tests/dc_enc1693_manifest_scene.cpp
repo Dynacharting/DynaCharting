@@ -114,8 +114,16 @@ struct Host {
 // The scene must hold exactly what the manifest compiled, byte for byte.
 bool sceneMatchesCompile(Host& h) {
   const auto& marks = h.mb.manifest()->compiledMarks();
-  if (h.mb.drawItemIds().size() != marks.size()) return false;
+  std::size_t drawable = 0;
+  for (const auto& cm : marks)
+    if (cm.result.geometry.vertexCount > 0) ++drawable;
+  if (h.mb.drawItemIds().size() != drawable) return false;
   for (const auto& cm : marks) {
+    if (cm.result.geometry.vertexCount == 0) {
+      // No rows yet: the binding must have created nothing for this mark.
+      if (h.scene.getDrawItem(cm.result.drawItem.id)) return false;
+      continue;
+    }
     const dc::DrawItem* di = h.scene.getDrawItem(cm.result.drawItem.id);
     const dc::Geometry* g = h.scene.getGeometry(cm.result.geometry.id);
     if (!di || !g) return false;
@@ -154,7 +162,8 @@ int main() {
     check(r.ok(), "load: candle + SMA manifest accepted");
     check(h.scene.getPane(h.mb.paneId()) && h.scene.getLayer(h.mb.layerId()),
           "load: reserved pane + layer exist");
-    check(h.mb.drawItemIds().size() == 2, "load: one draw item per mark (2)");
+    check(h.mb.manifest()->compiledMarks().size() == 2 && h.mb.drawItemIds().empty(),
+          "load: 2 marks compiled over empty columns, no draw items until rows arrive");
     check(sceneMatchesCompile(h), "load: scene == compile output (empty columns)");
 
     // 2) ingest 25 rows
@@ -182,7 +191,8 @@ int main() {
     // 3) a second ingest appends, and replaces (not adds) the scene objects
     r = h.mb.ingestColumns("ohlc", ohlc(5, t0 + 25 * 60000.0));
     check(r.ok() && h.mb.rowCount("ohlc") == 30, "append: rowCount == 30");
-    check(h.mb.manifest()->compiledMark("candles")->result.geometry.vertexCount == 30,
+    check(h.mb.drawItemIds().size() == 2 &&
+              h.mb.manifest()->compiledMark("candles")->result.geometry.vertexCount == 30,
           "append: 30 candle instances after rebuild");
     check(sceneMatchesCompile(h), "append: scene == compile output");
     check(h.scene.drawItemIds().size() == drawItemsBefore &&
@@ -226,6 +236,8 @@ int main() {
 
     // 5a) a rejected load keeps the previous view
     r = h.mb.load(R"({"version":"dc-manifest/1","data":{"sources":[{"id":"a","columns":{"x":{"dtype":"f32"}}}]},"marks":[{"id":"m","type":"bogus","from":"a"}]})");
+    if (r.ok() || r.message.find("bogus") == std::string::npos)
+      std::printf("    bad load -> %s\n", r.message.c_str());
     check(!r.ok() && r.message.find("bogus") != std::string::npos,
           "bad load: unknown mark type refused by name");
     check(h.mb.rowCount("ohlc") == 30 && sceneMatchesCompile(h),
@@ -233,9 +245,10 @@ int main() {
 
     // 5b) reload a different manifest: old objects gone, rows reset
     r = h.mb.load(kPoints);
-    check(r.ok() && h.mb.drawItemIds().size() == 1 && h.mb.rowCount("ohlc") == 0,
-          "reload: new view has 1 draw item, old rows forgotten");
-    check(h.scene.drawItemIds().size() == 1, "reload: the 2 old draw items were removed");
+    check(r.ok() && h.mb.drawItemIds().empty() && h.mb.rowCount("ohlc") == 0,
+          "reload: new view loaded, old rows forgotten");
+    check(h.scene.drawItemIds().empty() && h.scene.bufferIds().empty(),
+          "reload: the 2 old draw items and their buffers were removed");
     auto cat = h.mb.ingestColumns("s", Cols{{"x", {1}}, {"y", {2}}, {"k", {0}}});
     check(!cat.ok() && cat.message.find("'k' (cat)") != std::string::npos &&
               h.mb.rowCount("s") == 0,

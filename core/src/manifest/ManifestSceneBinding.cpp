@@ -97,7 +97,9 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
     paneCreated_ = true;
   }
 
-  // Accepted: the new manifest replaces the old one, with no rows yet.
+  // Accepted: the new manifest replaces the old one, with no rows yet. Over
+  // empty columns every mark has 0 vertices, so wire() creates nothing and
+  // cannot fail; the marks appear on the first ingest that gives them rows.
   unwireMarks();
   manifest_ = std::move(next);
   columns_.clear();
@@ -259,6 +261,11 @@ ManifestResult ManifestSceneBinding::rebuild() {
 ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
   std::string err;
   for (const CompiledMark& cm : m.compiledMarks()) {
+    // A mark with nothing to draw yet (no rows, or one row of a line) gets no
+    // scene objects: bindDrawItem refuses a 0-vertex geometry, and an empty
+    // draw item would draw nothing anyway. It appears on the rebuild that gives
+    // it vertices.
+    if (cm.result.geometry.vertexCount == 0) continue;
     const Geometry& g = cm.result.geometry;
     const DrawItem& d = cm.result.drawItem;
     const Id bufId = g.vertexBufferId;
