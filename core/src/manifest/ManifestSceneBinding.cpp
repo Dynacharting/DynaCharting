@@ -386,12 +386,15 @@ ManifestSceneBinding::MarkIds ManifestSceneBinding::markIds(std::size_t i) const
 //     unindexed; and its buffer's store bytes are at the version sync() left
 //     (nobody else wrote them: a host's buffer-deleted hook, a control-path
 //     applyDataBatch / bufferKeepLast on our id …). A mark that is not intact is
-//     dropped and every mark repacked. Only objects that are still OURS are
-//     deleted — a draw item on our layer, a geometry reading our buffer, a
-//     buffer whose bytes we wrote — and they are deleted NOW, so a hook that
-//     empties the store fires before the repack, not after it. Anything the
-//     control path re-created on one of our ids is left alone, and is then a
-//     squatter (below).
+//     dropped and every mark repacked. Its draw item and geometry are deleted
+//     whatever state the control path left them in (they hold no data, and the
+//     ids are the manifest's reserved range); its BUFFER is deleted only while
+//     the store bytes under it are still the ones we wrote. A buffer whose bytes
+//     someone else wrote — the control path deleted ours and created its own on
+//     the id, or sent a data batch to it — is left alone and is then a squatter
+//     (below): the ingest is refused by name rather than destroy those bytes.
+//     Deletion happens NOW, so a hook that empties the store fires before the
+//     repack, not after it.
 //   * A mark that is not wired, and that THIS update will give vertices, must
 //     find all three of its ids free; a control-path object on one is refused
 //     by name before a byte is written. A mark that will still be empty is not
@@ -417,9 +420,9 @@ ManifestResult ManifestSceneBinding::reconcile() {
           g->vertexBufferId == ids.buffer && g->indexBufferId == 0 &&
           scene_.getBuffer(ids.buffer) && bytesOurs;
       if (intact) continue;
-      if (di && di->layerId == layerId())
+      if (di)
         command(R"({"cmd":"delete","id":)" + std::to_string(ids.drawItem) + "}", nullptr);
-      if (g && g->vertexBufferId == ids.buffer)
+      if (g)
         command(R"({"cmd":"delete","id":)" + std::to_string(ids.geometry) + "}", nullptr);
       if (scene_.getBuffer(ids.buffer) && bytesOurs) {
         command(R"({"cmd":"delete","id":)" + std::to_string(ids.buffer) + "}", nullptr);

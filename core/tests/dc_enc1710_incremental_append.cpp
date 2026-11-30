@@ -171,13 +171,14 @@ struct Host {
 };
 
 // (2): the store and the scene equal ONE full build over the same columns.
-bool equalsFullBuild(Host& h, std::string* why) {
+bool equalsFullBuild(Host& h, std::string* why, const char* only = nullptr) {
   why->clear();
   dc::Manifest ref;
   if (!ref.load(h.mb.manifestJson()).ok()) return *why = "reference load", false;
   if (!ref.build(h.mb.columnSource(), dc::ManifestSceneBinding::kIdBase + 16).ok())
     return *why = "reference build", false;
   for (const auto& cm : ref.compiledMarks()) {
+    if (only && cm.id != only) continue;
     const auto& g = cm.result.geometry;
     const auto size = h.store.getCpuDataSize(g.vertexBufferId);
     if (size != cm.result.bytes.size()) {
@@ -216,6 +217,11 @@ struct Verdict {
 Verdict fullBuildDiff(Host& h, std::string*) {
   std::string why;
   const bool ok = equalsFullBuild(h, &why);
+  return {ok, why};
+}
+Verdict fullBuildDiffMark(Host& h, const char* mark) {
+  std::string why;
+  const bool ok = equalsFullBuild(h, &why, mark);
   return {ok, why};
 }
 void check(const Verdict& v, const std::string& msg) {
@@ -445,6 +451,114 @@ int main() {
             "squatter: its render-store bytes are untouched");
       check(h.mb.drawItemIds().empty(), "squatter: no manifest draw item was wired");
     }
+  }
+
+  // --------------------------------------------------------------------- (7b)
+  // Second review pass (of 7ab2b15).
+  {
+    // A squatter on a mark that has NO rows (and so creates nothing) must not
+    // fail an ingest into another source, nor blank the marks on screen.
+    const char* kTwoSources = R"JSON(
+{ "version": "dc-manifest/1", "id": "two",
+  "data": { "sources": [
+    { "id":"s",  "columns": { "x": {"dtype":"f32"}, "y": {"dtype":"f32"} } },
+    { "id":"s2", "columns": { "x": {"dtype":"f32"}, "y": {"dtype":"f32"} } } ] },
+  "scales": [ { "id":"sx","type":"linear","domain":[0,1000],"range":"width" },
+              { "id":"sy","type":"linear","domain":[0,10],"range":"height" } ],
+  "marks": [
+    { "id":"p","type":"point","from":"s","pipeline":"points@1",
+      "encoding":{ "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"} } },
+    { "id":"q","type":"point","from":"s2","pipeline":"points@1",
+      "encoding":{ "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"} } } ] }
+)JSON";
+    auto xy = [](std::size_t from, std::size_t n) {
+      Cols c{{"x", {}}, {"y", {}}};
+      for (std::size_t k = 0; k < n; ++k) {
+        c[0].values.push_back(static_cast<double>(from + k));
+        c[1].values.push_back(static_cast<double>((from + k) % 10));
+      }
+      return c;
+    };
+    Host h;
+    std::string why;
+    check(h.mb.load(kTwoSources).ok() && h.mb.ingestColumns("s", xy(0, 100)).ok(),
+          "squat-unwired: load + 100 rows into s");
+    const dc::Id qBuf = dc::ManifestSceneBinding::kIdBase + 16 + 3 + 2;
+    check(h.cp.applyJsonText(R"({"cmd":"createBuffer","id":)" + std::to_string(qBuf) +
+                             R"(,"byteLength":4})")
+              .ok,
+          "squat-unwired: control path creates a buffer on q's reserved id");
+    const std::uint8_t marker[4] = {0xde, 0xad, 0xbe, 0xef};
+    h.store.setCpuData(qBuf, marker, 4);
+    const auto r = h.mb.ingestColumns("s", xy(100, 5));
+    check(r.ok() && h.mb.drawItemIds().size() == 1,
+          "squat-unwired: ingest into s still succeeds, p still wired (" + r.message + ")");
+    check(fullBuildDiffMark(h, "p"), "squat-unwired: p == full build");
+    check(h.store.getCpuDataSize(qBuf) == 4 &&
+              std::memcmp(h.store.getCpuData(qBuf), marker, 4) == 0,
+          "squat-unwired: the squatter's bytes are untouched");
+    // The squatter blocks q only once q actually needs its ids — and then the
+    // refusal leaves p on screen.
+    const auto rq = h.mb.ingestColumns("s2", xy(0, 3));
+    check(!rq.ok() && rq.message.find(std::to_string(qBuf)) != std::string::npos &&
+              h.mb.rowCount("s2") == 0,
+          "squat-unwired: ingest into s2 refused by name (" + rq.message + ")");
+    check(h.mb.drawItemIds().size() == 1 && fullBuildDiffMark(h, "p").ok,
+          "squat-unwired: ... and p is still wired and correct");
+    check(h.mb.ingestColumns("s", xy(105, 1)).ok() && fullBuildDiffMark(h, "p").ok,
+          "squat-unwired: s keeps ingesting afterwards");
+  }
+  {
+    // The control path deletes our buffer and creates ITS OWN on that id: the
+    // binding must not delete or overwrite it.
+    Host h;
+    check(h.mb.load(kAllMarks).ok() && h.mb.ingestColumns("s", rowsAll(0, 100)).ok(),
+          "recreated: load + 100 rows");
+    const dc::Id vb = h.mb.manifest()->compiledMark("candles")->result.geometry.vertexBufferId;
+    check(h.cp.applyJsonText(R"({"cmd":"delete","id":)" + std::to_string(vb) + "}").ok &&
+              h.cp.applyJsonText(R"({"cmd":"createBuffer","id":)" + std::to_string(vb) +
+                                 R"(,"byteLength":4})")
+                  .ok,
+          "recreated: control path deletes the candle buffer and re-creates its own");
+    const std::uint8_t marker[4] = {0xde, 0xad, 0xbe, 0xef};
+    h.store.setCpuData(vb, marker, 4);
+    const auto r = h.mb.ingestColumns("s", rowsAll(100, 5));
+    check(!r.ok() && r.message.find(std::to_string(vb)) != std::string::npos &&
+              h.mb.rowCount("s") == 100,
+          "recreated: the ingest is refused by name (" + r.message + ")");
+    check(h.scene.getBuffer(vb) && h.store.getCpuDataSize(vb) == 4 &&
+              std::memcmp(h.store.getCpuData(vb), marker, 4) == 0,
+          "recreated: the control path's buffer and bytes survive");
+    check(h.mb.drawItemIds().size() == 4, "recreated: the other four marks stay wired");
+  }
+  {
+    // Our geometry re-pointed at another buffer, or our draw item moved to
+    // another pipeline (even by a REJECTED bindDrawItem, which assigns the
+    // pipeline before it validates): both are reclaimed on the next ingest.
+    Host h;
+    check(h.mb.load(kAllMarks).ok() && h.mb.ingestColumns("s", rowsAll(0, 100)).ok(),
+          "reclaim: load + 100 rows");
+    const auto* candle = h.mb.manifest()->compiledMark("candles");
+    const dc::Id geo = candle->result.geometry.id;
+    const dc::Id di = candle->result.drawItem.id;
+    const dc::Id vb = candle->result.geometry.vertexBufferId;
+    check(h.cp.applyJsonText(R"({"cmd":"createBuffer","id":5000,"byteLength":8})").ok &&
+              h.cp.applyJsonText(R"({"cmd":"setGeometryBuffer","geometryId":)" +
+                                 std::to_string(geo) + R"(,"vertexBufferId":5000})")
+                  .ok,
+          "reclaim: control path points the candle geometry at buffer 5000");
+    (void)h.cp.applyJsonText(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(di) +
+                             R"(,"pipeline":"instancedRect@1","geometryId":)" +
+                             std::to_string(geo) + "}");
+    check(h.mb.ingestColumns("s", rowsAll(100, 5)).ok(), "reclaim: append 5");
+    const dc::Geometry* g = h.scene.getGeometry(geo);
+    const dc::DrawItem* d = h.scene.getDrawItem(di);
+    check(g && g->vertexBufferId == vb && g->vertexCount == 105,
+          "reclaim: the candle geometry reads its own buffer again, 105 instances");
+    check(d && d->pipeline == "instancedCandle@1" && d->geometryId == geo,
+          "reclaim: the candle draw item is on instancedCandle@1 again");
+    check(h.scene.getBuffer(5000) != nullptr, "reclaim: the control path's buffer 5000 survives");
+    check(fullBuildDiff(h, nullptr), "reclaim: store == full build");
   }
 
   // ---------------------------------------------------------------------- (6)
