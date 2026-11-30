@@ -97,14 +97,20 @@ describe("the committed dc_engine_host.wasm — what is measurable from it (ENC-
     // leaves no literal at all. FALSE NEGATIVE.
     expect(text).not.toMatch(/serializeSceneDocument/);
     expect(text).not.toMatch(/sceneToDocument/);
-    // And "encode" matches 20+ WebGPU command-encoder import names with no encode
-    // pass present anywhere. FALSE POSITIVE.
+    // And "encode" matches 20+ WebGPU command-encoder import names — which, when
+    // ENC-1112 measured it, was a FALSE POSITIVE (no encode pass in the module).
+    // Since ENC-1693 the encode pass IS in the module (wasm-census.sh: PRESENT)
+    // and still leaves no `EncodePass` literal: the same `strings` test is now a
+    // FALSE NEGATIVE. Either way it is not a code-presence test.
     const encodeHits = text.split("\n").filter((l) => /encode/i.test(l)).length;
     expect(encodeHits).toBeGreaterThan(10);
     expect(text).not.toMatch(/EncodePass/);
   });
 
-  it("names the things DC-L-1112 says are absent, nowhere in the bytes", () => {
+  // ENC-1693: EncodePass, markSpecOf and LinearScale are now PRESENT as code
+  // (DC-L-1112 restamp) and still absent as literals — which is the point: this
+  // pins "no literal", and only wasm-census.sh answers "is the code there".
+  it("leaves no literal for these C++ names, whether or not their code is in the module", () => {
     for (const absent of ["EncodePass", "markSpecOf", "treemap", "LinearScale", "DChartFileIO"]) {
       expect(text, `${absent} appeared as a literal — re-run wasm-census.sh and restamp DC-L-1112`)
         .not.toContain(absent);
