@@ -244,7 +244,10 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   }
   const bool fitted = box_.fits;
   const PlotBox next = computePlotBox(manifest_->model().layout, surfaceW_, surfaceH_);
-  if (next.fits == fitted) return applyLayout(*manifest_);  // O(1): region + transform
+  if (next.fits == fitted) {  // O(1): region + transform
+    if (ManifestResult r = applyLayout(*manifest_); !r.ok()) return r;
+    return applyFitTransforms();  // ENC-1697: the fit transforms compose with it
+  }
   // The plot box started or stopped fitting: the marks appear or disappear.
   unwireMarks();
   return wire(*manifest_);
@@ -541,15 +544,15 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
 // ===========================================================================
 // fit transforms (ENC-1697)
 // ===========================================================================
-namespace {
-std::string num(double v) {
-  char buf[40];
-  std::snprintf(buf, sizeof buf, "%.9g", v);
-  return buf;
-}
-}  // namespace
-
+// A draw item carries ONE transform. With a `layout.pane@1` (ENC-1711) every
+// mark carries the plot-box transform L; a fitted mark carries its fit transform
+// F instead, so that one must be L composed with F — encoded y -> fitted
+// pane-local clip (F), then pane-local -> plot box (L) — never F alone:
+//   sx = L.sx, tx = L.tx, sy = L.sy * F.sy, ty = L.sy * F.ty + L.ty.
+// (F's x half is the identity.) Re-run whenever either half moves.
 ManifestResult ManifestSceneBinding::applyFitTransforms() {
+  TransformParams L{};  // identity unless a layout box is in force
+  if (hasLayout() && box_.fits) L = plotBoxTransform(box_);
   const auto& fits = manifest_->fits();
   for (std::size_t i = 0; i < fits.size(); ++i) {
     const FitState& s = fits[i];
@@ -573,10 +576,13 @@ ManifestResult ManifestSceneBinding::applyFitTransforms() {
     if (std::find_if(transforms_.begin(), transforms_.end(),
                      [&](const auto& p) { return p.second == tid; }) == transforms_.end())
       transforms_.emplace_back(s.scaleId, tid);
+    const double sx = L.sx;
+    const double tx = L.tx;
+    const double sy = static_cast<double>(L.sy) * s.transform.sy;
+    const double ty = static_cast<double>(L.sy) * s.transform.ty + L.ty;
     const bool ok = command(R"({"cmd":"setTransform","id":)" + std::to_string(tid) +
-                                R"(,"sx":)" + num(s.transform.sx) + R"(,"sy":)" +
-                                num(s.transform.sy) + R"(,"tx":)" + num(s.transform.tx) +
-                                R"(,"ty":)" + num(s.transform.ty) + "}",
+                                R"(,"sx":)" + num(sx) + R"(,"sy":)" + num(sy) +
+                                R"(,"tx":)" + num(tx) + R"(,"ty":)" + num(ty) + "}",
                             &err);
     if (!ok) {
       return fail(ManifestStatus::DuplicateId,
