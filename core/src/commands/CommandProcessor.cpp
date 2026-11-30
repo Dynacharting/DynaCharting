@@ -7,6 +7,8 @@
 #include "dc/pipelines/PipelineCatalog.hpp"
 #include "dc/scene/Geometry.hpp"
 
+#include <algorithm>
+
 #include <rapidjson/document.h>
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
@@ -456,6 +458,18 @@ CmdResult CommandProcessor::cmdCreateBuffer(const rapidjson::Value& obj) {
     id = reg.allocate(ResourceKind::Buffer);
   }
 
+  // ENC-1680: deleted and recreated inside one frame — the new buffer must not
+  // see the old bytes even before commit, and commit must not then wipe bytes
+  // that arrive for the NEW buffer. Drop now and stop tracking it.
+  if (inFrame_) {
+    auto it = std::find(pendingDeletedBuffers_.begin(),
+                        pendingDeletedBuffers_.end(), id);
+    if (it != pendingDeletedBuffers_.end()) {
+      pendingDeletedBuffers_.erase(it);
+      dropDeletedBuffer(id);
+    }
+  }
+
   Buffer b;
   b.id = id;
   b.byteLength = bl->GetUint();
@@ -741,8 +755,12 @@ CmdResult CommandProcessor::cmdBufferSetMaxBytes(const rapidjson::Value& obj) {
   if (!mb || !mb->IsUint()) {
     return fail("BAD_COMMAND", "bufferSetMaxBytes: missing uint maxBytes");
   }
+  // ENC-1680: only re-mirror a buffer that already had ingest bytes — setMaxBytes
+  // creates an empty entry, and zeroing a store-only buffer (textSDF glyphs are
+  // written straight into the render store) would erase it.
+  const bool hadIngest = ingest_->hasBuffer(bufferId);
   ingest_->setMaxBytes(bufferId, mb->GetUint());
-  notifyBufferBytesChanged(bufferId);
+  if (hadIngest) notifyBufferBytesChanged(bufferId);
 
   // D42: emit DataChanged
   if (eventBus_) {
@@ -770,7 +788,7 @@ CmdResult CommandProcessor::cmdBufferEvictFront(const rapidjson::Value& obj) {
     return fail("BAD_COMMAND", "bufferEvictFront: missing uint bytes");
   }
   ingest_->evictFront(bufferId, b->GetUint());
-  notifyBufferBytesChanged(bufferId);
+  if (ingest_->hasBuffer(bufferId)) notifyBufferBytesChanged(bufferId);
 
   // D42: emit DataChanged
   if (eventBus_) {
@@ -798,7 +816,7 @@ CmdResult CommandProcessor::cmdBufferKeepLast(const rapidjson::Value& obj) {
     return fail("BAD_COMMAND", "bufferKeepLast: missing uint bytes");
   }
   ingest_->keepLast(bufferId, b->GetUint());
-  notifyBufferBytesChanged(bufferId);
+  if (ingest_->hasBuffer(bufferId)) notifyBufferBytesChanged(bufferId);
 
   // D42: emit DataChanged
   if (eventBus_) {
