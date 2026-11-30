@@ -105,19 +105,6 @@ class ManifestSceneBinding {
   ManifestResult ingestColumns(const std::string& sourceId,
                                const std::vector<ColumnValues>& columns);
 
-<<<<<<< HEAD
-  // ENC-1697 — set / clear the visible X window fit.visibleX@1 reads (in the
-  // marks' x-field units) and refit. Over discovered data this only rewrites the
-  // fit transforms: no byte of any vertex buffer changes (D10). Only when a fit
-  // has to re-anchor its reference (Manifest.hpp, FitState) is the view
-  // re-encoded. The window survives an ingest; a new loadManifest clears it.
-  ManifestResult setVisibleXWindow(double x0, double x1);
-  ManifestResult clearVisibleXWindow();
-
-  // The transform carrying fitted scale `scaleId`'s fit (0 if none yet: the
-  // scale has not been fitted, or none of its marks has rows).
-  Id fitTransformId(const std::string& scaleId) const;
-=======
   // ENC-1711 — the render surface size in pixels (the host's render(w,h)). A
   // manifest with `layout.pane@1` needs it to turn gutter reservations (pixels)
   // into a plot box (clip); with no reservation the plot box is the pane at any
@@ -135,7 +122,18 @@ class ManifestSceneBinding {
   const PlotBox& plotBox() const { return box_; }
   bool hasLayout() const { return manifest_ && manifest_->model().layout.declared; }
   std::string layoutRefusal() const { return hasLayout() && !box_.fits ? box_.reason : ""; }
->>>>>>> origin/main
+
+  // ENC-1697 — set / clear the visible X window fit.visibleX@1 reads (in the
+  // marks' x-field units) and refit. Over discovered data this only rewrites the
+  // fit transforms: no byte of any vertex buffer changes (D10). Only when a fit
+  // has to re-anchor its reference (Manifest.hpp, FitState) is the view
+  // re-encoded. The window survives an ingest; a new loadManifest clears it.
+  ManifestResult setVisibleXWindow(double x0, double x1);
+  ManifestResult clearVisibleXWindow();
+
+  // The transform carrying fitted scale `scaleId`'s fit (0 if none yet: the
+  // scale has not been fitted, or none of its marks has rows).
+  Id fitTransformId(const std::string& scaleId) const;
 
   // Remove every scene object this binding created and forget the manifest.
   void clear();

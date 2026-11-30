@@ -167,17 +167,14 @@ holds exactly 52 `add_test(`. No Dawn build was made.
 default-build test (`dc_enc1693_manifest_scene`), taking the pair to **204/256** with the gap
 UNCHANGED at **52**; default `ctest` 204/204 green. The `DC_HAS_DAWN` block moved to `2059-2709`
 and still holds exactly 52 `add_test(`. No Dawn build was made.
-<<<<<<< HEAD
-**Restamped** on the ENC-1697 branch (base `9ab52f3`), 2026-11-30 — ENC-1697 added two
-default-build tests (`dc_enc1697_fit_policies`, `dc_enc1697_fit_precision`), taking the pair to
-**206/258** with the gap UNCHANGED at **52**; default `ctest` 206/206 green. The `DC_HAS_DAWN`
-block moved to `2075-2725` and still holds exactly 52 `add_test(`. No Dawn build was made.
-=======
 **Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — ENC-1711 added one
 default-build test (`dc_enc1711_layout_pane`), taking the pair to **205/257** with the gap
 UNCHANGED at **52**; default `ctest` 205/205 green. The `DC_HAS_DAWN` block moved to `2071-2721`
 and still holds exactly 52 `add_test(`. No Dawn build was made.
->>>>>>> origin/main
+**Restamped** on the ENC-1697 branch (merged with `cc5c2d6`), 2026-11-30 — ENC-1697 added two
+default-build tests (`dc_enc1697_fit_policies`, `dc_enc1697_fit_precision`), taking the pair to
+**207/259** with the gap UNCHANGED at **52**; default `ctest` 207/207 green. The `DC_HAS_DAWN`
+block moved to `DAWNBLOCK` and still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
@@ -1875,13 +1872,9 @@ loads, ingests and becomes draw items in the scene `render()` walks — with fiv
 **Not verified by ENC-1693: pixels.** Node has no WebGPU, so `validate-node.mjs` proves the scene
 objects (pipelines, formats, vertex counts, and natively the exact bytes) and not a rendered
 frame. The manifest's scales map to the full clip range (`range: width|height`); there is no plot
-<<<<<<< HEAD
-box or axis on this path yet (ENC-1711, ENC-1696). *(The fit arrived with ENC-1697 —
-**DC-L-1697**.)*
-=======
 box, axis or fit on this path yet (ENC-1711, ENC-1696, ENC-1697). *(ENC-1711: a manifest that
-declares `layout.pane@1` now has a plot box — DC-L-1711. Axis and fit are still absent.)*
->>>>>>> origin/main
+declares `layout.pane@1` now has a plot box — DC-L-1711. ENC-1697: the fit arrived —
+DC-L-1697. The axis is still absent.)*
 
 **Re-check.**
 ```bash
@@ -1904,15 +1897,12 @@ units would be a second vocabulary, which D8 forbids).
 
 **Verified at** the ENC-1693 branch (base `2316a52`), 2026-11-30 — the re-check above: native
 test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT.
-<<<<<<< HEAD
-**Restamped** on the ENC-1697 branch (base `9ab52f3`), 2026-11-30 — native test PASS, the node
-block PASS, four symbols PRESENT; the `.wasm` is now **5,706,310 B** (+268,342 B for the four
-`fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5706310.
-=======
 **Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — native test PASS, the node
 block PASS, the four symbols PRESENT; the module is now **5,483,691 B** (+45,723 B for
 `layout.pane@1`, the layout box and `setSurfaceSize`, DC-L-1711). Limits (1)–(5) unchanged.
->>>>>>> origin/main
+**Restamped** on the ENC-1697 branch (merged with `cc5c2d6`), 2026-11-30 — native test PASS,
+the node block PASS, four symbols PRESENT; the module is now **NEWSIZE B** (+FITDELTA B for the
+four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads NEWSIZE.
 
 ---
 
