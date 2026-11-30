@@ -1794,6 +1794,12 @@ things are still O(rows) per append:
    CPU encode is O(Δ) and the dirty range is k records, but `uploadDirty()` pushes all N
    records (4,015,984 B at N = 1e5 in the bench). Fixing it means geometric device-capacity
    growth in the shared upload path, which the recipe path also uses (D7), so it is not done here.
+3. **A control-path write into a manifest vertex buffer blocks that mark until a reload.** The
+   binding cannot tell "our buffer, edited" from "the control path deleted ours and created its
+   own on the id", and it will not destroy bytes it did not write. So once anyone else changes
+   the bytes under a manifest vertex buffer (an `applyDataBatch` or `bufferKeepLast` aimed at a
+   reserved id, a re-created buffer), every ingest that needs that mark is refused, naming the
+   id, and nothing is written. Other marks stay on screen. `loadManifest` again recovers.
 
 **Re-check.**
 ```bash
@@ -1804,10 +1810,11 @@ cmake --build build --target dc_enc1710_incremental_append dc_enc1710_append_ben
 ```
 
 **Working around it.** (1): give a streaming scale a literal `domain` wide enough for the
-session, until `fit.*` (ENC-1697) moves the view by transform. (2): none on this path.
+session, until `fit.*` (ENC-1697) moves the view by transform. (2): none on this path. (3): do not
+address the manifest's reserved id range (`0x70000000`+) from the control path; reload to recover.
 
 **Ticket.** (1): ENC-1697 (fit policies under D10). (2): None — a candidate for the render-path
-owner, since `CpuBufferStore` is shared with the recipe path.
+owner, since `CpuBufferStore` is shared with the recipe path. (3): None.
 
 **Verified at** the ENC-1710 branch (base `9ab52f3`), 2026-11-30 — the re-check above.
 
@@ -1848,7 +1855,7 @@ loads, ingests and becomes draw items in the scene `render()` walks — with fiv
    fail by name rather than draw into it; an `applyDataBatch` aimed at one of the manifest's
    vertex buffer ids is not guarded.
 5. **Size: +2,403,842 B of `.wasm`** (3,034,126 → 5,437,968, +79%; `.js` +5,954 B; ENC-1710 then
-   added +92,478 B, → 5,530,446, for `Manifest::update` + `compileInto` + the binding's reconcile), not the
+   added +95,372 B, → 5,533,340, for `Manifest::update` + `compileInto` + the binding's reconcile), not the
    +125,046 B EncodePass floor DC-L-1112 measured. The census says why: 48 more `libdc.a` members
    (16 → 64) and 8,037 more functions (8,935 → 16,972). `InstructionRegistry::global()` registers
    every built-in unit, and since ENC-1709 that includes the eleven `transform.*@1` units, which
@@ -1869,7 +1876,7 @@ cmake --build build --target dc_enc1693_manifest_scene && ./build/core/dc_enc169
 #  -> ENC-1693 PASS (scene == compile output byte for byte; every refusal named; D7 pane survives)
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/\[manifest\]/,/\[surface\]/p'
 #  -> manifestCatalogue() === committed catalogue.json; +2 draw items; candle 20 -> 21 instances
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5530446 (5437968 before ENC-1710)
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5533340 (5437968 before ENC-1710)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh \
   dc::Manifest::load dc::EncodePass::compile dc::catalogueJson dc::ManifestSceneBinding::ingestColumns
 #  -> all PRESENT, exit 0
@@ -1884,7 +1891,7 @@ units would be a second vocabulary, which D8 forbids).
 
 **Verified at** the ENC-1693 branch (base `2316a52`), 2026-11-30 — the re-check above: native
 test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT. **Restamped by ENC-1710**
-(base `9ab52f3`), 2026-11-30: native test PASS, node block PASS, 5,530,446 B, the four symbols PRESENT.
+(base `9ab52f3`), 2026-11-30: native test PASS, node block PASS, 5,533,340 B, the four symbols PRESENT.
 
 ---
 

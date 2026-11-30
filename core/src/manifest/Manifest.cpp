@@ -212,7 +212,8 @@ ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& sto
 
     // A failed update leaves this mark's store bytes unknown: forget them first,
     // so whatever happens next repacks it.
-    if (it != packed_.end()) packed_.erase(it);
+    const bool hadPacked = it != packed_.end();
+    if (hadPacked) packed_.erase(it);
 
     EncodeResult res =
         incremental
@@ -226,12 +227,18 @@ ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& sto
                   "mark '" + md.id + "' (" + md.pipeline + "): encode rejected: " +
                       std::string(toString(res.error)) + " — " + res.message);
     }
-    if (!incremental) {
+    // A mark never packed before that still has no bytes writes nothing: the
+    // store id is not ours to clear until we have put something in it (a host
+    // may hold a control-path buffer there — ManifestSceneBinding refuses that
+    // only for a mark about to be wired).
+    const bool ownsStore = incremental || hadPacked || !res.bytes.empty();
+    if (!incremental && ownsStore) {
       store.setCpuData(vbId, res.bytes.empty() ? nullptr : res.bytes.data(),
                        static_cast<std::uint32_t>(res.bytes.size()));
     }
     res.drawItem.pipeline = md.pipeline;
-    packed_[md.id] = PackState{vbId, rows, std::move(key)};
+    // Only a mark whose bytes are in the store can append onto them next time.
+    if (ownsStore) packed_[md.id] = PackState{vbId, rows, std::move(key)};
 
     CompiledMark cm;
     cm.id = md.id;

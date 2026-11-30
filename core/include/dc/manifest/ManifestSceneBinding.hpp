@@ -165,6 +165,7 @@ class ManifestSceneBinding {
   // A different version at the next ingest means someone else edited the bytes
   // an incremental append would build on (reconcile()).
   std::unordered_map<Id, std::uint64_t> storeVersion_;
+  bool refusedBeforeWrite_{false};  // the last rebuild() stopped in reconcile()
 };
 
 }  // namespace dc

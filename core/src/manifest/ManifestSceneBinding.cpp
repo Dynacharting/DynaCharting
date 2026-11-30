@@ -314,6 +314,10 @@ ManifestResult ManifestSceneBinding::ingestColumns(
   if (!r.ok()) {
     for (auto& [id, size] : before) columns_[id].resize(size);
     rows_[sourceId].count -= n;
+    // ENC-1710: refused by reconcile() before any scale folded or any byte was
+    // written — the view is still the previous one, so leave it be (a re-load
+    // and rebuild would meet the same refusal and unwire everything).
+    if (refusedBeforeWrite_) return r;
     // The scales' running domains have already folded the rejected rows, and a
     // domain over a column restored to 0 rows is never reset (the reducer skips
     // a null column). Re-load the same manifest so every scale starts clean,
@@ -357,7 +361,11 @@ BufferByteSource ManifestSceneBinding::columnSource() const {
 // deleted and re-created on an append.
 ManifestResult ManifestSceneBinding::rebuild() {
   // Nothing may reach the store until the scene is known to be ours and intact.
-  if (ManifestResult r = reconcile(); !r.ok()) return r;
+  refusedBeforeWrite_ = false;
+  if (ManifestResult r = reconcile(); !r.ok()) {
+    refusedBeforeWrite_ = true;
+    return r;
+  }
   ManifestResult r = manifest_->update(columnSource(), store_, idBase_ + 16);
   if (!r.ok()) return r;
   return sync(*manifest_);
@@ -371,37 +379,55 @@ ManifestSceneBinding::MarkIds ManifestSceneBinding::markIds(std::size_t i) const
 
 // ENC-1710 — runs BEFORE update() writes to the store. An incremental update
 // appends onto bytes it packed earlier, so those bytes and the scene objects
-// around them must still be ours and unedited:
-//   * a wired mark whose draw item, geometry or buffer is gone, whose draw item
-//     was re-bound or moved off our layer, or whose store bytes were changed by
-//     anyone else since sync() (the store version moved: a host's
-//     buffer-deleted hook, a control-path applyDataBatch / bufferKeepLast on our
-//     id …) is dropped — what is left of it deleted NOW, so a host hook that
-//     empties the store fires before the repack, not after — and every mark is
-//     repacked;
-//   * a mark not yet wired must find all three of its ids free: a control-path
-//     object squatting on one is refused by name before a byte is written, so a
-//     refused ingest changes nothing that was visible (not even the squatter's
-//     render-store bytes).
+// around them must still be ours and unedited.
+//
+//   * A wired mark is INTACT when its draw item is still on our layer, bound to
+//     its geometry on its pipeline; its geometry still reads its buffer,
+//     unindexed; and its buffer's store bytes are at the version sync() left
+//     (nobody else wrote them: a host's buffer-deleted hook, a control-path
+//     applyDataBatch / bufferKeepLast on our id …). A mark that is not intact is
+//     dropped and every mark repacked. Its draw item and geometry are deleted
+//     whatever state the control path left them in (they hold no data, and the
+//     ids are the manifest's reserved range); its BUFFER is deleted only while
+//     the store bytes under it are still the ones we wrote. A buffer whose bytes
+//     someone else wrote — the control path deleted ours and created its own on
+//     the id, or sent a data batch to it — is left alone and is then a squatter
+//     (below): the ingest is refused by name rather than destroy those bytes.
+//     Deletion happens NOW, so a hook that empties the store fires before the
+//     repack, not after it.
+//   * A mark that is not wired, and that THIS update will give vertices, must
+//     find all three of its ids free; a control-path object on one is refused
+//     by name before a byte is written. A mark that will still be empty is not
+//     checked: it creates nothing and writes nothing (Manifest::update leaves
+//     the store alone for a mark it never packed and that has no bytes), so a
+//     squatter on it must not fail an ingest into some other source.
 ManifestResult ManifestSceneBinding::reconcile() {
   const auto& marks = manifest_->model().marks;
+  const BufferByteSource src = columnSource();
   bool lost = false;
   for (std::size_t i = 0; i < marks.size(); ++i) {
-    const std::string& markId = marks[i].id;
+    const auto& md = marks[i];
     const MarkIds ids = markIds(i);
-    if (wired_.count(markId)) {
+    if (wired_.count(md.id)) {
       const DrawItem* di = scene_.getDrawItem(ids.drawItem);
+      const Geometry* g = scene_.getGeometry(ids.geometry);
       auto ver = storeVersion_.find(ids.buffer);
+      const bool bytesOurs = ver != storeVersion_.end() &&
+                             ver->second == store_.getCpuDataVersion(ids.buffer);
       const bool intact =
           di && di->geometryId == ids.geometry && di->layerId == layerId() &&
-          scene_.getLayer(layerId()) && scene_.getGeometry(ids.geometry) &&
-          scene_.getBuffer(ids.buffer) && ver != storeVersion_.end() &&
-          ver->second == store_.getCpuDataVersion(ids.buffer);
+          di->pipeline == md.pipeline && scene_.getLayer(layerId()) && g &&
+          g->vertexBufferId == ids.buffer && g->indexBufferId == 0 &&
+          scene_.getBuffer(ids.buffer) && bytesOurs;
       if (intact) continue;
-      command(R"({"cmd":"delete","id":)" + std::to_string(ids.drawItem) + "}", nullptr);
-      command(R"({"cmd":"delete","id":)" + std::to_string(ids.geometry) + "}", nullptr);
-      command(R"({"cmd":"delete","id":)" + std::to_string(ids.buffer) + "}", nullptr);
-      store_.setCpuData(ids.buffer, nullptr, 0);
+      if (di)
+        command(R"({"cmd":"delete","id":)" + std::to_string(ids.drawItem) + "}", nullptr);
+      if (g)
+        command(R"({"cmd":"delete","id":)" + std::to_string(ids.geometry) + "}", nullptr);
+      if (scene_.getBuffer(ids.buffer) && bytesOurs) {
+        command(R"({"cmd":"delete","id":)" + std::to_string(ids.buffer) + "}", nullptr);
+        store_.setCpuData(ids.buffer, nullptr, 0);
+      }
       auto drop = [](std::vector<Id>& v, Id id) {
         v.erase(std::remove(v.begin(), v.end(), id), v.end());
       };
@@ -409,21 +435,29 @@ ManifestResult ManifestSceneBinding::reconcile() {
       drop(geometries_, ids.geometry);
       drop(buffers_, ids.buffer);
       storeVersion_.erase(ids.buffer);
-      wired_.erase(markId);
+      wired_.erase(md.id);
       lost = true;
-    } else {
-      for (Id id : {ids.drawItem, ids.geometry, ids.buffer}) {
-        if (scene_.getDrawItem(id) || scene_.getGeometry(id) || scene_.getBuffer(id) ||
-            scene_.getPane(id) || scene_.getLayer(id)) {
-          return fail(ManifestStatus::DuplicateId,
-                      "manifest mark '" + markId + "': id " + std::to_string(id) +
-                          " in the reserved manifest range is held by a control-path "
-                          "object; nothing was written");
-        }
-      }
     }
   }
   if (lost) manifest_->resetIncremental();
+
+  // Squatters, checked after the drops (a dropped mark may meet one now).
+  for (std::size_t i = 0; i < marks.size(); ++i) {
+    const auto& md = marks[i];
+    if (wired_.count(md.id)) continue;
+    const std::size_t rows = manifest_->model().tables.rowCount(md.tableId, src);
+    if (rows < (md.mark == Mark::Line ? 2u : 1u)) continue;  // stays empty
+    const MarkIds ids = markIds(i);
+    for (Id id : {ids.drawItem, ids.geometry, ids.buffer}) {
+      if (scene_.getDrawItem(id) || scene_.getGeometry(id) || scene_.getBuffer(id) ||
+          scene_.getPane(id) || scene_.getLayer(id)) {
+        return fail(ManifestStatus::DuplicateId,
+                    "manifest mark '" + md.id + "': id " + std::to_string(id) +
+                        " in the reserved manifest range is held by a control-path "
+                        "object; nothing was written");
+      }
+    }
+  }
   return {};
 }
 
