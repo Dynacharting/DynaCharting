@@ -6,8 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:1a8f1ada90bb7f99`
-- 29 instructions in 8 sections
+- Fingerprint: `fnv1a64:02104236d2cd48e6`
+- 31 instructions in 9 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -29,11 +29,14 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | `marks` | list | mark | `mark` | `type` |  | yes, non-empty | Marks: each encodes a source's rows onto a pipeline. |
 | `fit` | list | fit | `fit` | `type` |  |  | Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default. |
 | `follow` | single | follow | `follow` | `type` |  |  | Follow (required when a source is live): how the view's X window tracks a growing stream. One policy; no default. |
+| `axes` | list | guide | `axis` | `type` |  |  | Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane. |
 
 ## Instructions
 
 | instruction | category |
 |---|---|
+| [`axis.x@1`](#axis.x@1) | guide |
+| [`axis.y@1`](#axis.y@1) | guide |
 | [`coords.cartesian@1`](#coords.cartesian@1) | layout |
 | [`fit.fixed@1`](#fit.fixed@1) | fit |
 | [`fit.includeZero@1`](#fit.includeZero@1) | fit |
@@ -63,6 +66,173 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | [`transform.sort@1`](#transform.sort@1) | data |
 | [`transform.stack@1`](#transform.stack@1) | data |
 | [`transform.window@1`](#transform.window@1) | data |
+
+<a id="axis.x@1"></a>
+### `axis.x@1`
+
+Category: **guide**
+
+An optional horizontal axis for one X scale: a spine along the plot box's bottom (or top) edge, a tick and label per nice value of the visible domain, and an optional title under the labels. It reserves its gutter in the pane's layout box, so it needs layout.pane@1. scale.time gives time ticks labelled in the ISO grammar (date-time when the view crosses a UTC day); scale.linear gives numeric ticks. Labels that would overlap are thinned. Sizes are layout px and scale with the pixel ratio.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `id` | string |  | non-empty | Optional node id. |
+| `scale` | string | yes | non-empty | The X scale (scale.linear or scale.time) it labels: one some mark binds on x / x2. scale.time gives time ticks. |
+| `side` | string |  | one of `bottom`, `top` | `bottom` (default) or `top`. |
+| `title` | string |  | non-empty | Axis title, printable ASCII, centred under (or over) the labels. |
+| `size` | number |  | in [1, 2000] | Gutter height for ticks + labels, layout px. Default tick + one label line (19 at fontPx 11). A title adds its own line. |
+| `fontPx` | number |  | in [4, 200] | Label and title height, layout px. Default 11. |
+| `ticks` | number |  | integer; in [1, 50] | Target tick count (a hint; ticks land on nice values). Default 5. |
+| `tickColor` | string |  |  | Spine + tick colour, "#rrggbb[aa]". |
+| `labelColor` | string |  |  | Label + title colour, "#rrggbb[aa]". |
+
+References:
+
+- `scale` names a **scale** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-axis-x",
+  "data": {
+    "sources": [{
+        "id": "d",
+        "columns": {
+          "t": {
+            "dtype": "timestamp"
+          },
+          "y": {
+            "dtype": "f32"
+          }
+        }
+      }]
+  },
+  "layout": {
+    "type": "pane"
+  },
+  "scales": [{
+      "id": "xt",
+      "type": "time",
+      "domainFrom": {
+        "data": "d",
+        "field": "t"
+      },
+      "range": [-1, 1]
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": [-1, 1]
+    }],
+  "marks": [{
+      "id": "l",
+      "type": "line",
+      "from": "d",
+      "encoding": {
+        "x": {
+          "scale": "xt",
+          "field": "t"
+        },
+        "y": {
+          "scale": "sy",
+          "field": "y"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "lifetime",
+      "scale": "sy"
+    }],
+  "axes": [{
+      "type": "x",
+      "scale": "xt",
+      "title": "Time (UTC)"
+    }]
+}
+```
+
+<a id="axis.y@1"></a>
+### `axis.y@1`
+
+Category: **guide**
+
+An optional vertical axis for one Y scale: a spine along the plot box's left (or right) edge, a tick and label per nice value of the domain the plot box shows (through the scale and its fit, so it follows the fit), and an optional title. It reserves its gutter in the pane's layout box, so it needs layout.pane@1; with no axis the gutter is zero. Numeric ticks for scale.linear, time ticks for scale.time (the scale type decides; a column's `role` is not read). Sizes are layout px and scale with the pixel ratio.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `id` | string |  | non-empty | Optional node id. |
+| `scale` | string | yes | non-empty | The Y scale (scale.linear or scale.time) it labels: one some mark binds on a y channel. A fitted scale's axis follows its fit. |
+| `side` | string |  | one of `left`, `right` | `left` (default) or `right`. |
+| `title` | string |  | non-empty | Axis title, printable ASCII. Drawn horizontally in its own band of the TOP gutter, over the axis (text is never rotated). |
+| `size` | number |  | in [1, 2000] | Gutter width for ticks + labels, layout px. Default 64; a label wider than this is not drawn and is reported. |
+| `fontPx` | number |  | in [4, 200] | Label and title height, layout px. Default 11. |
+| `ticks` | number |  | integer; in [1, 50] | Target tick count (a hint; ticks land on nice values). Default 5. |
+| `tickColor` | string |  |  | Spine + tick colour, "#rrggbb[aa]". |
+| `labelColor` | string |  |  | Label + title colour, "#rrggbb[aa]". |
+
+References:
+
+- `scale` names a **scale** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-axis-y",
+  "data": {
+    "sources": [{
+        "id": "d",
+        "columns": {
+          "x": {
+            "dtype": "f32"
+          },
+          "y": {
+            "dtype": "f32"
+          }
+        }
+      }]
+  },
+  "layout": {
+    "type": "pane"
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [0, 1],
+      "range": [-1, 1]
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": [-1, 1]
+    }],
+  "marks": [{
+      "id": "p",
+      "type": "point",
+      "from": "d",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "y": {
+          "scale": "sy",
+          "field": "y"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "lifetime",
+      "scale": "sy"
+    }],
+  "axes": [{
+      "type": "y",
+      "scale": "sy",
+      "title": "Price"
+    }]
+}
+```
 
 <a id="coords.cartesian@1"></a>
 ### `coords.cartesian@1`
@@ -1279,7 +1449,7 @@ Example:
 
 Category: **data**
 
-A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped. `consume` (required, no default) declares how repeated records for one bucket are consumed: `latestPerBucket` keys rows by `x` and rewrites a held bucket's row in place (last write wins), so a stream that re-emits a bucket as it updates draws one bar holding the latest values; `append` keeps every record as its own row.
+A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped.
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
@@ -1288,7 +1458,6 @@ A data source bound to a logical stream by name. The host binds the name to a bi
 | `fields` | array | yes |  | The stream fields this source uses, by name (e.g. `["o","h","l","c"]`). Each becomes an f32 column of that name; the record's x lane is always the column `x`, so `x` is not listed. Every field must be one the bound schema carries. |
 | `fields[]` | string | yes | non-empty | A stream field name. |
 | `kind` | string |  | non-empty | Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind. |
-| `consume` | string | yes | one of `latestPerBucket`, `append` | Required, no default. How repeated records for one bucket (equal x) are consumed: `latestPerBucket` rewrites the held row IN PLACE, last write wins (one bar per bucket; also absorbs a replay that overlaps received buckets); `append` keeps every record as a new row. |
 
 Example:
 
@@ -1301,8 +1470,7 @@ Example:
         "id": "bars",
         "type": "stream",
         "stream": "bars",
-        "fields": ["o", "h", "l", "c"],
-        "consume": "latestPerBucket"
+        "fields": ["o", "h", "l", "c"]
       }]
   },
   "scales": [{

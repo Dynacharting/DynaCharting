@@ -186,6 +186,13 @@ export interface DcEngineHostInstance {
     droppedUnregisteredFrames: number;
     droppedUnboundFrames: number;
   };
+  /**
+   * Remove the manifest view (ENC-1743): its scene objects, the manifest, the
+   * registered stream schemas and the drop counters. Recipe/control-path
+   * objects are untouched. Called on a `{"type":"view-manifest-cleared"}` frame.
+   * Refused (nothing changed) while a beginFrame transaction is open.
+   */
+  clearManifest(): { ok: boolean; error: string };
   delete(): void;
 }
 

@@ -21,10 +21,13 @@
 // -----
 //   * pane region / plot box: canvas CLIP units, y UP (the same space as
 //     dc::PaneRegion, which the binding applies as the pane's scissor);
-//   * reservations: SURFACE PIXELS of the render target (`render(w,h)`'s w/h).
-//     A tick label is a fixed number of pixels tall at any chart size, so a
-//     gutter is pixels; only computePlotBox converts, and it needs the surface
-//     size to do so.
+//   * reservations: LAYOUT (CSS) PIXELS. A tick label is a fixed number of pixels
+//     tall at any chart size, so a gutter is pixels; only computePlotBox converts,
+//     and it needs the surface size (`render(w,h)`'s w/h, DEVICE pixels) and the
+//     PIXEL RATIO (device px per layout px, ENC-1696) to do so. A gutter of N
+//     layout px is N * pixelRatio surface px, so an axis keeps its size on a
+//     high-DPI canvas. The ratio defaults to 1, where layout px == surface px —
+//     exactly ENC-1711's behaviour.
 //
 // HOW MARKS ARE MAPPED INTO THE PLOT BOX
 // --------------------------------------
@@ -94,18 +97,37 @@ struct PlotBox {
 
   ClipRect pane;   // the pane rect (== LayoutPane::region)
   ClipRect plot;   // the pane inset by the gutters; == pane when no reservation
-  std::array<double, kGutterSides> gutterPx{{0.0, 0.0, 0.0, 0.0}};
+  std::array<double, kGutterSides> gutterPx{{0.0, 0.0, 0.0, 0.0}};  // layout px
+  // ENC-1696 — what the box was resolved against (0 when unknown).
+  int surfaceW{0};
+  int surfaceH{0};
+  double pixelRatio{1.0};
 
   // A gutter's own rect, in clip units: the band between the pane edge and the
   // plot box on that side, spanning the pane's full extent along it. Zero-width
   // (or zero-height) when nothing reserved it. Where axis furniture is placed.
   ClipRect gutter(GutterSide s) const;
+
+  // ENC-1696 — the band ONE reservation owns inside its gutter. Reservations on
+  // a side stack outward from the plot box in declaration order: the first one
+  // on the left side is the band [plot.xMin - px, plot.xMin], the next one sits
+  // left of that. Spans the pane's full extent along the side, like gutter().
+  // `index` is into `layout.reservations`; an out-of-range index, or a box that
+  // does not fit, returns a zero-area rect at the plot edge.
+  ClipRect band(const LayoutPane& layout, std::size_t index) const;
+
+  // ENC-1696 — layout px -> clip units across / up, at this box's surface size
+  // and pixel ratio (0 when the size is unknown).
+  double clipPerPxX() const;
+  double clipPerPxY() const;
 };
 
-// Resolve `layout` at a surface of `surfaceW` x `surfaceH` pixels. A size <= 0
-// is "unknown": the plot box is still exact (== pane) when no gutter is reserved,
-// and does not fit otherwise.
-PlotBox computePlotBox(const LayoutPane& layout, int surfaceW, int surfaceH);
+// Resolve `layout` at a surface of `surfaceW` x `surfaceH` DEVICE pixels, with
+// `pixelRatio` device px per layout px (ENC-1696; <= 0 or non-finite is treated
+// as 1). A size <= 0 is "unknown": the plot box is still exact (== pane) when no
+// gutter is reserved, and does not fit otherwise.
+PlotBox computePlotBox(const LayoutPane& layout, int surfaceW, int surfaceH,
+                       double pixelRatio = 1.0);
 
 // The affine taking PANE-LOCAL clip ([-1,1]^2 spans the pane) onto the plot box:
 // x' = sx*x + tx, y' = sy*y + ty — a dc::Transform's params.
