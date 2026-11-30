@@ -2174,7 +2174,7 @@ layout resolves in node and on a box with no adapter too; a manifest that reserv
 plot box until the first `render()`.
 
 **Verified at** the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — both re-checks above PASS.
-**Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — both
+**Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — both
 re-checks above PASS unchanged (ratio 1).
 
 ---
@@ -2226,7 +2226,7 @@ first render. (5) Use a sub-day grid, or accept epoch-aligned weeks.
 
 **Ticket.** None for (1)–(6); (7) is ENC-1698 (pan) plus an unticketed `guide.grid` unit.
 
-**Verified at** the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — both
+**Verified at** the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — both
 re-checks above PASS; default `ctest` 210/210.
 
 ---
@@ -2460,7 +2460,7 @@ archive members (`LayoutBox.cpp`, `instructions/LayoutPane.cpp`), both extracted
 `sha256 c3209ca4…`, 5,483,691 B (+45,723); the re-check above returned the same PRESENT/ABSENT
 split, 17,049 functions, **66 of 178** extracted, the same 16 zero-code subsystems (`core/src/layout/`
 is the unrelated legacy layout subsystem, still zero); `validate-node.mjs` PASS.
-**Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — the axis
+**Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — the axis
 units (`AxisV1.cpp`, `AxisX.cpp`, `AxisY.cpp`) and `Guide.cpp` are new archive members and all
 are extracted: the artifact is `sha256 63a1c4ac…`, 6,332,114 B; **77 of 189** extracted, 19,600
 defined functions, the same 16 zero-code subsystems (`recipe/` still 20 TUs, zero: `AxisRecipe`
