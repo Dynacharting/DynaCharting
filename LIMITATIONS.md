@@ -174,7 +174,7 @@ and still holds exactly 52 `add_test(`. No Dawn build was made.
 **Restamped** on the ENC-1697 branch (merged with `cc5c2d6`), 2026-11-30 — ENC-1697 added two
 default-build tests (`dc_enc1697_fit_policies`, `dc_enc1697_fit_precision`), taking the pair to
 **207/259** with the gap UNCHANGED at **52**; default `ctest` 207/207 green. The `DC_HAS_DAWN`
-block moved to `DAWNBLOCK` and still holds exactly 52 `add_test(`. No Dawn build was made.
+block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
@@ -1786,8 +1786,11 @@ domain and the fit is a y scale+offset on a transform (`dc::FitState`,
    land in the wrong place; it is refused at load, by name, citing this entry. The common case
    is volume bars measured from zero.
 2. **The transform is per fitted SCALE, not per pane.** `ManifestSceneBinding` creates one at
-   `kIdBase + kTransformOffset + i` and attaches it to the scale's marks. Its x half is the
-   identity; `follow.*`/pan (ENC-1698) has to compose with it, not replace it.
+   `kIdBase + kTransformOffset + i` and attaches it to the scale's marks. A draw item carries ONE
+   transform, so with a `layout.pane@1` (ENC-1711) a fitted mark carries the plot-box transform
+   COMPOSED with its fit (L.x; L.sy·F.y), re-composed on every fit or surface-size change, and
+   not the bare plot-box one. `follow.*`/pan (ENC-1698) must compose into the same transform,
+   not replace it.
 3. **A re-anchor is a full re-encode.** When the fit and the reference differ by more than
    `kFitMaxRatio` (8) in span or position, the reference moves to the fit. Measured
    (`dc_enc1697_fit_precision`, H = 4096 px): the transform's worst f32 error grows as R²
@@ -1799,8 +1802,9 @@ domain and the fit is a y scale+offset on a transform (`dc::FitState`,
    quantization alone is 1.5-2.3 px at every magnitude measured. At 0.1% (BTC: ~$98 tall) it is
    0.15-0.22 px. Encoding raw values instead of against a reference would be worse (3-4 px at
    0.01%), which is why the reference is anchored at the data.
-5. **Size: +268,342 B of `.wasm`** (5,437,968 → 5,706,310); 69 of 181 `libdc.a` members are
-   now extracted (64 of 176 before) — the five new ones are the fit files.
+5. **Size: +268,118 B of `.wasm`** (5,483,691 → 5,751,809, measured on the merge with ENC-1711;
+   +268,342 B on ENC-1693's base); 71 of 183 `libdc.a` members are now extracted (66 of 178
+   before) — the five new ones are the fit files.
 6. `fit.visibleX@1` is **O(rows)** per refit (the window is not assumed sorted), and its window is
    the x scale's domain until a host calls `setVisibleXWindow`. **No wasm export sets the window
    yet** — that is ENC-1698's `setViewportInput`.
@@ -1810,11 +1814,11 @@ domain and the fit is a y scale+offset on a transform (`dc::FitState`,
 **Re-check.**
 ```bash
 cmake --build build --target dc_enc1697_fit_policies dc_enc1697_fit_precision
-./build/core/dc_enc1697_fit_policies | tail -1     # -> 44 passed, 0 failed
+./build/core/dc_enc1697_fit_policies | tail -1     # -> 49 passed, 0 failed
 ./build/core/dc_enc1697_fit_precision | grep -E 'R = |PASS|FAIL'
 #  -> R = 8 worst 0.01563 px <- shipped; PASS
 ./build/core/dc_enc1697_fit_policies | grep 'DC-L-1697'   # (1): the constant-y refusal
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5706310
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5751809
 ```
 
 **Working around it.** (1) bind the baseline to a column of zeros on the same scale, or draw
@@ -1824,8 +1828,8 @@ anchor (`price - anchor`); no instruction does this yet.
 
 **Ticket.** ENC-1698 for (2) and (6). None for (1), (3), (4), (5), (7).
 
-**Verified at** the ENC-1697 branch (base `9ab52f3`), 2026-11-30 — the re-check above: 44/44,
-precision PASS at R = 8, 5,706,310 B.
+**Verified at** the ENC-1697 branch merged with `cc5c2d6` (ENC-1711), 2026-11-30 — the
+re-check above: 49/49, precision PASS at R = 8, 5,751,809 B.
 
 ---
 
@@ -1901,8 +1905,8 @@ test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT.
 block PASS, the four symbols PRESENT; the module is now **5,483,691 B** (+45,723 B for
 `layout.pane@1`, the layout box and `setSurfaceSize`, DC-L-1711). Limits (1)–(5) unchanged.
 **Restamped** on the ENC-1697 branch (merged with `cc5c2d6`), 2026-11-30 — native test PASS,
-the node block PASS, four symbols PRESENT; the module is now **NEWSIZE B** (+FITDELTA B for the
-four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads NEWSIZE.
+the node block PASS, four symbols PRESENT; the module is now **5,751,809 B** (++268,118 B for the
+four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5751809.
 
 ---
 
