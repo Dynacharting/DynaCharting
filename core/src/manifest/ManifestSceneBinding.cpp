@@ -319,6 +319,9 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     // then fold the restored columns from row 0.
     auto fresh = std::make_unique<Manifest>();
     if (fresh->load(json_).ok()) manifest_ = std::move(fresh);
+    // The failed update may have written some marks' tails into the store;
+    // repack every mark from the restored columns (ENC-1710).
+    manifest_->resetIncremental();
     if (!rebuild().ok()) unwireMarks();
     return r;
   }
