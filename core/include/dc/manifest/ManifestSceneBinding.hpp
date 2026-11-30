@@ -121,6 +121,8 @@ class ManifestSceneBinding {
   // manifest compiles from. A test builds a reference Manifest over it to prove
   // the incremental store bytes equal a full rebuild.
   BufferByteSource columnSource() const;
+  // The loaded manifest's text (empty before a successful load).
+  const std::string& manifestJson() const { return json_; }
 
  private:
   struct Rows {

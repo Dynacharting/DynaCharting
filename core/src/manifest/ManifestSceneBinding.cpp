@@ -6,6 +6,7 @@
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Scene.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -400,6 +401,12 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
         command(R"({"cmd":"delete","id":)" + std::to_string(diId) + "}", nullptr);
         command(R"({"cmd":"delete","id":)" + std::to_string(geoId) + "}", nullptr);
         command(R"({"cmd":"delete","id":)" + std::to_string(bufId) + "}", nullptr);
+        auto drop = [](std::vector<Id>& v, Id id) {
+          v.erase(std::remove(v.begin(), v.end(), id), v.end());
+        };
+        drop(drawItems_, diId);
+        drop(geometries_, geoId);
+        drop(buffers_, bufId);
         wired_.erase(cm.id);
       }
       if (ManifestResult pl = ensurePaneLayer(); !pl.ok()) return pl;
