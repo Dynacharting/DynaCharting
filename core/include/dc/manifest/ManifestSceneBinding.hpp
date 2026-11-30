@@ -192,7 +192,8 @@ class ManifestSceneBinding {
   // scale has not been fitted, or none of its marks has rows).
   Id fitTransformId(const std::string& scaleId) const;
 
-  // Remove every scene object this binding created and forget the manifest.
+  // Remove every scene object this binding created and forget the manifest,
+  // the registered stream schemas and the drop counters (ENC-1695).
   void clear();
 
   bool loaded() const { return manifest_ != nullptr; }
