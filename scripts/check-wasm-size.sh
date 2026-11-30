@@ -31,7 +31,10 @@ budget=$WASM_SIZE_BUDGET_BYTES
 if [ "${1:-}" = "--budget" ]; then
   # Exists so scripts/wasm-size.test.ts can prove this check CAN fail, on every
   # run. It is not a way to raise the budget — that is the constant above.
-  [[ "${2:-}" =~ ^[0-9]+$ ]] || { printf 'CANNOT RUN: --budget needs a byte count\n'; exit 2; }
+  # A positive decimal byte count: no leading zero (bash reads 010 as octal and
+  # dies on 08), at most 15 digits (no 64-bit wraparound), and nothing after it.
+  [ $# -eq 2 ] && [[ "$2" =~ ^[1-9][0-9]{0,14}$ ]] \
+    || { printf 'CANNOT RUN: usage: --budget <positive byte count>\n'; exit 2; }
   budget=$2
   printf 'note: budget overridden to %s B (negative control; the real budget is %s B)\n' \
     "$budget" "$WASM_SIZE_BUDGET_BYTES"
