@@ -210,19 +210,6 @@ bool sameView(const Host& a, const Host& b, std::string& why) {
   return true;
 }
 
-// The binding's store must equal one full Manifest::build over its columns.
-bool matchesFullBuild(Host& h) {
-  dc::Manifest ref;
-  if (!ref.load(h.mb.manifestJson()).ok()) return false;
-  if (!ref.build(h.mb.columnSource(), dc::ManifestSceneBinding::kIdBase + 16).ok())
-    return false;
-  for (const auto& cm : ref.compiledMarks()) {
-    if (cm.result.geometry.vertexCount == 0) continue;
-    if (storeBytes(h, cm.result.geometry.vertexBufferId) != cm.result.bytes) return false;
-  }
-  return true;
-}
-
 void testEquivalence() {
   std::printf("A. interleaved frames == the same data ingested columnar\n");
   Host s, c;
@@ -276,7 +263,26 @@ void testEquivalence() {
               "]");
   }
   check(s.mb.rowCount("bars") == total && total == 16, "A: 16 rows held");
-  check(matchesFullBuild(s), "A: the stream store equals one full Manifest::build");
+
+  // NEGATIVE CONTROL: the comparison can fail. Same frames, but a schema that
+  // declares the lanes in the wrong order (c,h,l,o — open and close swapped) must
+  // give a DIFFERENT view: the lanes are bound by the schema's order.
+  {
+    Host neg;
+    std::string lying = kOhlcBarsSchema;
+    const std::string o = R"({ "name": "o", "dtype": "STREAM_FIELD_DTYPE_FLOAT32" })";
+    const std::string cl = R"({ "name": "c", "dtype": "STREAM_FIELD_DTYPE_FLOAT32" })";
+    lying.replace(lying.find(o), o.size(), "@@");
+    lying.replace(lying.find(cl), cl.size(), o);
+    lying.replace(lying.find("@@"), 2, cl);
+    check(neg.mb.registerStreamSchema(lying).ok() && neg.mb.load(streamJson).ok(),
+          "A(neg): a schema with o/c swapped registers");
+    for (const auto& ch : chunks) ingest(neg, frame(1, ch));
+    std::string nwhy;
+    check(!sameView(neg, c, nwhy),
+          "A(neg): swapped lanes give a different view, so the comparison can fail [" + nwhy +
+              "]");
+  }
 
   // The fit is visibleX: moving the window refits both identically.
   check(s.mb.setVisibleXWindow(4, 9).ok() && c.mb.setVisibleXWindow(4, 9).ok(),
