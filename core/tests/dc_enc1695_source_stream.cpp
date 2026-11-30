@@ -92,7 +92,7 @@ std::string candleManifest(const std::string& sourceNode) {
 // Fields deliberately NOT in the schema's lane order (o,h,l,c): de-interleaving
 // must go by name.
 const std::string kStreamSource =
-    R"({"id":"bars","type":"stream","stream":"bars","kind":"ohlc-bars","fields":["c","l","h","o"]})";
+    R"({"id":"bars","type":"stream","consume":"append","stream":"bars","kind":"ohlc-bars","fields":["c","l","h","o"]})";
 const std::string kColumnsSource =
     R"({"id":"bars","columns":{"x":{"dtype":"f32"},"c":{"dtype":"f32"},"l":{"dtype":"f32"},"h":{"dtype":"f32"},"o":{"dtype":"f32"}}})";
 
@@ -296,7 +296,7 @@ void testEquivalence() {
   // A source using a SUBSET of the stream's fields reads only those lanes.
   Host sub;
   const std::string subJson = R"({"version":"dc-manifest/1","id":"close-line",
-"data":{"sources":[{"id":"bars","type":"stream","stream":"bars","fields":["c"]}]},
+"data":{"sources":[{"id":"bars","type":"stream","consume":"append","stream":"bars","fields":["c"]}]},
 "scales":[{"id":"sx","type":"linear","domainFrom":{"data":"bars","field":"x"},"range":"width"},
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"close","type":"line","from":"bars","pipeline":"line2d@1",
@@ -327,7 +327,7 @@ void testEquivalence() {
 void testFieldAbsent() {
   std::printf("B. a field the schema does not carry fails naming it\n");
   const std::string badSource =
-      R"({"id":"bars","type":"stream","stream":"bars","fields":["o","h","l","c","v"]})";
+      R"({"id":"bars","type":"stream","consume":"append","stream":"bars","fields":["o","h","l","c","v"]})";
   const std::string json = std::string(R"({"version":"dc-manifest/1","id":"v",
 "data":{"sources":[)") + badSource + R"(]},
 "scales":[{"id":"sx","type":"linear","domainFrom":{"data":"bars","field":"x"},"range":"width"},
@@ -363,29 +363,29 @@ void testFieldAbsent() {
     Host h;
     check(h.mb.registerStreamSchema(kOhlcBarsSchema).ok(), "B: schema registers");
     auto r = h.mb.load(candleManifest(
-        R"({"id":"bars","type":"stream","stream":"bars","kind":"trades","fields":["o","h","l","c"]})"));
+        R"({"id":"bars","type":"stream","consume":"append","stream":"bars","kind":"trades","fields":["o","h","l","c"]})"));
     check(!r.ok() && has(r.message, "'trades'") && has(r.message, "'ohlc-bars'"),
           "B: a kind mismatch fails naming both kinds [" + r.message + "]");
   }
   {  // manifest-level errors of the unit itself
     Host h;
     auto r = h.mb.load(candleManifest(
-        R"({"id":"bars","type":"stream","stream":"bars","fields":["x","o","h","l","c"]})"));
+        R"({"id":"bars","type":"stream","consume":"append","stream":"bars","fields":["x","o","h","l","c"]})"));
     check(!r.ok() && has(r.message, "'x' is reserved"), "B: listing 'x' is refused [" +
                                                             r.message + "]");
-    r = h.mb.load(candleManifest(R"({"id":"bars","type":"stream","stream":"bars","fields":[]})"));
+    r = h.mb.load(candleManifest(R"({"id":"bars","type":"stream","consume":"append","stream":"bars","fields":[]})"));
     check(!r.ok() && has(r.message, "'fields' is empty"), "B: empty fields refused");
     r = h.mb.load(candleManifest(
-        R"({"id":"bars","type":"stream","stream":"bars","fields":["o","o","h","l","c"]})"));
+        R"({"id":"bars","type":"stream","consume":"append","stream":"bars","fields":["o","o","h","l","c"]})"));
     check(!r.ok() && has(r.message, "listed twice"), "B: a duplicate field refused");
     r = h.mb.load(candleManifest(
-        R"({"id":"bars","type":"stream","stream":"bars","bufferId":1,"fields":["o","h","l","c"]})"));
+        R"({"id":"bars","type":"stream","consume":"append","stream":"bars","bufferId":1,"fields":["o","h","l","c"]})"));
     check(!r.ok() && r.status == dc::ManifestStatus::UnknownParam && has(r.message, "bufferId"),
           "B: a manifest naming a bufferId is refused (D3) [" + r.message + "]");
     r = h.mb.load(candleManifest(
-        R"({"id":"bars","type":"stream","stream":"bars","kind":"","fields":["o","h","l","c"]})"));
+        R"({"id":"bars","type":"stream","consume":"append","stream":"bars","kind":"","fields":["o","h","l","c"]})"));
     check(!r.ok() && has(r.message, "kind"), "B: an empty 'kind' is refused, not read as no check");
-    r = h.mb.load(candleManifest(R"({"id":"bars","type":"stream","fields":["o","h","l","c"]})"));
+    r = h.mb.load(candleManifest(R"({"id":"bars","type":"stream","consume":"append","fields":["o","h","l","c"]})"));
     check(!r.ok() && has(r.message, "stream"), "B: 'stream' is required");
   }
 }

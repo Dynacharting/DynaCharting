@@ -26,6 +26,12 @@
 //     ticket that consumes them (axes, ENC-1696). source.columns@1 keeps its
 //     (uninterpreted) `role`, unchanged.
 // Adding either later is an additive param on this unit, not a new major.
+//
+// ENC-1721 (SPEC D13) — `consume`, REQUIRED with no default (D5 style): how
+// repeated records for one bucket (equal x) are consumed. `append` keeps every
+// record (ENC-1695's behaviour); `latestPerBucket` rewrites the held row in
+// place, last write wins. The rewrite itself is the host binding's
+// (ManifestSceneBinding::ingestFrame); LIMITATIONS.md DC-L-1721.
 #include "Builtins.hpp"
 
 #include <unordered_set>
@@ -56,6 +62,15 @@ std::vector<ParamSpec> params() {
           .req()
           .arrayOf(ParamSpec::of("field", kParamString, "A stream field name.").reqId()),
       kind,
+      // ENC-1721 (SPEC D13): required, no default (D5 style).
+      ParamSpec::of("consume", kParamString,
+                    "Required, no default. How repeated records for one bucket "
+                    "(equal x) are consumed: `latestPerBucket` rewrites the held "
+                    "row IN PLACE, last write wins (one bar per bucket; also "
+                    "absorbs a replay that overlaps received buckets); `append` "
+                    "keeps every record as a new row.")
+          .req()
+          .oneOf({"latestPerBucket", "append"}),
   };
 }
 
@@ -66,6 +81,9 @@ ManifestResult apply(const InstructionNode& node, ManifestModel& m) {
   decl.stream = v["stream"].GetString();
   auto k = v.FindMember("kind");
   if (k != v.MemberEnd()) decl.streamKind = k->value.GetString();
+  decl.consume = std::string(v["consume"].GetString()) == "latestPerBucket"
+                     ? ManifestModel::Source::Consume::LatestPerBucket
+                     : ManifestModel::Source::Consume::Append;
 
   const auto& fields = v["fields"];
   if (fields.Empty()) {
@@ -122,10 +140,15 @@ void registerSourceStreamV1(InstructionRegistry& r) {
       "(ingestFrame): `x`, the record's x lane, then one f32 column per listed "
       "field. Every listed field must be one the schema carries, and `kind`, when "
       "given, must equal the schema's; a mismatch fails naming the field or kind. "
-      "Frames on a buffer id no schema names are counted and dropped.";
+      "Frames on a buffer id no schema names are counted and dropped. `consume` "
+      "(required, no default) declares how repeated records for one bucket are "
+      "consumed: `latestPerBucket` keys rows by `x` and rewrites a held bucket's "
+      "row in place (last write wins), so a stream that re-emits a bucket as it "
+      "updates draws one bar holding the latest values; `append` keeps every "
+      "record as its own row.";
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-source-stream",
 "data":{"sources":[{"id":"bars","type":"stream","stream":"bars",
-  "fields":["o","h","l","c"]}]},
+  "fields":["o","h","l","c"],"consume":"latestPerBucket"}]},
 "scales":[{"id":"sx","type":"linear","domainFrom":{"data":"bars","field":"x"},"range":"width"},
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"candles","type":"candle","from":"bars","pipeline":"instancedCandle@1",

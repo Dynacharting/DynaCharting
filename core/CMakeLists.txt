@@ -731,6 +731,15 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1717_discovered_space PRIVATE dc)
   add_test(NAME dc_enc1717_discovered_space COMMAND dc_enc1717_discovered_space)
+  # ENC-1721 — source.stream@1's `consume` rule (manifest-view-plan SPEC D13):
+  # latestPerBucket rewrites a repeated bucket's row in place (no stale mixed
+  # bar, through the ENC-1710 incremental path), append keeps every record, and
+  # there is no default.
+  add_executable(dc_enc1721_consume_rule
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1721_consume_rule.cpp"
+  )
+  target_link_libraries(dc_enc1721_consume_rule PRIVATE dc)
+  add_test(NAME dc_enc1721_consume_rule COMMAND dc_enc1721_consume_rule)
 
   # ENC-1711 — `layout.pane@1`, the pane layout box: plot box + gutters
   # (manifest-view-plan SPEC §3 (e), D6). dc_enc1711_test_gutter_unit.cpp is a
