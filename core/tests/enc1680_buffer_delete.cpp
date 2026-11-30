@@ -155,6 +155,10 @@ void storeOnlyBufferUntouched() {
   e.store.setCpuData(BUF, glyphs, sizeof(glyphs));
   DC_CHECK(e.ok(R"({"cmd":"bufferKeepLast","bufferId":2300000,"bytes":0})"));
   DC_CHECK(e.ok(R"({"cmd":"bufferSetMaxBytes","bufferId":2300000,"maxBytes":4})"));
+  // setMaxBytes has now created an EMPTY ingest entry; cache commands after it
+  // must still leave the glyphs alone (review finding on the first cut).
+  DC_CHECK(e.ok(R"({"cmd":"bufferKeepLast","bufferId":2300000,"bytes":0})"));
+  DC_CHECK(e.ok(R"({"cmd":"bufferEvictFront","bufferId":2300000,"bytes":4})"));
   DC_CHECK(e.hookCalls == 0);
   DC_CHECK(e.store.getCpuDataSize(BUF) == sizeof(glyphs));
   std::printf("store-only buffer untouched by cache commands  OK\n");
@@ -202,6 +206,36 @@ void recreateInsideFrame() {
   std::printf("frame: delete + recreate keeps only the new bytes  OK\n");
 }
 
+// Delete + recreate inside a frame that is then REJECTED: the rollback restores
+// the old buffer, so its bytes and cap must come back too (review finding).
+void recreateInsideRejectedFrame() {
+  Engine e;
+  DC_CHECK(e.create(BUF));
+  DC_CHECK(e.ok(R"({"cmd":"bufferSetMaxBytes","bufferId":2300000,"maxBytes":64})"));
+  e.batch(BUF, 40, 0x66);
+  DC_CHECK(e.ok(R"({"cmd":"beginFrame","frameId":3})"));
+  DC_CHECK(e.del(BUF));
+  DC_CHECK(e.create(BUF));
+  DC_CHECK(e.ingest.getBufferSize(BUF) == 0);
+  DC_CHECK(!e.ok(R"({"cmd":"commitFrame","frameId":4})"));  // rejected
+  e.syncAll();
+  DC_CHECK(e.scene.hasBuffer(BUF));
+  DC_CHECK(e.ingest.getBufferSize(BUF) == 40);
+  DC_CHECK(e.ingest.getMaxBytes(BUF) == 64);
+  DC_CHECK(e.store.getCpuDataSize(BUF) == 40);
+  DC_CHECK(e.store.getCpuData(BUF)[0] == 0x66);
+
+  // Same, rejected because a later command in the frame failed.
+  DC_CHECK(e.ok(R"({"cmd":"beginFrame","frameId":5})"));
+  DC_CHECK(e.del(BUF));
+  DC_CHECK(e.create(BUF));
+  DC_CHECK(!e.ok(R"({"cmd":"delete","id":999})"));  // fails -> frame failed
+  DC_CHECK(!e.ok(R"({"cmd":"commitFrame","frameId":5})"));
+  DC_CHECK(e.ingest.getBufferSize(BUF) == 40);
+  DC_CHECK(e.store.getCpuDataSize(BUF) == 40);
+  std::printf("frame: rejected delete + recreate restores old bytes and cap  OK\n");
+}
+
 }  // namespace
 
 int main() {
@@ -210,6 +244,7 @@ int main() {
   storeOnlyBufferUntouched();
   rejectedFrameKeepsBytes();
   recreateInsideFrame();
+  recreateInsideRejectedFrame();
   std::printf("ENC-1680 PASS\n");
   return 0;
 }
