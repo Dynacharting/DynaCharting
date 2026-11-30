@@ -21,10 +21,13 @@
 // -----
 //   * pane region / plot box: canvas CLIP units, y UP (the same space as
 //     dc::PaneRegion, which the binding applies as the pane's scissor);
-//   * reservations: SURFACE PIXELS of the render target (`render(w,h)`'s w/h).
-//     A tick label is a fixed number of pixels tall at any chart size, so a
-//     gutter is pixels; only computePlotBox converts, and it needs the surface
-//     size to do so.
+//   * reservations: LAYOUT (CSS) PIXELS. A tick label is a fixed number of pixels
+//     tall at any chart size, so a gutter is pixels; only computePlotBox converts,
+//     and it needs the surface size (`render(w,h)`'s w/h, DEVICE pixels) and the
+//     PIXEL RATIO (device px per layout px, ENC-1696) to do so. A gutter of N
+//     layout px is N * pixelRatio surface px, so an axis keeps its size on a
+//     high-DPI canvas. The ratio defaults to 1, where layout px == surface px —
+//     exactly ENC-1711's behaviour.
 //
 // HOW MARKS ARE MAPPED INTO THE PLOT BOX
 // --------------------------------------
