@@ -408,6 +408,37 @@ assert(host.bufferCount() >= controlBuffers, "control-path buffers still present
 assert(bytesEqual(readBuffer(10), controlBytes10), "control-path buffer 10 bytes unchanged");
 assert(mdoc2.drawItems["3"]?.pipeline === "triSolid@1", "control-path drawItem 3 unchanged");
 
+// ENC-1710: on literal-domain scales an append is a pure tail encode in the
+// SHIPPED module too — the same draw item, geometry and buffer ids, the buffer
+// growing by exactly one candle6 record (24B) and one line2d segment (16B).
+// (The byte-for-byte equality with a full build is dc_enc1710_incremental_append;
+// getBufferBytes reads the ingest store and cannot see compiled bytes.)
+const literal = structuredClone(candleManifest);
+literal.id = "enc1710-literal";
+literal.scales = [
+  { id: "xt", type: "time", domain: [t0, t0 + 60000 * 1000], range: "width" },
+  { id: "yp", type: "linear", domain: [0, 200], range: "height" },
+];
+assert(host.loadManifest(JSON.stringify(literal)).ok, "ENC-1710: literal-domain manifest loads");
+assert(host.ingestColumns("ohlc", cols).ok, `ENC-1710: ingest ${N} rows`);
+const ldoc1 = JSON.parse(host.getSceneDocument(false));
+const lItems1 = Object.keys(ldoc1.drawItems ?? {}).filter((id) => Number(id) >= MANIFEST_BASE).sort();
+const lCandle = Object.entries(ldoc1.drawItems).find(([id, d]) => Number(id) >= MANIFEST_BASE && d.pipeline === "instancedCandle@1")?.[1];
+const lGeo1 = lCandle && ldoc1.geometries[String(lCandle.geometryId)];
+const lBuf1 = lGeo1 && ldoc1.buffers[String(lGeo1.vertexBufferId)];
+assert(lBuf1?.byteLength === N * 24, `ENC-1710: candle buffer is ${N} x 24B (got ${lBuf1?.byteLength})`);
+for (let a = 0; a < 3; a++) {
+  const r = host.ingestColumns("ohlc", { t: [t0 + 60000 * (N + a)], open: [100], high: [102], low: [99], close: [101] });
+  assert(r.ok, `ENC-1710: append ${a + 1} ok`);
+}
+const ldoc2 = JSON.parse(host.getSceneDocument(false));
+const lItems2 = Object.keys(ldoc2.drawItems ?? {}).filter((id) => Number(id) >= MANIFEST_BASE).sort();
+const lGeo2 = ldoc2.geometries[String(lCandle?.geometryId)];
+const lBuf2 = lGeo2 && ldoc2.buffers[String(lGeo2.vertexBufferId)];
+assert(JSON.stringify(lItems2) === JSON.stringify(lItems1), "ENC-1710: same manifest draw item ids after 3 appends");
+assert(lGeo2?.vertexBufferId === lGeo1?.vertexBufferId && lGeo2?.vertexCount === N + 3, `ENC-1710: same candle geometry + buffer, ${N + 3} instances (got ${lGeo2?.vertexCount})`);
+assert(lBuf2?.byteLength === (N + 3) * 24, `ENC-1710: candle buffer grew to ${(N + 3) * 24}B (got ${lBuf2?.byteLength})`);
+
 // ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert
 //    the methods exist on the surface (the browser harness validates pixels).
