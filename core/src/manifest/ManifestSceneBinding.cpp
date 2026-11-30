@@ -697,6 +697,194 @@ Id ManifestSceneBinding::fitTransformId(const std::string& scaleId) const {
   return 0;
 }
 
+// ===========================================================================
+// guides (ENC-1696)
+// ===========================================================================
+namespace {
+
+// The box of a laid-out run's glyph quads (what lands on screen).
+void quadBox(const TextLayoutResult& r, double& x0, double& y0, double& x1, double& y1) {
+  x0 = y0 = std::numeric_limits<double>::infinity();
+  x1 = y1 = -std::numeric_limits<double>::infinity();
+  for (std::size_t i = 0; i + 7 < r.glyphInstances.size(); i += 8) {
+    x0 = std::min(x0, static_cast<double>(r.glyphInstances[i]));
+    y0 = std::min(y0, static_cast<double>(r.glyphInstances[i + 1]));
+    x1 = std::max(x1, static_cast<double>(r.glyphInstances[i + 2]));
+    y1 = std::max(y1, static_cast<double>(r.glyphInstances[i + 3]));
+  }
+}
+
+std::string styleCmd(Id di, const Rgba& c, const double* lineWidth) {
+  std::string s = R"({"cmd":"setDrawItemStyle","drawItemId":)" + std::to_string(di) +
+                  R"(,"r":)" + num(c.r) + R"(,"g":)" + num(c.g) + R"(,"b":)" + num(c.b) +
+                  R"(,"a":)" + num(c.a);
+  if (lineWidth) s += R"(,"lineWidth":)" + num(*lineWidth);
+  return s + "}";
+}
+
+}  // namespace
+
+// Redraw every guide from the current view: generate its segments + text runs,
+// lay the text out with the host's glyph atlas, and (re)create its lineAA@1 /
+// textSDF@1 draw items in the guide pane. A guide is furniture, so a failure to
+// draw one is a warning (guideWarnings()), never an error that would fail the
+// ingest or load that triggered the redraw.
+ManifestResult ManifestSceneBinding::refreshGuides() {
+  unwireGuides();
+  guideWarnings_.clear();
+  guidesWantFont_ = false;
+  const bool any = manifest_ && !manifest_->model().guides.empty() && hasLayout() &&
+                   box_.fits && box_.surfaceW > 0 && box_.surfaceH > 0;
+  if (!any) {
+    if (guidePaneCreated_) {
+      if (scene_.getPane(guidePaneId()))
+        command(R"({"cmd":"delete","id":)" + std::to_string(guidePaneId()) + "}", nullptr);
+      guidePaneCreated_ = false;
+    }
+    return {};
+  }
+
+  // The guide pane: the whole layout pane, NOT the plot box — the data pane's
+  // scissor is the plot box, so furniture in the gutters drawn there would be
+  // clipped away. No clear colour, so it never erases the data pane (DC-L18).
+  std::string err;
+  if (guidePaneCreated_ && !scene_.getPane(guidePaneId())) guidePaneCreated_ = false;
+  if (!guidePaneCreated_) {
+    if (!command(R"({"cmd":"createPane","id":)" + std::to_string(guidePaneId()) +
+                     R"(,"name":"manifest-guides"})",
+                 &err)) {
+      guideWarnings_.push_back("guides: cannot create their pane: " + err);
+      return {};
+    }
+    guidePaneCreated_ = true;
+  }
+  if (!scene_.getLayer(guideLayerId()) &&
+      !command(R"({"cmd":"createLayer","id":)" + std::to_string(guideLayerId()) +
+                   R"(,"paneId":)" + std::to_string(guidePaneId()) + "}",
+               &err)) {
+    guideWarnings_.push_back("guides: cannot create their layer: " + err);
+    return {};
+  }
+  const ClipRect& pr = box_.pane;
+  command(R"({"cmd":"setPaneRegion","id":)" + std::to_string(guidePaneId()) +
+              R"(,"clipXMin":)" + num(pr.xMin) + R"(,"clipXMax":)" + num(pr.xMax) +
+              R"(,"clipYMin":)" + num(pr.yMin) + R"(,"clipYMax":)" + num(pr.yMax) + "}",
+          nullptr);
+
+  const double W = box_.surfaceW;
+  const double H = box_.surfaceH;
+  const bool haveFont = atlas_ && atlas_->fontLoaded();
+  guidesWantFont_ = !haveFont;
+  // Lay a run out at the origin: fontPx layout px -> clip height, and an x scale
+  // of H/W so glyphs keep the font's proportions on a non-square canvas.
+  auto layoutRun = [&](const std::string& text, double fontPx, TextLayoutResult& out) {
+    if (!haveFont) return false;
+    std::vector<std::uint32_t> cps;
+    cps.reserve(text.size());
+    for (unsigned char c : text) cps.push_back(c);
+    if (!cps.empty()) atlas_->ensureGlyphs(cps.data(), static_cast<std::uint32_t>(cps.size()));
+    const float fontSize = static_cast<float>(fontPx * pixelRatio_ * 2.0 / H);
+    out = layoutText(*atlas_, text.c_str(), 0.0f, 0.0f, fontSize,
+                     static_cast<float>(atlas_->glyphPx()), static_cast<float>(H / W));
+    return out.glyphCount > 0;
+  };
+  GuideMeasure measure = [&](const std::string& text, double fontPx, double& w, double& h) {
+    TextLayoutResult r;
+    if (!layoutRun(text, fontPx, r)) return false;
+    double x0, y0, x1, y1;
+    quadBox(r, x0, y0, x1, y1);
+    w = x1 - x0;
+    h = y1 - y0;
+    return true;
+  };
+  const GuideContext ctx{*manifest_, manifest_->model().layout, box_, measure};
+
+  const auto& guides = manifest_->model().guides;
+  for (std::size_t i = 0; i < guides.size(); ++i) {
+    GuideOutput out;
+    guides[i].generate(ctx, out);
+    for (auto& w : out.warnings) guideWarnings_.push_back(std::move(w));
+    const Id base = idBase_ + kGuideOffset + static_cast<Id>(8 * i);
+
+    auto emit = [&](Id k, const char* format, const char* pipeline, std::uint32_t count,
+                    const std::vector<float>& data, const std::string& style) {
+      const Id buf = base + k, geo = base + k + 1, di = base + k + 2;
+      const auto bytes = static_cast<std::uint32_t>(data.size() * sizeof(float));
+      const bool ok =
+          command(R"({"cmd":"createBuffer","id":)" + std::to_string(buf) +
+                      R"(,"byteLength":)" + std::to_string(bytes) + "}",
+                  &err) &&
+          (guideBuffers_.push_back(buf), true) &&
+          command(R"({"cmd":"createGeometry","id":)" + std::to_string(geo) +
+                      R"(,"vertexBufferId":)" + std::to_string(buf) +
+                      R"(,"vertexCount":)" + std::to_string(count) + R"(,"format":")" +
+                      format + R"("})",
+                  &err) &&
+          (guideGeometries_.push_back(geo), true) &&
+          command(R"({"cmd":"createDrawItem","id":)" + std::to_string(di) +
+                      R"(,"layerId":)" + std::to_string(guideLayerId()) + "}",
+                  &err) &&
+          (guideItems_.push_back(di), true) &&
+          command(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(di) +
+                      R"(,"pipeline":")" + pipeline + R"(","geometryId":)" +
+                      std::to_string(geo) + "}",
+                  &err) &&
+          command(style, &err);
+      if (!ok) {
+        guideWarnings_.push_back(guides[i].where + ": cannot draw it: " + err);
+        return;
+      }
+      store_.setCpuData(buf, reinterpret_cast<const std::uint8_t*>(data.data()), bytes);
+    };
+
+    const auto nseg = static_cast<std::uint32_t>(out.segments.size() / 4);
+    if (nseg > 0) {
+      const double lw = out.lineWidthPx * pixelRatio_;
+      emit(0, "rect4", "lineAA@1", nseg, out.segments, styleCmd(base + 2, out.lineColor, &lw));
+    }
+
+    std::vector<float> glyphs;
+    for (const GuideText& t : out.texts) {
+      TextLayoutResult r;
+      if (!layoutRun(t.text, t.fontPx, r)) continue;
+      double x0, y0, x1, y1;
+      quadBox(r, x0, y0, x1, y1);
+      const double dx = t.alignH == TextAlignH::Left     ? t.x - x0
+                        : t.alignH == TextAlignH::Right  ? t.x - x1
+                                                         : t.x - (x0 + x1) * 0.5;
+      const double dy = t.alignV == TextAlignV::Top      ? t.y - y1
+                        : t.alignV == TextAlignV::Bottom ? t.y - y0
+                                                         : t.y - (y0 + y1) * 0.5;
+      for (std::size_t g = 0; g + 7 < r.glyphInstances.size(); g += 8) {
+        glyphs.push_back(static_cast<float>(r.glyphInstances[g] + dx));
+        glyphs.push_back(static_cast<float>(r.glyphInstances[g + 1] + dy));
+        glyphs.push_back(static_cast<float>(r.glyphInstances[g + 2] + dx));
+        glyphs.push_back(static_cast<float>(r.glyphInstances[g + 3] + dy));
+        for (std::size_t k = 4; k < 8; ++k) glyphs.push_back(r.glyphInstances[g + k]);
+      }
+    }
+    if (!glyphs.empty()) {
+      emit(3, "glyph8", "textSDF@1", static_cast<std::uint32_t>(glyphs.size() / 8), glyphs,
+           styleCmd(base + 5, out.textColor, nullptr));
+    }
+  }
+  return {};
+}
+
+void ManifestSceneBinding::unwireGuides() {
+  for (Id id : guideItems_)
+    command(R"({"cmd":"delete","id":)" + std::to_string(id) + "}", nullptr);
+  for (Id id : guideGeometries_)
+    command(R"({"cmd":"delete","id":)" + std::to_string(id) + "}", nullptr);
+  for (Id id : guideBuffers_) {
+    command(R"({"cmd":"delete","id":)" + std::to_string(id) + "}", nullptr);
+    store_.setCpuData(id, nullptr, 0);
+  }
+  guideItems_.clear();
+  guideGeometries_.clear();
+  guideBuffers_.clear();
+}
+
 void ManifestSceneBinding::unwireMarks() {
   // Draw items first (they reference geometries), then geometries, then buffers.
   for (Id id : drawItems_)
