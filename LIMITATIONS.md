@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **198** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **199** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "198/198 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "199/199 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,15 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 250  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 198  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 251  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 199  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:1994-2644` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 198 outside, 250 total. (It was `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
+`core/CMakeLists.txt:2007-2657` — verified by counting, not assumed: 52 `add_test(` inside that
+one block, 199 outside, 251 total. (It was `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
-374, 391 and 1994, and the first three contain **no** `add_test` at all, so the "fourth hit"
+374, 391 and 2007, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
 
 **Target-level gap: 51 executables**, and the breakdown matters because two of the things people
@@ -150,6 +150,10 @@ test (`dc_enc1680_buffer_delete`), taking the pair to **198/250** with the gap U
 (`grep` counts above, measured in the ENC-1680 worktree; default `ctest` 198/198 green). The
 `DC_HAS_DAWN` block moved to `1994-2644` and still holds exactly 52 `add_test(`. No Dawn build
 was made, so the executable counts are carried forward from ENC-1432.
+**Restamped** on the ENC-1691 branch (base `5bef275`), 2026-11-30 — ENC-1691 added one
+default-build test (`dc_enc1691_instruction_registry`), taking the pair to **199/251** with the
+gap UNCHANGED at **52**; default `ctest` 199/199 green. The `DC_HAS_DAWN` block moved to
+`2007-2657` and still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
@@ -759,7 +763,14 @@ entry is about the centre and the aspect and not about smoothness.
 aspect term or a documented "clip units, pre-scale yourself" contract.
 
 **Verified at** `ENC-995 HEAD`, 2026-09-14 — greps 1-4 run in the ENC-995 worktree; the render
-measurement from a `dc_gpu` harness against `build-dawn` on Vulkan/NVK.
+measurement from a `dc_gpu` harness against `build-dawn` on Vulkan/NVK. **Restamped** on the
+ENC-1691 branch (base `5bef275`), 2026-11-30 — greps 1-4 re-run after the instruction-registry
+port: `Manifest::build` still ends its `compile` call at `nullptr, md.lineStyle);`, no
+`core/src/manifest/` file names `segmentsPerArc`/`segmentsPerTurn`/`PolarParams`, `polarToClip`
+is unchanged and no chart uses `"arc"`. The registry did not add an `arc` unit: v0's
+`Manifest::load` never accepted `"type":"arc"` (only `ManifestValidator` does), so under the
+registry a manifest arc is an unknown instruction (`mark.arc@1`) — still true that no manifest
+key moves the centre. The render measurement is carried forward.
 
 ## DC-L12 — A candle6 `halfWidth` is a request, not the rendered width 🟡
 
@@ -1910,8 +1921,9 @@ Since ENC-993 (`6a6f3d4`) a line mark gets `lineAA@1` unless it explicitly asks 
 every target is `sampleCount = 1` — so lineAA's shader coverage is the only antialiasing the
 engine has, and it is the only line pipeline that honours `lineWidth` and the dash pattern.
 
-Opt back out by pinning `"pipeline": "line2d@1"` on the mark (inference reads both directions,
-`core/src/manifest/Manifest.cpp:454-463`) or passing `LineStyle::Line2d`. `CrosshairRecipe` and
+Opt back out by pinning `"pipeline": "line2d@1"` on the mark (inference reads both directions —
+`applyV0Mark` in `core/src/manifest/instructions/MarkV0.cpp` since ENC-1691, which moved it out of
+`Manifest.cpp`; re-derive the line, do not quote it) or passing `LineStyle::Line2d`. `CrosshairRecipe` and
 `DebugOverlay` are deliberate holdouts. Reach for it only when you want a raw 1px hairline.
 
 ### C3 — A `pick()` of 0 under node means "no WebGPU", not "picking is unwired"
