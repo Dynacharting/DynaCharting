@@ -22,6 +22,7 @@
 #include "dc/scene/Types.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -100,6 +101,18 @@ struct ManifestModel {
     bool autodomain{false};
     bool nice{false};
     int niceTarget{5};
+    // The column dtypes this scale accepts (§6.1 #2). Declared by the scale's unit,
+    // so a mark checks a binding without knowing which scale instruction made it.
+    std::vector<DType> accepts;
+    // Re-fold the auto-domain over the live columns (O(Δ)). Set by the scale's
+    // unit when it binds a domainFrom; build() calls it and knows no scale class.
+    std::function<void(const TableStore&, const BufferByteSource&)> refold;
+
+    bool acceptsDType(DType d) const {
+      for (DType a : accepts)
+        if (a == d) return true;
+      return false;
+    }
   };
 
   struct ChannelBind {
