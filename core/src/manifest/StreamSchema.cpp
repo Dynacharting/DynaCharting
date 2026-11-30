@@ -59,7 +59,8 @@ bool readInt64(const rapidjson::Value& v, std::int64_t& out) {
   }
   if (v.IsString()) {
     const std::string s = v.GetString();
-    if (s.empty()) return false;
+    // protojson's decimal form only: no leading whitespace or '+'.
+    if (s.empty() || !(s[0] == '-' || (s[0] >= '0' && s[0] <= '9'))) return false;
     errno = 0;
     char* end = nullptr;
     const long long n = std::strtoll(s.c_str(), &end, 10);
@@ -157,6 +158,11 @@ ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out) {
       const rapidjson::Value& f = (*v)[i];
       const std::string at = "stream '" + out.name + "' fields[" + std::to_string(i) + "]: ";
       if (!f.IsObject()) return bad(at + "must be an object { name, dtype }");
+      // checkNoDuplicateKeys does not descend: a repeated key here would be read
+      // first-wins and the second silently ignored.
+      if (auto r = checkNoDuplicateKeys(f, kWhere, "fields[" + std::to_string(i) + "]");
+          !r.ok())
+        return r;
       if (auto r = closedRecord(f, at, {{"name", "name"}, {"dtype", "dtype"}}); !r.ok())
         return r;
       const rapidjson::Value* fn = member(f, "name", "name");
@@ -182,6 +188,7 @@ ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out) {
   if ((v = member(doc, "timeBasis", "time_basis"))) {
     const std::string at = "stream '" + out.name + "' timeBasis: ";
     if (!v->IsObject()) return bad(at + "must be an object");
+    if (auto r = checkNoDuplicateKeys(*v, kWhere, "timeBasis"); !r.ok()) return r;
     if (auto r = closedRecord(*v, at,
                               {{"baseMs", "base_ms"},
                                {"periodMs", "period_ms"},
