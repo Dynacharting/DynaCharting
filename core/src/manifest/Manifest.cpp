@@ -83,7 +83,68 @@ ManifestResult Manifest::load(const std::string& jsonText,
     for (const auto& ser : f.series) s.markIds.push_back(ser.markId);
     fitStates_.push_back(std::move(s));
   }
+  // ENC-1698: the view's X scale. A follow policy has already resolved (and
+  // required) it; without one, a viewport input needs it, and is refused with
+  // this reason when there is none.
+  if (!model_.viewXScale.empty()) {
+    view_.xScaleId = model_.viewXScale;
+  } else {
+    std::string xs;
+    ManifestResult vr = resolveViewXScale(model_, &xs);
+    if (vr.ok()) view_.xScaleId = xs;
+    else viewError_ = vr.message;
+  }
+  input_.following = model_.follow.declared;
   return r;
+}
+
+// ===========================================================================
+// view X scale (ENC-1698) — see resolveViewXScale in ManifestModel.hpp
+// ===========================================================================
+ManifestResult resolveViewXScale(const ManifestModel& m, std::string* scaleId) {
+  std::string found;
+  std::string firstMark;
+  for (const auto& md : m.marks) {
+    for (const auto& cd : md.channels) {
+      if (cd.channel != Channel::X && cd.channel != Channel::X2) continue;
+      const std::string at = "mark '" + md.id + "' channel '" + toString(cd.channel) + "'";
+      if (cd.isConstant || cd.scaleId.empty()) {
+        return ManifestResult{
+            ManifestStatus::BadParam,
+            at + " is placed " +
+                (cd.isConstant ? std::string("at a constant x") : std::string("with no scale")) +
+                "; a view window moves every mark through one X scale, so every x "
+                "channel must bind it (LIMITATIONS.md DC-L-1698)",
+            md.id, "marks['" + md.id + "'].encoding"};
+      }
+      if (found.empty()) {
+        found = cd.scaleId;
+        firstMark = md.id;
+      } else if (cd.scaleId != found) {
+        return ManifestResult{
+            ManifestStatus::BadParam,
+            at + " binds scale '" + cd.scaleId + "' while mark '" + firstMark +
+                "' binds '" + found + "'; a view window moves every mark through ONE "
+                "X scale (LIMITATIONS.md DC-L-1698)",
+            md.id, "marks['" + md.id + "'].encoding"};
+      }
+    }
+  }
+  if (found.empty()) {
+    return ManifestResult{ManifestStatus::MissingSection,
+                          "no mark places x through a scale, so there is no X window "
+                          "to move"};
+  }
+  const ManifestModel::ScaleEntry* e = m.scaleEntry(found);
+  if (!e || (e->type != ScaleType::Linear && e->type != ScaleType::Time)) {
+    return ManifestResult{
+        ManifestStatus::BadParam,
+        "X scale '" + found + "' is " + (e ? e->instruction : std::string("undeclared")) +
+            "; a view window pans and zooms a continuous scale (scale.linear, scale.time)",
+        found, "scales['" + found + "']"};
+  }
+  *scaleId = found;
+  return {};
 }
 
 // ===========================================================================
@@ -99,16 +160,19 @@ void openDegenerate(double& lo, double& hi) {
   hi += h;
 }
 
-// Does the reference still resolve the fit in f32? (kFitMaxRatio)
-bool referenceHolds(const FitState& s) {
-  const double ref = s.refHi - s.refLo;
-  const double fit = s.hi - s.lo;
+// Does a reference [refLo, refHi] still resolve [lo, hi] in f32? (kFitMaxRatio)
+bool spanHolds(double refLo, double refHi, double lo, double hi) {
+  const double ref = refHi - refLo;
+  const double fit = hi - lo;
   const double ratio = ref / fit;
-  if (ratio > kFitMaxRatio || ratio < 1.0 / kFitMaxRatio) return false;
-  const double p0 = (s.lo - s.refLo) / ref;
-  const double p1 = (s.hi - s.refLo) / ref;
+  if (!std::isfinite(ratio) || ratio > kFitMaxRatio || ratio < 1.0 / kFitMaxRatio)
+    return false;
+  const double p0 = (lo - refLo) / ref;
+  const double p1 = (hi - refLo) / ref;
   return std::fabs(p0) <= kFitMaxRatio && std::fabs(p1) <= kFitMaxRatio;
 }
+
+bool referenceHolds(const FitState& s) { return spanHolds(s.refLo, s.refHi, s.lo, s.hi); }
 
 // encoded = r0 + (v - a0) k / (a1 - a0);  want  r0 + (v - f0) k / (f1 - f0)
 //   => sy = (a1 - a0) / (f1 - f0),  ty = r0 + (a0 - f0) k / (f1 - f0) - r0 sy.
@@ -137,6 +201,11 @@ bool Manifest::runFits(const BufferByteSource& src) {
         ser.hasWindow = true;
         ser.x0 = xWindow0_;
         ser.x1 = xWindow1_;
+      } else if (view_.active && ser.xScaleId == view_.xScaleId) {
+        // ENC-1698: the view window (follow / pan / zoom) is what is visible.
+        ser.hasWindow = true;
+        ser.x0 = std::min(view_.x0, view_.x1);
+        ser.x1 = std::max(view_.x0, view_.x1);
       } else if (!ser.xScaleId.empty()) {
         const auto* xs = model_.scaleEntry(ser.xScaleId);
         if (xs && !xs->scale->domain().empty) {
