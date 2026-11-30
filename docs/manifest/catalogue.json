@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:97895df1eb2a515c",
+  "fingerprint": "fnv1a64:f1864144a0df3337",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -2552,6 +2552,135 @@
                 "field": "y"
               }
             }
+          }
+        ]
+      }
+    },
+    {
+      "key": "source.stream@1",
+      "name": "source.stream",
+      "major": 1,
+      "category": "data",
+      "modifier": false,
+      "doc": "A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The source id marks and scales refer to."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The logical stream name, as the stream schema's `name` carries it (e.g. `bars`). Never a buffer id or a request id."
+        },
+        {
+          "name": "fields",
+          "types": [
+            "array"
+          ],
+          "required": true,
+          "items": {
+            "name": "field",
+            "types": [
+              "string"
+            ],
+            "required": true,
+            "nonEmpty": true,
+            "doc": "A stream field name."
+          },
+          "doc": "The stream fields this source uses, by name (e.g. `[\"o\",\"h\",\"l\",\"c\"]`). Each becomes an f32 column of that name; the record's x lane is always the column `x`, so `x` is not listed. Every field must be one the bound schema carries."
+        },
+        {
+          "name": "kind",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "nonEmpty": true,
+          "doc": "Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind."
+        }
+      ],
+      "references": [],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-source-stream",
+        "data": {
+          "sources": [
+            {
+              "id": "bars",
+              "type": "stream",
+              "stream": "bars",
+              "fields": [
+                "o",
+                "h",
+                "l",
+                "c"
+              ]
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domainFrom": {
+              "data": "bars",
+              "field": "x"
+            },
+            "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "candles",
+            "type": "candle",
+            "from": "bars",
+            "pipeline": "instancedCandle@1",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "yOpen": {
+                "scale": "sy",
+                "field": "o"
+              },
+              "yClose": {
+                "scale": "sy",
+                "field": "c"
+              },
+              "yHigh": {
+                "scale": "sy",
+                "field": "h"
+              },
+              "yLow": {
+                "scale": "sy",
+                "field": "l"
+              },
+              "width": {
+                "value": 0.4
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.lifetime@1",
+            "scale": "sy"
           }
         ]
       }
