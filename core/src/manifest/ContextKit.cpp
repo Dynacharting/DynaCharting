@@ -277,13 +277,14 @@ std::vector<WorkedManifest> ContextKit::workedManifests() {
       "t":{"dtype":"f32"},"volume":{"dtype":"f32"},"close":{"dtype":"f32"}}}}]},
   "scales":[
     {"id":"px","type":"linear","domainFrom":{"data":"bars","field":"t"},"range":"width"},
-    {"id":"py","type":"linear","domainFrom":{"data":"bars","field":"volume"},"range":"height"}],
+    {"id":"py","type":"linear","range":"height"}],
   "coords":{"type":"cartesian"},
   "marks":[
     {"id":"bars","type":"rect","from":"bars","pipeline":"instancedRect@1",
      "encoding":{"x":{"scale":"px","field":"t"},"y":{"scale":"py","field":"volume"},
        "x2":{"scale":"px","field":"close"},"y2":{"scale":"py","field":"close"},
-       "color":{"value":"#42a5f5"}}}]
+       "color":{"value":"#42a5f5"}}}],
+  "fit":[{"type":"fit.lifetime@1","scale":"py"},{"type":"fit.includeZero@1","scale":"py"}]
 })JSON"});
 
   // --- Anchor 2: candlestick + SMA(20). Exercises a `window` transform output,
@@ -305,8 +306,7 @@ std::vector<WorkedManifest> ContextKit::workedManifests() {
      "stream":{"class":"incremental","cadence":"perFrame"}}],
   "scales":[
     {"id":"xt","type":"time","domainFrom":{"data":"ohlc","field":"t"},"range":"width"},
-    {"id":"yp","type":"linear","domainFrom":{"data":"ohlc","fields":["low","high"]},
-     "range":"height","nice":true}],
+    {"id":"yp","type":"linear","range":"height","nice":true}],
   "coords":{"type":"cartesian"},
   "marks":[
     {"id":"candles","type":"candle","from":"withSma","pipeline":"instancedCandle@1",
@@ -317,7 +317,8 @@ std::vector<WorkedManifest> ContextKit::workedManifests() {
        "color":{"condition":{"value":"#26a69a"},"value":"#ef5350"}}},
     {"id":"smaLine","type":"line","from":"withSma","pipeline":"lineAA@1",
      "encoding":{"x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"sma20"},
-       "color":{"value":"#ffb300"}}}]
+       "color":{"value":"#ffb300"}}}],
+  "fit":[{"type":"fit.visibleX@1","scale":"yp"}]
 })JSON"});
 
   // --- Anchor 3: treemap-style bin -> aggregate -> rect. Exercises multi-stage
@@ -344,13 +345,13 @@ std::vector<WorkedManifest> ContextKit::workedManifests() {
      "stream":{"class":"windowed","cadence":"onHop"}}],
   "scales":[
     {"id":"px","type":"linear","domain":[0,1],"range":"width"},
-    {"id":"py","type":"linear","domainFrom":{"data":"leaves","field":"size"},
-     "range":"height"}],
+    {"id":"py","type":"linear","range":"height"}],
   "coords":{"type":"cartesian"},
   "marks":[
     {"id":"cells","type":"rect","from":"leaves","pipeline":"instancedRect@1",
      "encoding":{"x":{"scale":"px","field":"size"},"y":{"scale":"py","field":"size"},
-       "x2":{"scale":"px","field":"c"},"y2":{"scale":"py","field":"c"}}}]
+       "x2":{"scale":"px","field":"c"},"y2":{"scale":"py","field":"c"}}}],
+  "fit":[{"type":"fit.lifetime@1","scale":"py"}]
 })JSON"});
 
   return out;

@@ -31,6 +31,8 @@
 
 namespace dc {
 
+class InstructionRegistry;
+
 // ---------------------------------------------------------------------------
 // ManifestStatus — the outcome of a parse / build. Ok carries an empty message;
 // every failure mode carries a clear, localized message (which ref dangled, which
@@ -165,6 +167,7 @@ struct ManifestModel {
     std::string domainColumn;                // first domainFrom field (back-compat)
     std::vector<std::string> domainColumns;  // ALL domainFrom fields (ENC-622)
     bool autodomain{false};
+    bool literalDomain{false};  // ENC-1697: a literal `domain` was supplied
     bool nice{false};
     int niceTarget{5};
     // The column dtypes this scale accepts (§6.1 #2). Declared by the scale's unit,
@@ -203,6 +206,51 @@ struct ManifestModel {
     std::optional<Rgba> colorDown;
   };
 
+  // -------------------------------------------------------------------------
+  // ENC-1697 — FIT (SPEC D5, D10). A fit gives one continuous Y scale its
+  // domain. Units in the `fit` section fill a FitEntry per scale: exactly one
+  // POLICY (`compute`) plus any number of MODIFIERS (`modify`, applied in
+  // manifest order). The section's finalize resolves which mark columns feed it
+  // (`series`). Manifest::build / refit run it; none of them knows a policy name.
+  // -------------------------------------------------------------------------
+  struct FitSeries {
+    Id tableId{kInvalidId};
+    std::string markId;
+    std::string xField;        // "" => the mark has no x field (no window filter)
+    bool xTimestamp{false};    // the x field is an i64 epoch-ms column
+    std::string xScaleId;      // the x channel's scale ("" => identity)
+    std::vector<std::string> yFields;  // every y-group field bound to the scale
+    // The visible X window, in the x field's data units — filled per run by
+    // Manifest before `compute` is called. hasWindow=false => every row is in.
+    bool hasWindow{false};
+    double x0{0.0};
+    double x1{0.0};
+  };
+  struct FitInput {
+    const TableStore& tables;
+    const BufferByteSource& src;
+    const std::vector<FitSeries>& series;
+  };
+  // Returns false when the policy has nothing to fit yet (no rows / an empty
+  // window); the previous fit is then held.
+  using FitPolicyFn =
+      std::function<bool(const FitInput& in, double& lo, double& hi)>;
+  using FitModifierFn = std::function<void(double& lo, double& hi)>;
+
+  struct FitEntry {
+    std::string scaleId;
+    std::string policy;      // unit key of the policy ("" until one names the scale)
+    std::string policyPath;  // e.g. "fit[0]"
+    FitPolicyFn compute;
+    std::vector<std::string> modifiers;  // unit keys, manifest order
+    std::vector<FitModifierFn> modify;
+    std::vector<FitSeries> series;       // filled by the fit section's finalize
+  };
+
+  // The registry the dispatcher is walking (set by dispatchManifest), so a
+  // section's finalize can name a category's units without hard-coding them.
+  const InstructionRegistry* registry{nullptr};
+
   std::string manifestId;
   TableStore tables;
   Id nextTableId{1};
@@ -215,6 +263,9 @@ struct ManifestModel {
 
   std::vector<MarkEntry> marks;
   std::unordered_map<std::string, std::size_t> markById;
+
+  std::vector<FitEntry> fits;                                // ENC-1697
+  std::unordered_map<std::string, std::size_t> fitByScale;   // scale id -> fits[]
 
   std::vector<TransformEntry> transforms;  // ENC-1709
   std::vector<Note> notes;                 // ENC-1709 — warnings

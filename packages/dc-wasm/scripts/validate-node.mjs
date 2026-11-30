@@ -291,7 +291,7 @@ const candleManifest = {
   },
   scales: [
     { id: "xt", type: "time", domainFrom: { data: "ohlc", field: "t" }, range: "width" },
-    { id: "yp", type: "linear", domainFrom: { data: "ohlc", fields: ["low", "high"] }, range: "height" },
+    { id: "yp", type: "linear", range: "height" },
   ],
   marks: [
     {
@@ -316,6 +316,8 @@ const candleManifest = {
       encoding: { x: { scale: "xt", field: "t" }, y: { scale: "yp", field: "close" } },
     },
   ],
+  // ENC-1697: every continuous Y scale states its fit; there is no default.
+  fit: [{ type: "fit.visibleX@1", scale: "yp" }],
 };
 
 // Unknown is an error, never ignored (D8) — and the error names it.
@@ -323,6 +325,15 @@ const badManifest = structuredClone(candleManifest);
 badManifest.marks[0].encoding.strokeWidth = { value: 2 };
 const bad1 = host.loadManifest(JSON.stringify(badManifest));
 assert(!bad1.ok && /strokeWidth/.test(bad1.error), `unknown encoding key refused by name (${bad1.error})`);
+// ENC-1697: no fit on a Y scale is refused naming fit.*, and so is a modifier alone.
+const noFit = structuredClone(candleManifest);
+delete noFit.fit;
+const bad3 = host.loadManifest(JSON.stringify(noFit));
+assert(!bad3.ok && /fit\.\*/.test(bad3.error) && /'yp'/.test(bad3.error), `a Y scale with no fit is refused naming fit.* (${bad3.error})`);
+const zeroOnly = structuredClone(candleManifest);
+zeroOnly.fit = [{ type: "fit.includeZero@1", scale: "yp" }];
+const bad4 = host.loadManifest(JSON.stringify(zeroOnly));
+assert(!bad4.ok && /fit\.includeZero@1/.test(bad4.error) && /modifier/.test(bad4.error), `fit.includeZero@1 alone is refused (${bad4.error})`);
 const bad2 = host.loadManifest("{ not json");
 assert(!bad2.ok && /^BadJson:/.test(bad2.error), `invalid JSON refused (${bad2.error})`);
 
@@ -388,6 +399,18 @@ assert(candleGeo?.vertexCount === N && candleGeo?.format === "candle6", `candle 
 const lineItem = mItems.find(([, d]) => d.pipeline === "line2d@1")?.[1];
 const lineGeo = lineItem && mdoc.geometries[String(lineItem.geometryId)];
 assert(lineGeo?.vertexCount === 2 * (N - 1), `line geometry: ${2 * (N - 1)} vertices (got ${lineGeo?.vertexCount})`);
+
+// ENC-1697 (D10): the fit reaches the view as a transform both manifest marks
+// carry (they share the fitted scale 'yp').
+const fitTid = candleItem?.transformId;
+assert(
+  fitTid >= MANIFEST_BASE && lineItem?.transformId === fitTid && mdoc.transforms?.[String(fitTid)],
+  `both manifest draw items carry the fit transform (${fitTid})`,
+);
+assert(
+  JSON.parse(liveCatalogue).instructions.some((u) => u.key === "fit.includeZero@1" && u.modifier === true),
+  "the catalogue publishes fit.includeZero@1 as a modifier",
+);
 
 // A second ingest appends and REPLACES the draw items (no scene-object leak).
 const more = host.ingestColumns("ohlc", {

@@ -54,7 +54,7 @@ const char* kCandleSma = R"JSON(
     } }] },
   "scales": [
     { "id":"xt","type":"time","domainFrom":{"data":"ohlc","field":"t"},"range":"width" },
-    { "id":"yp","type":"linear","domainFrom":{"data":"ohlc","fields":["low","high"]},"range":"height" }
+    { "id":"yp","type":"linear","range":"height" }
   ],
   "marks": [
     { "id":"candles","type":"candle","from":"ohlc","pipeline":"instancedCandle@1",
@@ -66,7 +66,8 @@ const char* kCandleSma = R"JSON(
     { "id":"smaLine","type":"line","from":"ohlc","pipeline":"line2d@1",
       "encoding":{ "x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"sma20"},
         "color":{"value":"#ffb300"} } }
-  ]
+  ],
+  "fit": [ { "type":"fit.lifetime@1","scale":"yp" } ]
 }
 )JSON";
 
@@ -77,12 +78,13 @@ const char* kPoints = R"JSON(
       "x": {"dtype":"f32"}, "y": {"dtype":"f32"}, "k": {"dtype":"cat"} } }] },
   "scales": [
     { "id":"sx","type":"linear","domainFrom":{"data":"s","field":"x"},"range":"width" },
-    { "id":"sy","type":"linear","domainFrom":{"data":"s","field":"y"},"range":"height" }
+    { "id":"sy","type":"linear","range":"height" }
   ],
   "marks": [
     { "id":"dots","type":"point","from":"s","pipeline":"points@1",
       "encoding":{ "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"} } }
-  ]
+  ],
+  "fit": [ { "type":"fit.lifetime@1","scale":"sy" } ]
 }
 )JSON";
 
@@ -316,9 +318,9 @@ int main() {
           "review: i32 channel refused at load by name; previous view kept");
     r = h.mb.load(R"({"version":"dc-manifest/1",
       "data":{"sources":[{"id":"s","columns":{"x":{"dtype":"f32"},"y":{"dtype":"i32"}}}]},
-      "scales":[{"id":"sy","type":"linear","domainFrom":{"data":"s","field":"y"},"range":"height"}],
+      "scales":[{"id":"sx","type":"linear","domainFrom":{"data":"s","field":"y"},"range":"width"}],
       "marks":[{"id":"dots","type":"point","from":"s","pipeline":"points@1",
-        "encoding":{"x":{"field":"x"},"y":{"field":"x","scale":"sy"}}}]})");
+        "encoding":{"x":{"field":"x","scale":"sx"},"y":{"field":"x"}}}]})");
     if (r.ok() || r.message.find("auto-domains over i32") == std::string::npos)
       std::printf("    i32 domain -> %s\n", r.message.c_str());
     check(!r.ok() && r.message.find("auto-domains over i32") != std::string::npos,

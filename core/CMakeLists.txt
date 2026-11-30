@@ -693,6 +693,22 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1693_manifest_scene PRIVATE dc)
   add_test(NAME dc_enc1693_manifest_scene COMMAND dc_enc1693_manifest_scene)
 
+  # ENC-1697 — the fit units (manifest-view-plan SPEC D5, D10, §5 Q8):
+  # fit.visibleX@1 / fit.lifetime@1 / fit.fixed@1 + the fit.includeZero@1
+  # modifier, the no-default requirement, and a fit that moves the view through
+  # a transform with no re-encode. _precision is the f32 measurement the ticket
+  # asks for first; it prints the table the PR records.
+  add_executable(dc_enc1697_fit_policies
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1697_fit_policies.cpp"
+  )
+  target_link_libraries(dc_enc1697_fit_policies PRIVATE dc)
+  add_test(NAME dc_enc1697_fit_policies COMMAND dc_enc1697_fit_policies)
+  add_executable(dc_enc1697_fit_precision
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1697_fit_precision.cpp"
+  )
+  target_link_libraries(dc_enc1697_fit_precision PRIVATE dc)
+  add_test(NAME dc_enc1697_fit_precision COMMAND dc_enc1697_fit_precision)
+
   # ENC-620a (Epic ENC-620) — Manifest LOAD-TIME VALIDATOR: the four §6.1 anti-
   # nonsense checks run WITHOUT data (ref resolution; column-set + dtype inference
   # via each transform's inferSchema; channel↔scale↔dtype↔pipeline/format matrix;

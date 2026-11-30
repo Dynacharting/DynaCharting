@@ -126,6 +126,9 @@ ManifestResult applySection(const InstructionRegistry& reg, const SectionDef& se
                      "manifest: missing '" + sec.path() + "'"),
                 "", sec.path());
     }
+    if (sec.finalize && sec.finalizeWhenAbsent) {
+      if (auto r = sec.finalize(model); !r.ok()) return at(r, "", sec.path());
+    }
     return {};
   }
 
@@ -251,6 +254,7 @@ ManifestResult dispatchManifest(const rapidjson::Value& d,
   }
   auto idIt = d.FindMember("id");
   if (idIt != d.MemberEnd()) model.manifestId = idIt->value.GetString();
+  model.registry = &registry;  // ENC-1697: a finalize may list a category's units
 
   for (const SectionDef* sec : registry.sections()) {
     if (auto r = applySection(registry, *sec, d, model); !r.ok()) return r;

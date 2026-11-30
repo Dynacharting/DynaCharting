@@ -20,12 +20,13 @@ void registerMarkCandleV1(InstructionRegistry& r) {
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-mark-candle",
 "data":{"sources":[{"id":"d","columns":{"t":{"dtype":"f32"},"o":{"dtype":"f32"},
   "h":{"dtype":"f32"},"l":{"dtype":"f32"},"c":{"dtype":"f32"}}}]},
-"scales":[{"id":"yp","type":"linear","domainFrom":{"data":"d","fields":["l","h"]},"range":"height"}],
+"scales":[{"id":"yp","type":"linear","range":"height"}],
 "marks":[{"id":"k","type":"candle","from":"d",
   "encoding":{"x":{"field":"t"},"yOpen":{"scale":"yp","field":"o"},
     "yHigh":{"scale":"yp","field":"h"},"yLow":{"scale":"yp","field":"l"},
     "yClose":{"scale":"yp","field":"c"},"width":{"value":0.4},
-    "color":{"condition":{"value":"#26a69a"},"value":"#ef5350"}}}]})JSON";
+    "color":{"condition":{"value":"#26a69a"},"value":"#ef5350"}}}],
+"fit":[{"type":"lifetime","scale":"yp"}]})JSON";
   d.apply = [](const InstructionNode& n, ManifestModel& m) {
     return applyV0Mark(n, m, Mark::Candle);
   };

@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:50864ec77ac86d3f",
+  "fingerprint": "fnv1a64:17f8713217e7daef",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -72,6 +72,19 @@
       "order": 40,
       "unknownStatus": "UnknownMarkType",
       "doc": "Marks: each encodes a source's rows onto a pipeline."
+    },
+    {
+      "key": "fit",
+      "path": "fit",
+      "shape": "list",
+      "category": "fit",
+      "prefix": "fit",
+      "typeKey": "type",
+      "required": false,
+      "nonEmpty": false,
+      "order": 50,
+      "unknownStatus": "UnknownInstruction",
+      "doc": "Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default."
     }
   ],
   "instructions": [
@@ -80,6 +93,7 @@
       "name": "coords.cartesian",
       "major": 1,
       "category": "layout",
+      "modifier": false,
       "doc": "Cartesian coordinates: x and y scales map independently onto the pane. The `coords` section is optional and this is the system a manifest without one is drawn in.",
       "params": [],
       "references": [],
@@ -133,10 +147,365 @@
       }
     },
     {
+      "key": "fit.fixed@1",
+      "name": "fit.fixed",
+      "major": 1,
+      "category": "fit",
+      "modifier": false,
+      "doc": "Fix a Y scale's domain to explicit [min, max] bounds. The data is never read: values outside the bounds draw outside the plot.",
+      "params": [
+        {
+          "name": "scale",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The continuous (scale.linear) Y scale this fit applies to."
+        },
+        {
+          "name": "min",
+          "types": [
+            "number"
+          ],
+          "required": true,
+          "doc": "The lower bound of the Y domain."
+        },
+        {
+          "name": "max",
+          "types": [
+            "number"
+          ],
+          "required": true,
+          "doc": "The upper bound of the Y domain; must be greater than `min`."
+        }
+      ],
+      "references": [
+        {
+          "path": "scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-fit-fixed",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domainFrom": {
+              "data": "d",
+              "field": "x"
+            },
+            "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.fixed@1",
+            "scale": "sy",
+            "min": 0,
+            "max": 100
+          }
+        ]
+      }
+    },
+    {
+      "key": "fit.includeZero@1",
+      "name": "fit.includeZero",
+      "major": 1,
+      "category": "fit",
+      "modifier": true,
+      "doc": "Modifier: widen the Y domain the scale's fit policy produced so it contains 0 (e.g. volume bars measured from zero). It needs a policy on the same scale and never satisfies the fit requirement on its own.",
+      "params": [
+        {
+          "name": "scale",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The continuous (scale.linear) Y scale this fit applies to."
+        }
+      ],
+      "references": [
+        {
+          "path": "scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-fit-includezero",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "v": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domainFrom": {
+              "data": "d",
+              "field": "x"
+            },
+            "range": "width"
+          },
+          {
+            "id": "sv",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "y": {
+                "scale": "sv",
+                "field": "v"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.lifetime@1",
+            "scale": "sv"
+          },
+          {
+            "type": "fit.includeZero@1",
+            "scale": "sv"
+          }
+        ]
+      }
+    },
+    {
+      "key": "fit.lifetime@1",
+      "name": "fit.lifetime",
+      "major": 1,
+      "category": "fit",
+      "modifier": false,
+      "doc": "Fit a Y scale to every row seen so far: the running [min, max] of every y field the scale places, folded in O(new rows). Extremes stay in the domain after they scroll out of view. 'Lifetime' is the discovered extent: rows the engine no longer holds are not remembered.",
+      "params": [
+        {
+          "name": "scale",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The continuous (scale.linear) Y scale this fit applies to."
+        }
+      ],
+      "references": [
+        {
+          "path": "scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-fit-lifetime",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domainFrom": {
+              "data": "d",
+              "field": "x"
+            },
+            "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "l",
+            "type": "line",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.lifetime@1",
+            "scale": "sy"
+          }
+        ]
+      }
+    },
+    {
+      "key": "fit.visibleX@1",
+      "name": "fit.visibleX",
+      "major": 1,
+      "category": "fit",
+      "modifier": false,
+      "doc": "Fit a Y scale to the data inside the visible X window: the [min, max] of every y field the scale places, over the rows whose x lies in the window. Extremes outside the window are ignored. The window is the view's (the x scale's domain until the view sets one); with an empty window the last fit is held.",
+      "params": [
+        {
+          "name": "scale",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The continuous (scale.linear) Y scale this fit applies to."
+        }
+      ],
+      "references": [
+        {
+          "path": "scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-fit-visiblex",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domain": [
+              0,
+              100
+            ],
+            "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.visibleX@1",
+            "scale": "sy"
+          }
+        ]
+      }
+    },
+    {
       "key": "mark.candle@1",
       "name": "mark.candle",
       "major": 1,
       "category": "mark",
+      "modifier": false,
       "doc": "One OHLC candle per row on instancedCandle@1: `x`, `yOpen`, `yHigh`, `yLow`, `yClose` (aliases open/high/low/close) and a half-width `width`. `color` may carry a `condition` whose value is the up colour, its own `value` being the down colour.",
       "params": [
         {
@@ -285,13 +654,6 @@
           {
             "id": "yp",
             "type": "linear",
-            "domainFrom": {
-              "data": "d",
-              "fields": [
-                "l",
-                "h"
-              ]
-            },
             "range": "height"
           }
         ],
@@ -331,6 +693,12 @@
               }
             }
           }
+        ],
+        "fit": [
+          {
+            "type": "lifetime",
+            "scale": "yp"
+          }
         ]
       }
     },
@@ -339,6 +707,7 @@
       "name": "mark.line",
       "major": 1,
       "category": "mark",
+      "modifier": false,
       "doc": "A polyline through the source's rows in order. Draws on lineAA@1 by default (ENC-993); pin `pipeline: \"line2d@1\"` to opt out. Needs `x` and `y`; `color` sets a constant colour. Stroke width is not a manifest channel.",
       "params": [
         {
@@ -478,10 +847,6 @@
           {
             "id": "s",
             "type": "linear",
-            "domainFrom": {
-              "data": "d",
-              "field": "y"
-            },
             "range": "height"
           }
         ],
@@ -503,6 +868,12 @@
               }
             }
           }
+        ],
+        "fit": [
+          {
+            "type": "lifetime",
+            "scale": "s"
+          }
         ]
       }
     },
@@ -511,6 +882,7 @@
       "name": "mark.point",
       "major": 1,
       "category": "mark",
+      "modifier": false,
       "doc": "One point per row on the points@1 pipeline. Needs `x` and `y`; `size` (alias `width`) sets the point size and `color` a constant colour.",
       "params": [
         {
@@ -683,6 +1055,7 @@
       "name": "mark.rect",
       "major": 1,
       "category": "mark",
+      "modifier": false,
       "doc": "One instanced rectangle per row on instancedRect@1, spanning `x`..`x2` by `y`..`y2`. All four position channels are required.",
       "params": [
         {
@@ -863,6 +1236,7 @@
       "name": "scale.band",
       "major": 1,
       "category": "scale",
+      "modifier": false,
       "doc": "An ordinal band scale over a `cat` column: each category gets an equal band of the range, in arrival order of its dictionary code.",
       "params": [
         {
@@ -1013,6 +1387,7 @@
       "name": "scale.linear",
       "major": 1,
       "category": "scale",
+      "modifier": false,
       "doc": "A continuous linear scale over numeric (f32/i32) columns. Its domain is either a literal [lo, hi] or the running union of one or more columns (`domainFrom`), re-folded in O(new rows) on every build; `nice` rounds that domain outward to tick-friendly bounds.",
       "params": [
         {
@@ -1139,16 +1514,21 @@
         },
         "scales": [
           {
-            "id": "sy",
+            "id": "sx",
             "type": "linear",
             "domainFrom": {
               "data": "d",
               "fields": [
-                "y"
+                "x"
               ]
             },
-            "range": "height",
+            "range": "width",
             "nice": true
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
           }
         ],
         "marks": [
@@ -1158,6 +1538,7 @@
             "from": "d",
             "encoding": {
               "x": {
+                "scale": "sx",
                 "field": "x"
               },
               "y": {
@@ -1165,6 +1546,12 @@
                 "field": "y"
               }
             }
+          }
+        ],
+        "fit": [
+          {
+            "type": "lifetime",
+            "scale": "sy"
           }
         ]
       }
@@ -1174,6 +1561,7 @@
       "name": "scale.point",
       "major": 1,
       "category": "scale",
+      "modifier": false,
       "doc": "An ordinal point scale over a `cat` column: each category maps to one evenly spaced point of the range (a band scale with zero bandwidth).",
       "params": [
         {
@@ -1324,6 +1712,7 @@
       "name": "scale.time",
       "major": 1,
       "category": "scale",
+      "modifier": false,
       "doc": "A time scale over an i64 epoch-ms `timestamp` column. Domain maths runs in f64 against a CPU-held base epoch, so positions never pass through an overflowing f32 epoch-ms. Binds the first `domainFrom` field.",
       "params": [
         {
@@ -1474,6 +1863,7 @@
       "name": "source.columns",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "A data source declared as a table of typed columns (the v0 source). Each column is backed by its own buffer; the ingest feed appends that column's bytes to it. The source's id is what marks (`from`) and scales (`domainFrom.data`) refer to.",
       "params": [
         {
@@ -1665,6 +2055,7 @@
       "name": "transform.aggregate",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Groups the input by `groupBy` and reduces each group to one row: the group keys plus one column per measure in `ops`.",
       "params": [
         {
@@ -1886,6 +2277,7 @@
       "name": "transform.bin",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Adds one column, `as`, holding the bucket each row's `field` falls in (fixed `step`, or at most `maxbins` nice buckets).",
       "params": [
         {
@@ -2065,6 +2457,7 @@
       "name": "transform.customCompute",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "A sandboxed WGSL compute kernel (§5.3). Its output columns are its declared output bindings; a kernel over any sandbox limit (workgroup size, bindings, output caps, ...) is refused at load, never partly run.",
       "params": [
         {
@@ -2476,6 +2869,7 @@
       "name": "transform.filter",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Keeps the rows of its input for which a predicate expression over the input's columns holds. The output has the input's columns.",
       "params": [
         {
@@ -2633,6 +3027,7 @@
       "name": "transform.formula",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Adds one column, `as`, computed per row by an expression over the input's columns. The output is the input's columns plus `as`.",
       "params": [
         {
@@ -2792,6 +3187,7 @@
       "name": "transform.join",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Looks rows of a second dataset (`from`) up by key: each input row whose `on` column matches the right dataset's `key` gets the right row's `fields`, prefixed by `as`. The output is the input's columns plus the looked-up ones.",
       "params": [
         {
@@ -3005,6 +3401,7 @@
       "name": "transform.lookup",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Looks rows of a second dataset (`from`) up by key: each input row whose `on` column matches the right dataset's `key` gets the right row's `fields`, prefixed by `as`. The output is the input's columns plus the looked-up ones. (`lookup` is the same node as `join`.)",
       "params": [
         {
@@ -3218,6 +3615,7 @@
       "name": "transform.sample",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Downsamples an (x, y) series to at most `budget` rows while preserving its visual shape. The output has the input's columns.",
       "params": [
         {
@@ -3389,6 +3787,7 @@
       "name": "transform.sort",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Reorders the input's rows by a key column, or — with `as` — keeps the order and adds the rows' rank as a column. A global recompute: every row can move on every update.",
       "params": [
         {
@@ -3570,6 +3969,7 @@
       "name": "transform.stack",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Stacks `value` per series (`groupBy`), adding each row's lower and upper stacked bounds as columns (zero, normalize or wiggle baseline).",
       "params": [
         {
@@ -3744,6 +4144,7 @@
       "name": "transform.window",
       "major": 1,
       "category": "data",
+      "modifier": false,
       "doc": "Adds one column, `as`, aggregating `field` over a trailing window of rows (mean = SMA, ema, sum, min, max). The output is the input's columns plus `as`.",
       "params": [
         {

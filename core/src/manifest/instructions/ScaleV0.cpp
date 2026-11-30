@@ -79,6 +79,7 @@ ManifestResult applyV0Scale(const InstructionNode& node, ManifestModel& m,
               node.where + ": param 'domain' must be a [lo, hi] pair"};
     }
     decl.scale->setDomain(d[0].GetDouble(), d[1].GetDouble());
+    decl.literalDomain = true;
   } else if (fromIt != v.MemberEnd()) {
     const auto& from = fromIt->value;
     // §6.1 #1: the data ref must resolve to a declared source.

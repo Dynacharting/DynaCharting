@@ -152,9 +152,11 @@ int main() {
     const char* good = R"JSON({
       "version":"dc-manifest/1","id":"ok",
       "data":{"sources":[{"id":"src","columns":{"v":{"dtype":"f32"}}}]},
-      "scales":[{"id":"sx","type":"linear","domain":[0,1],"range":"width"}],
+      "scales":[{"id":"sx","type":"linear","domain":[0,1],"range":"width"},
+                {"id":"sy","type":"linear","range":"height"}],
       "marks":[{"id":"mk","type":"point","from":"src","pipeline":"points@1",
-        "encoding":{"x":{"scale":"sx","field":"v"},"y":{"scale":"sx","field":"v"}}}]
+        "encoding":{"x":{"scale":"sx","field":"v"},"y":{"scale":"sy","field":"v"}}}],
+      "fit":[{"type":"lifetime","scale":"sy"}]
     })JSON";
     check(dc::repairSignalFor(V.validate(good)).empty(),
           "valid manifest yields an empty repair signal");
