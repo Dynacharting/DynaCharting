@@ -5,6 +5,8 @@
 #include "dc/render/CpuBufferStore.hpp"
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Scene.hpp"
+#include "dc/text/GlyphAtlas.hpp"
+#include "dc/text/TextLayout.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -198,7 +200,7 @@ ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
     return {};
   }
 
-  box_ = computePlotBox(layout, surfaceW_, surfaceH_);
+  box_ = computePlotBox(layout, surfaceW_, surfaceH_, pixelRatio_);
   if (ManifestResult r = ensurePaneLayer(); !r.ok()) return r;
   if (ManifestResult r = ensureTransform(); !r.ok()) return r;
   // When the plot box does not fit, the marks are not wired (wire()), and the
@@ -243,20 +245,50 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   // the plot-box scissor). The host calls this every render, so repair it here
   // rather than waiting for the next ingest.
   const bool healthy = scene_.getPane(paneId()) && scene_.getTransform(transformId());
-  if (sameSize && healthy && fitsHealthy) return {};
+  // ENC-1696: the same for the guides' pane and draw items, and a font that has
+  // arrived since the guides were last drawn without their text.
+  const bool guidesHealthy =
+      (!guidePaneCreated_ || scene_.getPane(guidePaneId())) &&
+      std::all_of(guideItems_.begin(), guideItems_.end(),
+                  [&](Id id) { return scene_.getDrawItem(id) != nullptr; });
+  const bool fontArrived = guidesWantFont_ && atlas_ && atlas_->fontLoaded();
+  if (sameSize && healthy && fitsHealthy && guidesHealthy && !fontArrived) return {};
   // Refused BEFORE the size is recorded, so the next call retries the change.
   if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
   surfaceW_ = widthPx;
   surfaceH_ = heightPx;
-  if (!healthy) {
+  return relayout(!healthy);
+}
+
+ManifestResult ManifestSceneBinding::setPixelRatio(double ratio) {
+  if (!(ratio > 0.0) || !std::isfinite(ratio) || ratio > 16.0) {
+    return fail(ManifestStatus::BadParam,
+                "setPixelRatio: the ratio must be a finite number in (0, 16], got " +
+                    num(ratio));
+  }
+  if (ratio == pixelRatio_) return {};
+  if (auto f = refuseInFrame("setPixelRatio"); !f.ok()) return f;
+  pixelRatio_ = ratio;
+  if (!hasLayout()) return {};
+  const bool healthy = scene_.getPane(paneId()) && scene_.getTransform(transformId());
+  return relayout(!healthy);
+}
+
+// Re-resolve the layout box at the current size and ratio. O(1) for the marks
+// (one region + one transform) unless the plot box starts or stops fitting, or
+// `force` (the reserved pane/transform went missing) — then they are re-wired.
+ManifestResult ManifestSceneBinding::relayout(bool force) {
+  if (force) {
     unwireMarks();
     return wire(*manifest_);
   }
   const bool fitted = box_.fits;
-  const PlotBox next = computePlotBox(manifest_->model().layout, surfaceW_, surfaceH_);
+  const PlotBox next =
+      computePlotBox(manifest_->model().layout, surfaceW_, surfaceH_, pixelRatio_);
   if (next.fits == fitted) {  // O(1): region + transform
     if (ManifestResult r = applyLayout(*manifest_); !r.ok()) return r;
-    return applyFitTransforms();  // ENC-1697: the fit transforms compose with it
+    if (ManifestResult r = applyFitTransforms(); !r.ok()) return r;  // ENC-1697
+    return refreshGuides();  // ENC-1696
   }
   // The plot box started or stopped fitting: the marks appear or disappear.
   unwireMarks();
@@ -500,7 +532,7 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
   // Gutters that leave no plot area: draw nothing rather than draw over them.
   // The refusal is visible (layoutRefusal()), and the next setSurfaceSize that
   // fits wires the marks.
-  if (layout && !box_.fits) return {};
+  if (layout && !box_.fits) return refreshGuides();  // ENC-1696: guides go too
   for (const CompiledMark& cm : m.compiledMarks()) {
     if (cm.result.geometry.vertexCount > 0 && !haveLayer) {
       // The pane/layer may have been deleted by the control path since load.
@@ -566,7 +598,8 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
       *live = styled;
     }
   }
-  return applyFitTransforms();
+  if (ManifestResult fr = applyFitTransforms(); !fr.ok()) return fr;
+  return refreshGuides();  // ENC-1696: ticks follow the new data + fit
 }
 
 // ===========================================================================
@@ -630,7 +663,8 @@ ManifestResult ManifestSceneBinding::applyFitTransforms() {
 
 ManifestResult ManifestSceneBinding::refitOnly() {
   if (manifest_->refit(byteSource())) return rebuild();  // a reference re-anchored
-  return applyFitTransforms();
+  if (ManifestResult r = applyFitTransforms(); !r.ok()) return r;
+  return refreshGuides();  // ENC-1696: a y axis follows its fit
 }
 
 ManifestResult ManifestSceneBinding::setVisibleXWindow(double x0, double x1) {
@@ -683,6 +717,14 @@ void ManifestSceneBinding::unwireMarks() {
 
 void ManifestSceneBinding::clear() {
   unwireMarks();
+  unwireGuides();  // ENC-1696
+  guideWarnings_.clear();
+  guidesWantFont_ = false;
+  if (guidePaneCreated_) {
+    if (scene_.getPane(guidePaneId()))
+      command(R"({"cmd":"delete","id":)" + std::to_string(guidePaneId()) + "}", nullptr);
+    guidePaneCreated_ = false;
+  }
   if (transformCreated_ && scene_.getTransform(transformId())) {
     command(R"({"cmd":"delete","id":)" + std::to_string(transformId()) + "}", nullptr);
   }
