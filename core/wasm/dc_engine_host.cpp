@@ -783,7 +783,21 @@ public:
   // (ManifestSceneBinding::clear). The recipe/control path's objects are not
   // touched (D7). The browser calls it on embassy's
   // {"type":"view-manifest-cleared"} frame (a manifest DELETE, ENC-1701).
-  void clearManifest() { manifest_.clear(); }
+  // Refused, changing nothing, while a beginFrame transaction is open — like
+  // every other manifest call: clear()'s deletes would join the caller's frame
+  // while its store/flag resets cannot be rolled back with it.
+  DcControlResult clearManifest() {
+    if (cp_.inFrame()) {
+      DcControlResult r;
+      r.ok = false;
+      r.error = "BadParam: clearManifest: a beginFrame transaction is open; call it after commitFrame";
+      return r;
+    }
+    manifest_.clear();
+    DcControlResult r;
+    r.ok = true;
+    return r;
+  }
 
   // ENC-1698 — the view window as JSON (copied string): {loaded, xScale,
   // active, following, x0, x1, extent, transform:{sx,tx}}.
