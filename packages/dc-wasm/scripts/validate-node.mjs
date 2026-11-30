@@ -479,6 +479,100 @@ assert(
 );
 
 // ---------------------------------------------------------------------------
+// 3e. axis.x@1 / axis.y@1 — ENC-1696 (manifest-view-plan SPEC D6, D3), the
+//     ticket's acceptance against THIS module: with axis.y@1, lineAA@1 tick and
+//     textSDF@1 label draw items lie inside the left gutter and the plot box is
+//     inset by it; without it, zero axis draw items and plot box == pane.
+//     render(w, h) records the surface size before it needs WebGPU (ENC-1696),
+//     so the layout resolves here even though the render itself returns -2.
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] axis.x@1 / axis.y@1 (ENC-1696)");
+const keys1696 = JSON.parse(liveCatalogue).instructions.map((u) => u.key);
+assert(keys1696.includes("axis.x@1") && keys1696.includes("axis.y@1"), "the shipped catalogue lists axis.x@1 and axis.y@1");
+for (const m of ["setPixelRatio", "guideWarnings"]) assert(typeof host[m] === "function", `${m}() present on the module`);
+const fontBytes = readFileSync(resolve(here, "../../../third_party/test_font.ttf"));
+assert(host.loadFont(new Uint8Array(fontBytes)) === true, "loadFont(test_font.ttf)");
+const AW = 800, AH = 600;
+const GUIDE_BASE = MANIFEST_BASE + 0x00400000;
+const axisManifest = structuredClone(candleManifest);
+axisManifest.id = "enc1696-axes";
+axisManifest.layout = { type: "pane" };
+axisManifest.axes = [{ type: "y", scale: "yp", title: "Price" }];
+const noAxisManifest = structuredClone(axisManifest);
+delete noAxisManifest.axes;
+const badAxis = host.loadManifest(JSON.stringify({ ...axisManifest, layout: undefined }));
+assert(!badAxis.ok && /layout\.pane@1/.test(badAxis.error), `an axis without layout.pane@1 is refused naming it (${badAxis.error})`);
+
+function axisView(manifest) {
+  const ok = host.loadManifest(JSON.stringify(manifest));
+  assert(ok.ok, `loadManifest(${manifest.id}${manifest.axes ? " + axes" : ""}) ok${ok.ok ? "" : ` — ${ok.error}`}`);
+  host.render(AW, AH); // records the surface size (returns -2: no WebGPU in node)
+  const ing = host.ingestColumns("ohlc", { t: cols.t, open: cols.open, high: cols.high, low: cols.low, close: cols.close });
+  assert(ing.ok, `ingest ok${ing.ok ? "" : ` — ${ing.error}`}`);
+  const doc = JSON.parse(host.getSceneDocument(false));
+  const guides = Object.entries(doc.drawItems ?? {})
+    .filter(([id]) => Number(id) >= GUIDE_BASE && Number(id) < MANIFEST_BASE + 0x00800000)
+    .map(([, d]) => {
+      const geo = doc.geometries[String(d.geometryId)];
+      return { pipeline: d.pipeline, count: geo?.vertexCount, f: new Float32Array(readBuffer(geo?.vertexBufferId).buffer) };
+    });
+  return { doc, guides, pane: doc.panes?.[String(MANIFEST_BASE + 1)]?.region };
+}
+const inside = (f, stride, r) => {
+  for (let i = 0; i + 3 < f.length; i += stride) {
+    for (const [x, y] of [[f[i], f[i + 1]], [f[i + 2], f[i + 3]]]) {
+      if (x < r.xMin - 1e-5 || x > r.xMax + 1e-5 || y < r.yMin - 1e-5 || y > r.yMax + 1e-5) return `(${x}, ${y})`;
+    }
+  }
+  return "";
+};
+
+const withAxis = axisView(axisManifest);
+const gutterW = (64 * 2) / AW; // 64 layout px at pixel ratio 1
+const titleH = ((Math.ceil(11 * 1.3) + 3) * 2) / AH; // the y title's top band
+assert(
+  withAxis.pane && Math.abs(withAxis.pane.clipXMin - (-1 + gutterW)) < 1e-6 && withAxis.pane.clipXMax === 1 &&
+    withAxis.pane.clipYMin === -1 && Math.abs(withAxis.pane.clipYMax - (1 - titleH)) < 1e-6,
+  `axis.y@1: the plot box (data pane region) is inset by the 64px left gutter + the title band (${JSON.stringify(withAxis.pane)})`,
+);
+const leftGutter = { xMin: -1, xMax: -1 + gutterW, yMin: -1, yMax: 1 };
+const axLines = withAxis.guides.find((g) => g.pipeline === "lineAA@1");
+const axText = withAxis.guides.filter((g) => g.pipeline === "textSDF@1");
+assert(axLines && axLines.count >= 3 && axLines.f.length === axLines.count * 4, `axis.y@1: a lineAA@1 spine + tick item (${axLines?.count} segments)`);
+assert(axText.length === 1 && axText[0].count >= 2, `axis.y@1: a textSDF@1 label item (${axText[0]?.count} glyphs)`);
+const lineOut = axLines ? inside(axLines.f, 4, leftGutter) : "missing";
+assert(lineOut === "", `axis.y@1: every tick/spine segment is inside the left gutter ${lineOut}`);
+// Labels are in the left gutter; the title's glyphs are in its top band.
+let labelOut = "", titleGlyphs = 0;
+const plotTop = 1 - titleH;
+for (let i = 0; axText[0] && i + 7 < axText[0].f.length; i += 8) {
+  const q = axText[0].f.subarray(i, i + 4);
+  if (q[1] >= plotTop - 1e-6) { titleGlyphs++; continue; }
+  const o = inside(q, 4, leftGutter);
+  if (o) labelOut = o;
+}
+assert(labelOut === "", `axis.y@1: every tick-label glyph is inside the left gutter ${labelOut}`);
+assert(titleGlyphs === "Price".length, `axis.y@1: the title's ${titleGlyphs} glyphs sit in the top gutter`);
+assert(host.guideWarnings() === "[]", `axis.y@1: no guide warnings (${host.guideWarnings()})`);
+
+const noAxis = axisView(noAxisManifest);
+assert(noAxis.guides.length === 0, `without axis.y@1: zero axis draw items (got ${noAxis.guides.length})`);
+assert(
+  noAxis.pane && noAxis.pane.clipXMin === -1 && noAxis.pane.clipXMax === 1 && noAxis.pane.clipYMin === -1 && noAxis.pane.clipYMax === 1,
+  `without axis.y@1: plot box == pane (${JSON.stringify(noAxis.pane)})`,
+);
+assert(!noAxis.doc.panes?.[String(MANIFEST_BASE + 4)], "without axis.y@1: no guide pane");
+
+// High-DPI: at pixel ratio 2 the same 64 layout px are 128 device px.
+const pr = host.setPixelRatio(2);
+assert(pr.ok, `setPixelRatio(2) ok${pr.ok ? "" : ` — ${pr.error}`}`);
+const hidpi = axisView(axisManifest);
+assert(hidpi.pane && Math.abs(hidpi.pane.clipXMin - (-1 + 2 * gutterW)) < 1e-6, `pixel ratio 2: the gutter is 128 device px (${hidpi.pane?.clipXMin})`);
+assert(!host.setPixelRatio(0).ok, "setPixelRatio(0) refused");
+host.setPixelRatio(1);
+host.loadManifest(JSON.stringify(candleManifest)); // leave the v0 view for what follows
+
+// ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert
 //    the methods exist on the surface (the browser harness validates pixels).
 // ---------------------------------------------------------------------------
