@@ -222,10 +222,15 @@ ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
 
 ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   if (widthPx == surfaceW_ && heightPx == surfaceH_) return {};
+  if (!hasLayout()) {
+    surfaceW_ = widthPx;
+    surfaceH_ = heightPx;
+    return {};
+  }
+  // Refused BEFORE the size is recorded, so the next call retries the change.
   if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
   surfaceW_ = widthPx;
   surfaceH_ = heightPx;
-  if (!hasLayout()) return {};
   const bool fitted = box_.fits;
   const PlotBox next = computePlotBox(manifest_->model().layout, surfaceW_, surfaceH_);
   if (next.fits == fitted) return applyLayout(*manifest_);  // O(1): region + transform
@@ -480,7 +485,11 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
         command(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(diId) +
                     R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
                     std::to_string(geoId) + "}",
-                &err);
+                &err) &&
+        (!layout ||
+         command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(diId) +
+                     R"(,"transformId":)" + std::to_string(transformId()) + "}",
+                 &err));
     if (!ok) {
       unwireMarks();
       return fail(ManifestStatus::DuplicateId,
@@ -525,6 +534,12 @@ void ManifestSceneBinding::unwireMarks() {
 
 void ManifestSceneBinding::clear() {
   unwireMarks();
+  if (transformCreated_ && scene_.getTransform(transformId())) {
+    command(R"({"cmd":"delete","id":)" + std::to_string(transformId()) + "}", nullptr);
+  }
+  transformCreated_ = false;
+  regionSet_ = false;
+  box_ = PlotBox{};
   if (paneCreated_) {
     command(R"({"cmd":"delete","id":)" + std::to_string(paneId()) + "}", nullptr);
     paneCreated_ = false;
