@@ -289,8 +289,7 @@ void testRegionBeforeHead(const std::string& xScale, const char* label, bool exp
     const auto& mk = kMarks[i];
     const std::uint32_t total = ooo.store.getCpuDataSize(vb(i));
     const std::uint32_t pack = mk.line ? 19u : 20u;  // a line re-emits the joining segment
-    const std::uint32_t mult = std::string(mk.id) == "hair" ? 2u : 1u;  // line2d: 2 verts
-    const std::uint32_t from = pack * mk.stride * mult;
+    const std::uint32_t from = pack * mk.stride;  // stride is per row / per segment
     if (expectTail) {
       check(!ooo.store.fullPending(vb(i)) && ooo.store.firstDirty(vb(i)) == from &&
                 ooo.store.touched(vb(i)) == total - from,
