@@ -1802,8 +1802,8 @@ domain and the fit is a y scale+offset on a transform (`dc::FitState`,
    quantization alone is 1.5-2.3 px at every magnitude measured. At 0.1% (BTC: ~$98 tall) it is
    0.15-0.22 px. Encoding raw values instead of against a reference would be worse (3-4 px at
    0.01%), which is why the reference is anchored at the data.
-5. **Size: +268,118 B of `.wasm`** (5,483,691 → 5,751,809, measured on the merge with ENC-1711;
-   +268,342 B on ENC-1693's base); 71 of 183 `libdc.a` members are now extracted (66 of 178
+5. **Size: +276,424 B of `.wasm`** (5,483,691 → 5,760,115, measured on the merge with ENC-1711,
+   review fixes included; +268,342 B on ENC-1693's base before them); 71 of 183 `libdc.a` members are now extracted (66 of 178
    before) — the five new ones are the fit files.
 6. `fit.visibleX@1` is **O(rows)** per refit (the window is not assumed sorted), and its window is
    the x scale's domain until a host calls `setVisibleXWindow`. **No wasm export sets the window
@@ -1814,11 +1814,11 @@ domain and the fit is a y scale+offset on a transform (`dc::FitState`,
 **Re-check.**
 ```bash
 cmake --build build --target dc_enc1697_fit_policies dc_enc1697_fit_precision
-./build/core/dc_enc1697_fit_policies | tail -1     # -> 49 passed, 0 failed
+./build/core/dc_enc1697_fit_policies | tail -1     # -> 58 passed, 0 failed
 ./build/core/dc_enc1697_fit_precision | grep -E 'R = |PASS|FAIL'
 #  -> R = 8 worst 0.01563 px <- shipped; PASS
 ./build/core/dc_enc1697_fit_policies | grep 'DC-L-1697'   # (1): the constant-y refusal
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5751809
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5760115
 ```
 
 **Working around it.** (1) bind the baseline to a column of zeros on the same scale, or draw
@@ -1829,7 +1829,7 @@ anchor (`price - anchor`); no instruction does this yet.
 **Ticket.** ENC-1698 for (2) and (6). None for (1), (3), (4), (5), (7).
 
 **Verified at** the ENC-1697 branch merged with `cc5c2d6` (ENC-1711), 2026-11-30 — the
-re-check above: 49/49, precision PASS at R = 8, 5,751,809 B.
+re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
 
 ---
 
@@ -1905,8 +1905,8 @@ test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT.
 block PASS, the four symbols PRESENT; the module is now **5,483,691 B** (+45,723 B for
 `layout.pane@1`, the layout box and `setSurfaceSize`, DC-L-1711). Limits (1)–(5) unchanged.
 **Restamped** on the ENC-1697 branch (merged with `cc5c2d6`), 2026-11-30 — native test PASS,
-the node block PASS, four symbols PRESENT; the module is now **5,751,809 B** (++268,118 B for the
-four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5751809.
+the node block PASS, four symbols PRESENT; the module is now **5,760,115 B** (+276,424 B for the
+four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
 
 ---
 
