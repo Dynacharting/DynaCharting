@@ -584,12 +584,12 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   // nothing is appended or counted until the whole call is known good.
   struct Gather {
     const ManifestModel::Source* src;
-    const StreamSchema* schema;
     std::vector<std::vector<std::uint8_t>> cols;  // one per source column
     std::size_t rows{0};
   };
   std::vector<Gather> gathers;  // in first-seen order (deterministic)
   std::uint64_t unregFrames = 0, unregBytes = 0, unboundFrames = 0, unboundBytes = 0;
+  std::uint64_t boundBytes = 0;
   std::size_t pos = 0;
   std::size_t frameIndex = 0;
   if (!data && len != 0) return refuse(ManifestStatus::BadParam, "null data");
@@ -620,6 +620,18 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
       continue;
     }
     const StreamSchema& schema = sit->second;
+    // A stream no loaded source uses is dropped like an unregistered one, before
+    // any validation: data nobody draws must not block the stream that is drawn.
+    bool bound = false;
+    if (manifest_) {
+      for (const auto& src : manifest_->model().sources)
+        if (src.stream == schema.name) bound = true;
+    }
+    if (!bound) {
+      ++unboundFrames;
+      unboundBytes += payload;
+      continue;
+    }
     const std::string where = at + " on bufferId " + std::to_string(bufferId) + " (stream '" +
                               schema.name + "')";
     if (op == kOpUpdateRange) {
@@ -653,16 +665,15 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
       }
     }
 
-    bool bound = false;
-    if (manifest_) {
+    boundBytes += payload;
+    {
       for (const auto& src : manifest_->model().sources) {
         if (src.stream != schema.name) continue;
-        bound = true;
         Gather* g = nullptr;
         for (auto& e : gathers)
           if (e.src == &src) g = &e;
         if (!g) {
-          gathers.push_back(Gather{&src, &schema, {}, 0});
+          gathers.push_back(Gather{&src, {}, 0});
           g = &gathers.back();
           g->cols.resize(src.columns.size());
         }
@@ -686,10 +697,6 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
         g->rows += nrec;
       }
     }
-    if (!bound) {  // a schema, but no loaded source uses the stream
-      ++unboundFrames;
-      unboundBytes += payload;
-    }
   }
 
   // Pass 2 — append + one rebuild (rolled back whole on failure).
@@ -708,10 +715,12 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   if (!staged.empty()) {
     ManifestResult r = appendRows(staged);
     if (!r.ok()) {
+      r.message = "ingestFrame: " + r.message;
       out.result = r;
       return out;
     }
   }
+  out.ingestedBytes = static_cast<std::size_t>(boundBytes);
   dropUnregFrames_ += unregFrames;
   dropUnregBytes_ += unregBytes;
   dropUnboundFrames_ += unboundFrames;

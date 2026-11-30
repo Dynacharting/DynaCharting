@@ -379,6 +379,9 @@ void testFieldAbsent() {
         R"({"id":"bars","type":"stream","stream":"bars","bufferId":1,"fields":["o","h","l","c"]})"));
     check(!r.ok() && r.status == dc::ManifestStatus::UnknownParam && has(r.message, "bufferId"),
           "B: a manifest naming a bufferId is refused (D3) [" + r.message + "]");
+    r = h.mb.load(candleManifest(
+        R"({"id":"bars","type":"stream","stream":"bars","kind":"","fields":["o","h","l","c"]})"));
+    check(!r.ok() && has(r.message, "kind"), "B: an empty 'kind' is refused, not read as no check");
     r = h.mb.load(candleManifest(R"({"id":"bars","type":"stream","fields":["o","h","l","c"]})"));
     check(!r.ok() && has(r.message, "stream"), "B: 'stream' is required");
   }
@@ -426,6 +429,21 @@ void testUnregistered() {
             h.mb.droppedUnregisteredFrames() == 2,
         "C: a frame on a stream no source uses is counted as unbound");
 
+  // Review fix: a MALFORMED frame on that unused stream is dropped too, and does
+  // not block a good frame on the drawn stream in the same call.
+  {
+    auto call = frame(1, bars(5, 2));
+    auto junk = frame(2, bars(0, 1), 2);  // op 2, wrong stride for 'trades'
+    call.insert(call.end(), junk.begin(), junk.end());
+    r = ingest(h, call);
+    check(r.result.ok() && r.ingestedRecords == 2 && r.droppedFrames == 1 &&
+              h.mb.rowCount("bars") == 7 && h.mb.droppedUnboundFrames() == 2 &&
+              r.ingestedBytes == 40,
+          "C: a malformed frame on an unused stream is counted unbound and does not block "
+          "the drawn stream [" +
+              r.result.message + "]");
+  }
+
   // No manifest at all: still counted, never an error.
   Host none;
   check(none.mb.registerStreamSchema(kOhlcBarsSchema).ok(), "C: schema with no manifest");
@@ -466,6 +484,13 @@ void testValidation() {
       {R"({"name":"s","bufferId":3,"buffer_id":3})", "given twice", "both spellings"},
       {R"({"type":"stream-schema","schema":{"name":"s","bufferId":3}})", "`schema` object",
        "the whole frame"},
+      // Review fixes: duplicate keys NESTED in a field or the time basis (first-wins
+      // would let the reserved 'x' or periodMs 0 through), and strtoll leniency.
+      {R"({"name":"s","bufferId":3,"fields":[{"name":"a","name":"x","dtype":1}]})",
+       "duplicate key 'fields[0].name'", "duplicate key inside a field"},
+      {R"({"name":"s","bufferId":3,"timeBasis":{"periodMs":"60000","periodMs":"0"}})",
+       "duplicate key 'timeBasis.periodMs'", "duplicate key inside timeBasis"},
+      {R"({"name":"s","bufferId":" +3"})", "uint32", "bufferId with whitespace and '+'"},
       {R"([1,2])", "JSON object", "not an object"},
       {R"({"name":"s",)", "not JSON", "not JSON"},
   };

@@ -36,6 +36,11 @@ namespace detail {
 namespace {
 
 std::vector<ParamSpec> params() {
+  ParamSpec kind = ParamSpec::of(
+      "kind", kParamString,
+      "Optional. The data type the stream must be (the schema's `kind`, e.g. "
+      "`ohlc-bars`); a schema of another kind does not bind.");
+  kind.nonEmpty = true;  // "" would silently mean "no check"
   return {
       ParamSpec::of("id", kParamString, "The source id marks and scales refer to.")
           .reqId(),
@@ -50,9 +55,7 @@ std::vector<ParamSpec> params() {
                     "Every field must be one the bound schema carries.")
           .req()
           .arrayOf(ParamSpec::of("field", kParamString, "A stream field name.").reqId()),
-      ParamSpec::of("kind", kParamString,
-                    "Optional. The data type the stream must be (the schema's `kind`, "
-                    "e.g. `ohlc-bars`); a schema of another kind does not bind."),
+      kind,
   };
 }
 
