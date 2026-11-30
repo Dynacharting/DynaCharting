@@ -137,7 +137,6 @@ static const char* kManifest = R"JSON(
   "data": { "sources": [{
     "id": "ohlc", "kind": "stream",
     "stream": {
-      "match": { "streamKey": ["AAPL"], "field": ["open","high","low","close","volume"] },
       "rowKey": "t",
       "columns": {
         "t":      {"from":"rowKey","dtype":"timestamp","role":"time"},
