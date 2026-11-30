@@ -693,6 +693,7 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1693_manifest_scene PRIVATE dc)
   add_test(NAME dc_enc1693_manifest_scene COMMAND dc_enc1693_manifest_scene)
 
+<<<<<<< HEAD
   # ENC-1710 — incremental append (manifest-view-plan SPEC §3 (d), D1/D2): an
   # appended row is encoded through EncodePass::compileInto, O(Δ), and the store
   # stays byte-identical to a full Manifest::build. The test measures the bytes an
@@ -710,6 +711,19 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1710_append_bench PRIVATE dc)
   add_test(NAME dc_enc1710_append_bench COMMAND dc_enc1710_append_bench)
+=======
+  # ENC-1711 — `layout.pane@1`, the pane layout box: plot box + gutters
+  # (manifest-view-plan SPEC §3 (e), D6). dc_enc1711_test_gutter_unit.cpp is a
+  # TEST-ONLY unit (`guide.testGutter@1`) linked as an object file and
+  # self-registered: it reserves gutter space the way an axis will (ENC-1696),
+  # with no edit to the layout unit, the parser or the binding.
+  add_executable(dc_enc1711_layout_pane
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1711_layout_pane.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1711_test_gutter_unit.cpp"
+  )
+  target_link_libraries(dc_enc1711_layout_pane PRIVATE dc)
+  add_test(NAME dc_enc1711_layout_pane COMMAND dc_enc1711_layout_pane)
+>>>>>>> origin/main
 
   # ENC-620a (Epic ENC-620) — Manifest LOAD-TIME VALIDATOR: the four §6.1 anti-
   # nonsense checks run WITHOUT data (ref resolution; column-set + dtype inference
