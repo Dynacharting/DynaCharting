@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <set>
 #include <unordered_set>
 
 namespace dc {
@@ -481,15 +482,27 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
     std::uint8_t bytes[4];
   };
   std::vector<Undo> undo;
-  bool rewrote = false;  // some held row's bytes actually changed
   for (auto& s : staged) {
     for (const auto& w : s.rewrites) {
       auto& dst = columns_[w.bufferId];
       Undo u{w.bufferId, w.offset, {}};
       std::memcpy(u.bytes, dst.data() + w.offset, 4);
-      if (std::memcmp(u.bytes, w.bytes, 4) != 0) rewrote = true;
       std::memcpy(dst.data() + w.offset, w.bytes, 4);
       undo.push_back(u);
+    }
+  }
+  // Some held row's bytes actually changed, judged on the NET result (a cell
+  // written A -> B -> A in one call is not a change).
+  // Only a cell's FIRST undo entry holds its original bytes.
+  bool rewrote = false;
+  {
+    std::set<std::pair<Id, std::size_t>> seen;
+    for (const Undo& u : undo) {
+      if (!seen.insert({u.bufferId, u.offset}).second) continue;
+      if (std::memcmp(columns_[u.bufferId].data() + u.offset, u.bytes, 4) != 0) {
+        rewrote = true;
+        break;
+      }
     }
   }
   for (auto& s : staged) {
