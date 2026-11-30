@@ -22,10 +22,11 @@
 //
 // WHERE A VALUE LANDS. `GuideContext::toPane` maps a scale value to PANE-LOCAL
 // clip through exactly what a mark's vertex goes through: the scale's own map,
-// then (on a fitted Y scale) the fit transform (ENC-1697). `PlotBox`/`paneToClip`
-// then take it to canvas clip. `visibleDomain` is the inverse over the plot
-// box's pane-local [-1, 1]. ENC-1698 (pan/zoom) moves the X view: it extends
-// these two functions, and every guide follows with no edit of its own.
+// then the fit transform on a fitted Y scale (ENC-1697), or the view window's
+// x transform on the X scale it is in force on (ENC-1698 pan / zoom / follow).
+// `PlotBox`/`paneToClip` then take it to canvas clip. `visibleDomain` is the
+// inverse over the plot box's pane-local [-1, 1]. So a pan moves every guide
+// with no edit to any guide.
 #pragma once
 
 #include "dc/encode/Encoding.hpp"  // Rgba

@@ -216,6 +216,26 @@ class ManifestSceneBinding {
   ManifestResult setVisibleXWindow(double x0, double x1);
   ManifestResult clearVisibleXWindow();
 
+  // ENC-1698 — move the view's X window (SPEC D5, D10; §5 Q5): pan / zoom /
+  // reset, as a ViewportInput or as JSON
+  //   {"op":"pan","dx":f}                   shift by f window-widths (+ = later x)
+  //   {"op":"zoom","factor":k,"anchor":a}   width / k, window fraction a fixed
+  //                                         (anchor optional, 0.5)
+  //   {"op":"reset"}                        undo pan/zoom; resume following
+  // Over DISCOVERED space this rewrites the manifest's transforms only — no byte
+  // of any vertex buffer changes; the window is clamped to discovered space.
+  // Only when the window drifts past the X reference's f32 reach (kFitMaxRatio)
+  // is the view re-encoded. A pan stops following (follow.live@1 resumes on the
+  // next append, follow.holdOnPan@1 on reset). The camera stays client-side: the
+  // input is not persisted anywhere but this binding. Unknown ops / params are
+  // errors naming them; a refused input changes nothing.
+  ManifestResult setViewportInput(const ViewportInput& in);
+  ManifestResult setViewportInput(const std::string& json);
+
+  // The view as JSON: {loaded, xScale, active, following, x0, x1,
+  // extent:[lo,hi]|null, transform:{sx,tx}} (diagnostics, tests, a host's axis).
+  std::string viewportJson() const;
+
   // The transform carrying fitted scale `scaleId`'s fit (0 if none yet: the
   // scale has not been fitted, or none of its marks has rows).
   Id fitTransformId(const std::string& scaleId) const;
@@ -324,6 +344,11 @@ class ManifestSceneBinding {
   std::vector<Id> guideGeometries_;
   std::vector<Id> guideBuffers_;
   std::vector<std::string> guideWarnings_;
+  // ENC-1698 — the base transform (transformId()) carries the view window even
+  // without a layout box: set from load when a follow policy is declared, and
+  // the first time a viewport input puts the window in force. Sticky until the
+  // next load, so a reset leaves an identity transform rather than detaching.
+  bool viewBase_{false};
 
   // ENC-1695 — registered stream schemas, by buffer id.
   std::unordered_map<std::uint32_t, StreamSchema> schemas_;

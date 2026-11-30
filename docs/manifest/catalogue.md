@@ -6,8 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:f1864144a0df3337`
-- 29 instructions in 8 sections
+- Fingerprint: `fnv1a64:02104236d2cd48e6`
+- 31 instructions in 9 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -28,6 +28,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | `scales` | list | scale | `scale` | `type` |  | yes, non-empty | Scales: each maps a data domain onto a range. |
 | `marks` | list | mark | `mark` | `type` |  | yes, non-empty | Marks: each encodes a source's rows onto a pipeline. |
 | `fit` | list | fit | `fit` | `type` |  |  | Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default. |
+| `follow` | single | follow | `follow` | `type` |  |  | Follow (required when a source is live): how the view's X window tracks a growing stream. One policy; no default. |
 | `axes` | list | guide | `axis` | `type` |  |  | Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane. |
 
 ## Instructions
@@ -41,6 +42,8 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | [`fit.includeZero@1`](#fit.includeZero@1) | fit |
 | [`fit.lifetime@1`](#fit.lifetime@1) | fit |
 | [`fit.visibleX@1`](#fit.visibleX@1) | fit |
+| [`follow.holdOnPan@1`](#follow.holdOnPan@1) | follow |
+| [`follow.live@1`](#follow.live@1) | follow |
 | [`layout.pane@1`](#layout.pane@1) | layout |
 | [`mark.candle@1`](#mark.candle@1) | mark |
 | [`mark.line@1`](#mark.line@1) | mark |
@@ -561,6 +564,132 @@ Example:
       "type": "fit.visibleX@1",
       "scale": "sy"
     }]
+}
+```
+
+<a id="follow.holdOnPan@1"></a>
+### `follow.holdOnPan@1`
+
+Category: **follow**
+
+Follow the newest row like follow.live@1 until the user pans. A pan stops following: the window is held where the pan left it, and appends do not move it, until an explicit viewport reset resumes following. A zoom does not stop following. Moving the window writes a transform, never a vertex byte.
+
+Params: none (besides its type).
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-follow-holdonpan",
+  "data": {
+    "sources": [{
+        "id": "d",
+        "columns": {
+          "x": {
+            "dtype": "f32"
+          },
+          "y": {
+            "dtype": "f32"
+          }
+        }
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [0, 100],
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "p",
+      "type": "point",
+      "from": "d",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "y": {
+          "scale": "sy",
+          "field": "y"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.visibleX@1",
+      "scale": "sy"
+    }],
+  "follow": {
+    "type": "follow.holdOnPan@1"
+  }
+}
+```
+
+<a id="follow.live@1"></a>
+### `follow.live@1`
+
+Category: **follow**
+
+Keep the view's X window pinned to the newest row: its right edge is the largest x discovered, and its width is the X scale's domain span until a zoom changes it. A pan moves the view over discovered space; the next append re-pins it to the newest row. A reset re-pins it at the domain span. Moving the window writes a transform, never a vertex byte.
+
+Params: none (besides its type).
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-follow-live",
+  "data": {
+    "sources": [{
+        "id": "d",
+        "columns": {
+          "x": {
+            "dtype": "f32"
+          },
+          "y": {
+            "dtype": "f32"
+          }
+        }
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [0, 100],
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "p",
+      "type": "point",
+      "from": "d",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "y": {
+          "scale": "sy",
+          "field": "y"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.visibleX@1",
+      "scale": "sy"
+    }],
+  "follow": {
+    "type": "follow.live@1"
+  }
 }
 ```
 

@@ -231,6 +231,9 @@ ManifestResult finalizeTransforms(ManifestModel& m) {
     ManifestModel::Source ds;
     ds.id = t.id;
     ds.producer = t.id;
+    // ENC-1698: a dataset derived from a live source grows with it, so a mark
+    // drawing from it needs a follow policy too (FollowV1.hpp, SPEC D5).
+    ds.live = in->live || (right && right->live);
     ds.tableId = m.nextTableId++;
     m.tables.defineTable(ds.tableId, ds.id);
     Id colBuf = static_cast<Id>(ds.tableId) * 1000 + 1;

@@ -5,6 +5,7 @@
 
 #include "AxisV1.hpp"
 #include "FitV1.hpp"
+#include "FollowV1.hpp"
 #include "TransformV0.hpp"
 
 #include <cstdio>
@@ -124,6 +125,7 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerV0Sections(r);
   registerFitSection(r);  // ENC-1697
   registerAxesSection(r);  // ENC-1696
+  registerFollowSection(r);  // ENC-1698
 
   registerSourceColumnsV1(r);
   registerSourceStreamV1(r);  // ENC-1695
@@ -154,6 +156,8 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerFitIncludeZeroV1(r);
   registerAxisXV1(r);
   registerAxisYV1(r);
+  registerFollowLiveV1(r);       // ENC-1698
+  registerFollowHoldOnPanV1(r);  // ENC-1698
 }
 
 }  // namespace detail

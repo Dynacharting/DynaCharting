@@ -83,7 +83,68 @@ ManifestResult Manifest::load(const std::string& jsonText,
     for (const auto& ser : f.series) s.markIds.push_back(ser.markId);
     fitStates_.push_back(std::move(s));
   }
+  // ENC-1698: the view's X scale. A follow policy has already resolved (and
+  // required) it; without one, a viewport input needs it, and is refused with
+  // this reason when there is none.
+  if (!model_.viewXScale.empty()) {
+    view_.xScaleId = model_.viewXScale;
+  } else {
+    std::string xs;
+    ManifestResult vr = resolveViewXScale(model_, &xs);
+    if (vr.ok()) view_.xScaleId = xs;
+    else viewError_ = vr.message;
+  }
+  input_.following = model_.follow.declared;
   return r;
+}
+
+// ===========================================================================
+// view X scale (ENC-1698) — see resolveViewXScale in ManifestModel.hpp
+// ===========================================================================
+ManifestResult resolveViewXScale(const ManifestModel& m, std::string* scaleId) {
+  std::string found;
+  std::string firstMark;
+  for (const auto& md : m.marks) {
+    for (const auto& cd : md.channels) {
+      if (cd.channel != Channel::X && cd.channel != Channel::X2) continue;
+      const std::string at = "mark '" + md.id + "' channel '" + toString(cd.channel) + "'";
+      if (cd.isConstant || cd.scaleId.empty()) {
+        return ManifestResult{
+            ManifestStatus::BadParam,
+            at + " is placed " +
+                (cd.isConstant ? std::string("at a constant x") : std::string("with no scale")) +
+                "; a view window moves every mark through one X scale, so every x "
+                "channel must bind it (LIMITATIONS.md DC-L-1698)",
+            md.id, "marks['" + md.id + "'].encoding"};
+      }
+      if (found.empty()) {
+        found = cd.scaleId;
+        firstMark = md.id;
+      } else if (cd.scaleId != found) {
+        return ManifestResult{
+            ManifestStatus::BadParam,
+            at + " binds scale '" + cd.scaleId + "' while mark '" + firstMark +
+                "' binds '" + found + "'; a view window moves every mark through ONE "
+                "X scale (LIMITATIONS.md DC-L-1698)",
+            md.id, "marks['" + md.id + "'].encoding"};
+      }
+    }
+  }
+  if (found.empty()) {
+    return ManifestResult{ManifestStatus::MissingSection,
+                          "no mark places x through a scale, so there is no X window "
+                          "to move"};
+  }
+  const ManifestModel::ScaleEntry* e = m.scaleEntry(found);
+  if (!e || (e->type != ScaleType::Linear && e->type != ScaleType::Time)) {
+    return ManifestResult{
+        ManifestStatus::BadParam,
+        "X scale '" + found + "' is " + (e ? e->instruction : std::string("undeclared")) +
+            "; a view window pans and zooms a continuous scale (scale.linear, scale.time)",
+        found, "scales['" + found + "']"};
+  }
+  *scaleId = found;
+  return {};
 }
 
 // ===========================================================================
@@ -99,16 +160,19 @@ void openDegenerate(double& lo, double& hi) {
   hi += h;
 }
 
-// Does the reference still resolve the fit in f32? (kFitMaxRatio)
-bool referenceHolds(const FitState& s) {
-  const double ref = s.refHi - s.refLo;
-  const double fit = s.hi - s.lo;
+// Does a reference [refLo, refHi] still resolve [lo, hi] in f32? (kFitMaxRatio)
+bool spanHolds(double refLo, double refHi, double lo, double hi) {
+  const double ref = refHi - refLo;
+  const double fit = hi - lo;
   const double ratio = ref / fit;
-  if (ratio > kFitMaxRatio || ratio < 1.0 / kFitMaxRatio) return false;
-  const double p0 = (s.lo - s.refLo) / ref;
-  const double p1 = (s.hi - s.refLo) / ref;
+  if (!std::isfinite(ratio) || ratio > kFitMaxRatio || ratio < 1.0 / kFitMaxRatio)
+    return false;
+  const double p0 = (lo - refLo) / ref;
+  const double p1 = (hi - refLo) / ref;
   return std::fabs(p0) <= kFitMaxRatio && std::fabs(p1) <= kFitMaxRatio;
 }
+
+bool referenceHolds(const FitState& s) { return spanHolds(s.refLo, s.refHi, s.lo, s.hi); }
 
 // encoded = r0 + (v - a0) k / (a1 - a0);  want  r0 + (v - f0) k / (f1 - f0)
 //   => sy = (a1 - a0) / (f1 - f0),  ty = r0 + (a0 - f0) k / (f1 - f0) - r0 sy.
@@ -137,6 +201,11 @@ bool Manifest::runFits(const BufferByteSource& src) {
         ser.hasWindow = true;
         ser.x0 = xWindow0_;
         ser.x1 = xWindow1_;
+      } else if (view_.active && ser.xScaleId == view_.xScaleId) {
+        // ENC-1698: the view window (follow / pan / zoom) is what is visible.
+        ser.hasWindow = true;
+        ser.x0 = std::min(view_.x0, view_.x1);
+        ser.x1 = std::max(view_.x0, view_.x1);
       } else if (!ser.xScaleId.empty()) {
         const auto* xs = model_.scaleEntry(ser.xScaleId);
         if (xs && !xs->scale->domain().empty) {
@@ -175,7 +244,218 @@ bool Manifest::runFits(const BufferByteSource& src) {
   return reanchored;
 }
 
-bool Manifest::refit(const BufferByteSource& src) { return runFits(src); }
+bool Manifest::refit(const BufferByteSource& src) {
+  // ENC-1698: the view first — a fit.visibleX@1 reads its window.
+  updateView(src, /*rescan=*/false);
+  bool stale = false;
+  if (view_.active && view_.anchored &&
+      !spanHolds(view_.ref0, view_.ref1, std::min(view_.x0, view_.x1),
+                 std::max(view_.x0, view_.x1))) {
+    stale = true;  // the X reference no longer resolves the window: re-encode
+  }
+  // Review fix: a view that just went inactive (a reset with no follow policy)
+  // shows the X scale's own domain with an identity transform, so bytes encoded
+  // against a moved reference would be drawn in the wrong place: re-encode.
+  if (!view_.active && view_.anchored && !view_.xScaleId.empty()) {
+    const ManifestModel::ScaleEntry* xs = model_.scaleEntry(view_.xScaleId);
+    const Domain& dom = xs->scale->domain();
+    if (!dom.empty && (dom.min != view_.ref0 || dom.max != view_.ref1)) stale = true;
+  }
+  updateViewTransform();
+  const bool fitStale = runFits(src);
+  return stale || fitStale;
+}
+
+// ===========================================================================
+// view window (ENC-1698) — see ViewState in Manifest.hpp
+// ===========================================================================
+void Manifest::updateView(const BufferByteSource& src, bool rescan) {
+  view_.active = false;
+  view_.following = false;
+  if (view_.xScaleId.empty()) return;
+  const ManifestModel::ScaleEntry* xs = model_.scaleEntry(view_.xScaleId);
+  if (!xs) return;
+
+  if (rescan) {
+    // Discovered space: the x range of every row the marks place. The x
+    // channels all bind the view scale (resolveViewXScale), so their fields are
+    // in its units. Folded O(Δ): each field resumes at the rows it has already
+    // folded (extentRows_); a column that shrank (never on an append) folds
+    // everything again from row 0.
+    std::size_t rows = 0;
+    auto fold = [&](double v) {
+      if (!std::isfinite(v)) return;
+      if (!view_.hasExtent) {
+        view_.extentLo = view_.extentHi = v;
+        view_.hasExtent = true;
+      } else {
+        view_.extentLo = std::min(view_.extentLo, v);
+        view_.extentHi = std::max(view_.extentHi, v);
+      }
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+      bool shrank = false;
+      std::unordered_set<std::string> seen;
+      for (const auto& md : model_.marks) {
+        const ManifestModel::Source* s = model_.source(md.from);
+        if (!s) continue;
+        for (const auto& cd : md.channels) {
+          if ((cd.channel != Channel::X && cd.channel != Channel::X2) || cd.isConstant)
+            continue;
+          const std::string key = md.from + "\n" + cd.field;
+          if (!seen.insert(key).second) continue;
+          auto ci = s->columnByName.find(cd.field);
+          if (ci == s->columnByName.end()) continue;
+          std::size_t& done = extentRows_[key];
+          const bool ts = s->columns[ci->second].dtype == DType::Timestamp;
+          ColumnView<std::int64_t> tcol;
+          ColumnView<float> fcol;
+          std::size_t n = 0;
+          if (ts) {
+            tcol = model_.tables.viewTimestamp(md.tableId, cd.field, src);
+            n = tcol.valid() ? tcol.count : 0;
+          } else {
+            fcol = model_.tables.viewF32(md.tableId, cd.field, src);
+            n = fcol.valid() ? fcol.count : 0;
+          }
+          if (n < done) {
+            shrank = true;
+            break;
+          }
+          for (std::size_t i = done; i < n; ++i)
+            fold(ts ? static_cast<double>(tcol[i]) : static_cast<double>(fcol[i]));
+          done = n;
+          // Review fix: the SUM over x fields, so an append to any source (not
+          // just the largest) is a growth that re-pins follow.live@1.
+          rows += n;
+        }
+        if (shrank) break;
+      }
+      if (!shrank) break;
+      // Start over from row 0 (the second pass cannot shrink again).
+      extentRows_.clear();
+      view_.hasExtent = false;
+      rows = 0;
+    }
+    // follow.live@1 resumes following on an append (the rows grew).
+    if (rows > input_.rows && model_.follow.declared && model_.follow.resumeOnAppend)
+      input_.following = true;
+    input_.rows = rows;
+  }
+
+  // The window's width: the user's (after a pan / zoom), else the X domain's.
+  const Domain& dom = xs->scale->domain();
+  const bool haveDom = !dom.empty && dom.max > dom.min;
+  double w = 0.0;
+  if (input_.touched) w = input_.width;
+  else if (haveDom) w = dom.max - dom.min;
+  else if (view_.hasExtent) w = view_.extentHi - view_.extentLo;
+  if (!(w > 0.0) || !std::isfinite(w)) {
+    // Nothing to size a window by yet (no domain, < 2 distinct x): the view is
+    // the X scale's own, untouched.
+    if (haveDom) {
+      view_.x0 = dom.min;
+      view_.x1 = dom.max;
+    }
+    return;
+  }
+
+  const bool active = model_.follow.declared || input_.touched;
+  double x0;
+  if (!active) {
+    x0 = haveDom ? dom.min : view_.extentLo;
+  } else if (input_.following && view_.hasExtent) {
+    x0 = view_.extentHi - w;  // pinned: the newest row is the right edge
+  } else if (input_.touched) {
+    x0 = input_.x0;
+  } else {
+    x0 = haveDom ? dom.min : view_.extentLo;  // following, but nothing discovered
+  }
+  if (active && view_.hasExtent) {
+    // Clamp to discovered space: x0 between extentLo and extentHi - w (either
+    // order, so a window wider than the data still covers all of it).
+    const double a = view_.extentLo;
+    const double b = view_.extentHi - w;
+    x0 = std::clamp(x0, std::min(a, b), std::max(a, b));
+  }
+  view_.active = active;
+  view_.following = active && input_.following;
+  view_.x0 = x0;
+  view_.x1 = x0 + w;
+  if (input_.touched) input_.x0 = x0;  // a later pan starts where the view is
+}
+
+void Manifest::updateViewTransform() {
+  view_.transform = TransformParams{};
+  if (!view_.active || !view_.anchored) return;
+  const ManifestModel::ScaleEntry* xs = model_.scaleEntry(view_.xScaleId);
+  if (!xs) return;
+  // The FitState algebra on x: encoded = r0 + (v - a0) k / (a1 - a0); shown with
+  // domain [w0, w1]:  sx = (a1 - a0) / (w1 - w0),
+  //                   tx = r0 + (a0 - w0) k / (w1 - w0) - r0 sx.
+  const Range& r = xs->scale->range();
+  const double k = r.r1 - r.r0;
+  const double span = view_.x1 - view_.x0;
+  if (!(span > 0.0)) return;
+  const double sx = (view_.ref1 - view_.ref0) / span;
+  const double tx = r.r0 + (view_.ref0 - view_.x0) * k / span - r.r0 * sx;
+  if (!std::isfinite(sx) || !std::isfinite(tx)) return;
+  view_.transform.sx = static_cast<float>(sx);
+  view_.transform.tx = static_cast<float>(tx);
+}
+
+ManifestResult Manifest::viewportInput(const ViewportInput& in) {
+  if (view_.xScaleId.empty()) {
+    return fail(ManifestStatus::BadParam,
+                "setViewportInput: the view has no X window to move: " + viewError_);
+  }
+  if (in.op == ViewportInput::Op::Reset) {
+    input_.touched = false;
+    input_.following = model_.follow.declared;
+    return {};
+  }
+  const double w = view_.x1 - view_.x0;
+  if (!(w > 0.0) || !std::isfinite(w)) {
+    return fail(ManifestStatus::BadParam,
+                "setViewportInput: there is no X window yet (no rows discovered and "
+                "no X domain); pan and zoom need one");
+  }
+  if (in.op == ViewportInput::Op::Pan) {
+    if (!std::isfinite(in.dx)) {
+      return fail(ManifestStatus::BadParam, "setViewportInput: pan 'dx' must be finite");
+    }
+    if (in.dx == 0.0) return {};  // a click, not a pan: nothing moves
+    input_.touched = true;
+    input_.width = w;
+    input_.x0 = view_.x0 + in.dx * w;
+    // A pan back in time stops following (live resumes on the next append,
+    // holdOnPan on reset). A pan toward newer x while pinned cannot leave the
+    // newest edge (the clamp holds it there), so it keeps following.
+    if (!(view_.following && in.dx > 0.0)) input_.following = false;
+    return {};
+  }
+  // Zoom.
+  if (!std::isfinite(in.factor) || !(in.factor > 0.0)) {
+    return fail(ManifestStatus::BadParam,
+                "setViewportInput: zoom 'factor' must be a finite number > 0");
+  }
+  if (!std::isfinite(in.anchor) || in.anchor < 0.0 || in.anchor > 1.0) {
+    return fail(ManifestStatus::BadParam,
+                "setViewportInput: zoom 'anchor' must be in [0, 1]");
+  }
+  const double nw = w / in.factor;
+  if (!(nw > 0.0) || !std::isfinite(nw)) {
+    return fail(ManifestStatus::BadParam,
+                "setViewportInput: zoom leaves no finite, positive window width");
+  }
+  const double xa = view_.x0 + in.anchor * w;
+  input_.touched = true;
+  input_.width = nw;
+  input_.x0 = xa - in.anchor * nw;
+  // A zoom does not stop following: a pinned window stays pinned (its right
+  // edge is the newest row, so it zooms about that edge).
+  return {};
+}
 
 void Manifest::setVisibleXWindow(double x0, double x1) {
   hasXWindow_ = true;
@@ -262,9 +542,48 @@ std::vector<double> Manifest::mappingKeyOf(const ManifestModel::MarkEntry& md) c
   return key;
 }
 
+// ENC-1698: the view window (discovered space, follow pin, clamp), and the X
+// reference the marks are encoded against. While the view is not in force the
+// reference is the X scale's own domain (the pre-ENC-1698 encode). In force, the
+// previous reference is kept while it still resolves the window — so a pan or
+// zoom over discovered space is a transform write, and (ENC-1710) an append
+// keeps the X mapping key, so it stays an O(Δ) append — and is re-anchored to
+// the window otherwise. The X scale carries the reference only until the
+// returned guard dies: everything else reads the scale's own domain.
+Manifest::DomainRestore Manifest::prepareViewEncode(const BufferByteSource& src) {
+  updateView(src, /*rescan=*/true);
+  ManifestModel::ScaleEntry* viewScale = nullptr;
+  Domain restore{};
+  if (!view_.xScaleId.empty()) {
+    viewScale = &model_.scales[model_.scaleById.at(view_.xScaleId)];
+    const Domain dom = viewScale->scale->domain();
+    restore = dom;
+    const double w0 = std::min(view_.x0, view_.x1);
+    const double w1 = std::max(view_.x0, view_.x1);
+    if (view_.active && w1 > w0) {
+      if (!view_.anchored || !spanHolds(view_.ref0, view_.ref1, w0, w1)) {
+        view_.ref0 = w0;
+        view_.ref1 = w1;
+      }
+      view_.anchored = true;
+      viewScale->scale->setDomain(view_.ref0, view_.ref1);
+    } else if (!dom.empty && dom.max > dom.min) {
+      view_.ref0 = dom.min;
+      view_.ref1 = dom.max;
+      view_.anchored = true;
+    } else {
+      view_.anchored = false;
+      viewScale = nullptr;  // nothing to restore
+    }
+  }
+  updateViewTransform();
+  return DomainRestore(viewScale, restore);
+}
+
 ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
   if (ManifestResult c = checkBuildable(); !c.ok()) return c;
   refoldScales(src);
+  const DomainRestore restoreView = prepareViewEncode(src);  // ENC-1698
   // ENC-1697: run the fits (after the x scales folded — their domains are the
   // default visible window). A fitted scale encodes against its reference.
   runFits(src);
@@ -308,6 +627,7 @@ ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& sto
                                 Id firstId) {
   if (ManifestResult c = checkBuildable(); !c.ok()) return c;
   refoldScales(src);
+  const DomainRestore restoreView = prepareViewEncode(src);  // ENC-1698, as build()
   // ENC-1697: exactly as build(). A fitted scale's domain is its sticky
   // reference, so its mappingKey moves — and its marks repack — only when the
   // fit re-anchors (kFitMaxRatio); an ordinary fit change is a transform.

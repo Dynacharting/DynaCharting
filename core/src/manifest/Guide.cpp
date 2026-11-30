@@ -37,6 +37,19 @@ bool fitOf(const Manifest& m, const std::string& id, double& sy, double& ty) {
   return sy != 0.0 && std::isfinite(sy) && std::isfinite(ty);
 }
 
+// ENC-1698's view window: the x half of the transform a mark's vertex goes
+// through when the window is in force on this X scale (identity otherwise).
+void viewOf(const Manifest& m, const std::string& id, double& sx, double& tx) {
+  sx = 1.0;
+  tx = 0.0;
+  const ViewState& v = m.view();
+  if (!v.active || v.xScaleId != id) return;
+  if (v.transform.sx == 0.0 || !std::isfinite(v.transform.sx) || !std::isfinite(v.transform.tx))
+    return;
+  sx = v.transform.sx;
+  tx = v.transform.tx;
+}
+
 }  // namespace
 
 bool GuideContext::toPane(const std::string& scaleId, GuideDir dir, double value,
@@ -48,6 +61,10 @@ bool GuideContext::toPane(const std::string& scaleId, GuideDir dir, double value
     double sy = 1.0, ty = 0.0;
     if (!fitOf(manifest, scaleId, sy, ty)) return false;
     v = sy * v + ty;
+  } else {
+    double sx = 1.0, tx = 0.0;
+    viewOf(manifest, scaleId, sx, tx);
+    v = sx * v + tx;
   }
   out = v;
   return std::isfinite(v);
@@ -63,6 +80,11 @@ bool GuideContext::visibleDomain(const std::string& scaleId, GuideDir dir, doubl
     if (!fitOf(manifest, scaleId, sy, ty)) return false;
     a = (a - ty) / sy;
     b = (b - ty) / sy;
+  } else {
+    double sx = 1.0, tx = 0.0;
+    viewOf(manifest, scaleId, sx, tx);
+    a = (a - tx) / sx;
+    b = (b - tx) / sx;
   }
   lo = s->invert(a);
   hi = s->invert(b);
