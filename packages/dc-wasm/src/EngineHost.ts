@@ -152,13 +152,48 @@ export type EngineHostOptions = {
    * is also recorded on `getLastErrors()`.
    */
   onControlRejected?: (rejection: ControlRejection) => void;
+  /**
+   * ENC-1743 — invoked with the outcome of every manifest-path call that was
+   * DEFERRED (made before the module was ready or while a render was in
+   * flight) and has now run. A call that ran immediately returns its outcome
+   * instead and does not fire this. Without it a deferred `loadManifest`
+   * refusal would have nowhere to go; when omitted, a deferred failure is
+   * `console.warn`'d and recorded on `getLastErrors()`.
+   */
+  onManifestResult?: (outcome: ManifestOutcome) => void;
 };
+
+/**
+ * ENC-1743 — the manifest-path calls (manifest-view-plan SPEC D1, D9, D12).
+ * A separate path from applyControl/enqueueData (D7): it never touches the
+ * recipe path's queue or objects.
+ */
+export type ManifestOp = "registerStreamSchema" | "loadManifest" | "ingestFrame" | "clearManifest";
+
+/** The outcome of one manifest-path call. */
+export type ManifestOutcome = {
+  op: ManifestOp;
+  ok: boolean;
+  /** The engine's message when `ok` is false; "" otherwise. */
+  error: string;
+  /** True when the call was queued and its real outcome comes later. */
+  deferred: boolean;
+  /** ingestFrame only: records appended, and frames counted-and-dropped. */
+  ingestedRecords?: number;
+  droppedFrames?: number;
+};
+
+type PendingManifestOp =
+  | { op: "registerStreamSchema" | "loadManifest"; json: string }
+  | { op: "ingestFrame"; bytes: Uint8Array }
+  | { op: "clearManifest" };
 
 export class EngineHost {
   private hud?: EngineHostHudSink;
   private factory?: DcEngineHostFactory;
   private moduleOverrides?: Record<string, unknown>;
   private onControlRejected?: (rejection: ControlRejection) => void;
+  private onManifestResult?: (outcome: ManifestOutcome) => void;
 
   private canvas: HTMLCanvasElement | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
@@ -187,6 +222,16 @@ export class EngineHost {
   // Font bytes for the SDF glyph atlas, buffered until ready (ENC-715). Only the
   // last loadFont before ready is kept — a font load replaces the atlas font.
   private pendingFont: Uint8Array | null = null;
+  // ENC-1743 — manifest-path calls buffered while the core is not ready or a
+  // render is in flight, applied in arrival order (schema → manifest → frames,
+  // SPEC D12). Only ingestFrame ops count against MAX_QUEUE; a schema, a
+  // manifest or a clear is never dropped (the R2 rule, client side).
+  private pendingManifest: PendingManifestOp[] = [];
+  private pendingManifestFrames = 0;
+  // True while drainManifest runs: a call made from inside onManifestResult
+  // must queue behind the ops still waiting, never jump them.
+  private drainingManifest = false;
+  private droppedManifestFrames = 0;
   private droppedBatches = 0;
   private readonly MAX_QUEUE = 512;
 
@@ -232,6 +277,7 @@ export class EngineHost {
       this.factory = o.factory;
       this.moduleOverrides = o.moduleOverrides;
       this.onControlRejected = o.onControlRejected;
+      this.onManifestResult = o.onManifestResult;
     }
   }
 
@@ -317,6 +363,7 @@ export class EngineHost {
       this.core.applyDataBatch(new Uint8Array(batch));
     }
     this.dataQueue = [];
+    this.drainManifest();
     this.frameDirty = true;
   }
 
@@ -359,6 +406,8 @@ export class EngineHost {
     this.dataQueue = [];
     this.pendingTextures = [];
     this.pendingFont = null;
+    this.pendingManifest = [];
+    this.pendingManifestFrames = 0;
     this.lastErrors = [];
   }
 
@@ -400,6 +449,150 @@ export class EngineHost {
   /** Same as enqueueData (engine-host parity). */
   applyDataBatch(batch: ArrayBuffer): void {
     this.enqueueData(batch);
+  }
+
+  // -------------------- manifest path (ENC-1743) --------------------
+  // The wasm manifest API (ENC-1693/1695), behind the SAME render guard as
+  // applyControl/enqueueData: touching the core while an ASYNCIFY render is
+  // suspended aborts the runtime, and mutating the scene mid-frame is unsafe.
+  // Each call runs now when the core is ready, no render is in flight and no
+  // earlier manifest call is still queued; otherwise it is queued and runs, in
+  // arrival order, when the render resolves (outcome → onManifestResult).
+  // This path is separate from the recipe path's queues (SPEC D7).
+
+  /** Register one StreamSchema (the `schema` object of a stream-schema frame, as JSON). */
+  registerStreamSchema(json: string): ManifestOutcome {
+    return this.manifestCall({ op: "registerStreamSchema", json });
+  }
+
+  /**
+   * Load (replace) the manifest view. A refusal carries the engine's message,
+   * which names the refused instruction / param, and leaves the previous view.
+   */
+  loadManifest(json: string): ManifestOutcome {
+    return this.manifestCall({ op: "loadManifest", json });
+  }
+
+  /**
+   * Ingest one binary dataplane frame on the manifest path. A frame whose
+   * bufferId no registered schema names is counted and dropped (not an error).
+   */
+  ingestFrame(frame: ArrayBuffer | Uint8Array): ManifestOutcome {
+    const bytes = frame instanceof Uint8Array ? frame : new Uint8Array(frame);
+    return this.manifestCall({ op: "ingestFrame", bytes });
+  }
+
+  /** Remove the manifest view, its stream schemas and its scene objects. */
+  clearManifest(): ManifestOutcome {
+    return this.manifestCall({ op: "clearManifest" });
+  }
+
+  /**
+   * Draw items in the core's scene (recipe + manifest), or -1 when the core
+   * cannot be read right now (not ready, or a render is in flight) — which is
+   * not the same as "no view".
+   */
+  drawItemCount(): number {
+    if (!this.ready || !this.core || this.rendering) return -1;
+    return this.core.drawItemCount();
+  }
+
+  /** Manifest frames queued now, and dropped because the queue was full. */
+  manifestQueueStats(): { queuedOps: number; queuedFrames: number; droppedFrames: number } {
+    return {
+      queuedOps: this.pendingManifest.length,
+      queuedFrames: this.pendingManifestFrames,
+      droppedFrames: this.droppedManifestFrames,
+    };
+  }
+
+  private manifestCall(op: PendingManifestOp): ManifestOutcome {
+    if (
+      this.ready &&
+      this.core &&
+      !this.rendering &&
+      !this.drainingManifest &&
+      this.pendingManifest.length === 0
+    ) {
+      const out = this.runManifestOp(this.core, op, false);
+      this.frameDirty = true;
+      return out;
+    }
+    if (op.op === "ingestFrame") {
+      if (this.pendingManifestFrames >= this.MAX_QUEUE) {
+        this.droppedManifestFrames++;
+        return { op: op.op, ok: false, error: "manifest frame queue full: frame dropped", deferred: false };
+      }
+      this.pendingManifestFrames++;
+      // Own the bytes: the caller may reuse or transfer its buffer (or hand a
+      // view into wasm memory) before the queue drains.
+      op = { op: "ingestFrame", bytes: op.bytes.slice() };
+    }
+    this.pendingManifest.push(op);
+    this.frameDirty = true;
+    return { op: op.op, ok: true, error: "", deferred: true };
+  }
+
+  private runManifestOp(core: DcEngineHostInstance, op: PendingManifestOp, deferred: boolean): ManifestOutcome {
+    let out: ManifestOutcome;
+    switch (op.op) {
+      case "registerStreamSchema":
+      case "loadManifest": {
+        const r = core[op.op](op.json);
+        out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
+        break;
+      }
+      case "ingestFrame": {
+        const r = core.ingestFrame(op.bytes);
+        out = {
+          op: op.op,
+          ok: r.ok,
+          error: r.ok ? "" : r.error,
+          deferred,
+          ingestedRecords: r.ingestedRecords,
+          droppedFrames: r.droppedFrames,
+        };
+        break;
+      }
+      case "clearManifest": {
+        const r = core.clearManifest();
+        out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
+        break;
+      }
+    }
+    if (deferred) {
+      if (this.onManifestResult) {
+        // A throwing callback must not lose the ops still queued behind it.
+        try {
+          this.onManifestResult(out);
+        } catch (e) {
+          console.warn(`[dc-wasm] onManifestResult threw: ${(e as Error)?.message ?? String(e)}`);
+        }
+      } else if (!out.ok) {
+        this.lastErrors.push({ code: "CONTROL_REJECTED", message: out.error, details: out.op });
+        console.warn(`[dc-wasm] ${out.op} rejected: ${out.error}`);
+      }
+    }
+    return out;
+  }
+
+  // One op at a time off the FRONT of the queue, so a call made from inside
+  // onManifestResult (which queues while draining) lands behind the ops still
+  // waiting, and a shutdown() from the callback (core gone) stops the drain.
+  private drainManifest(): void {
+    if (this.drainingManifest) return;
+    this.drainingManifest = true;
+    try {
+      while (this.pendingManifest.length > 0) {
+        const core = this.core;
+        if (!core || this.rendering) break;
+        const op = this.pendingManifest.shift()!;
+        if (op.op === "ingestFrame") this.pendingManifestFrames--;
+        this.runManifestOp(core, op, true);
+      }
+    } finally {
+      this.drainingManifest = false;
+    }
   }
 
   // -------------------- textures (ENC-532) --------------------
@@ -971,7 +1164,8 @@ export class EngineHost {
     if (
       this.pendingTextures.length === 0 &&
       this.pendingControl.length === 0 &&
-      this.dataQueue.length === 0
+      this.dataQueue.length === 0 &&
+      this.pendingManifest.length === 0
     )
       return;
     if (this.pendingTextures.length > 0) {
@@ -994,6 +1188,7 @@ export class EngineHost {
       this.dataQueue = [];
       for (const batch of batches) this.core.applyDataBatch(new Uint8Array(batch));
     }
+    this.drainManifest();
     this.frameDirty = true;
   }
 

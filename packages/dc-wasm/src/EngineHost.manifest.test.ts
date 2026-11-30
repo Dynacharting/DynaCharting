@@ -1,0 +1,323 @@
+// ENC-1743 — EngineHost's manifest-path wrapper, against the REAL shipped wasm
+// (packages/dc-wasm/wasm/dc_engine_host.{js,wasm}). No GPU is needed: nothing
+// here renders, and the core is constructed without a device.
+//
+// What it proves:
+//   - schema → manifest → frame through EngineHost mounts a view
+//     (drawItemCount() > 0), and clearManifest() removes it again;
+//   - a call made while a render is in flight is QUEUED, not run (touching the
+//     core mid-ASYNCIFY-render aborts the runtime), then applied in arrival
+//     order when the render resolves, reporting through onManifestResult;
+//   - a refused manifest's engine message reaches the caller, both when it ran
+//     now and when it was deferred;
+//   - the recipe path is untouched: a recipe draw item survives clearManifest.
+
+import { describe, it, expect } from "vitest";
+import { EngineHost, type ManifestOutcome } from "./EngineHost";
+import type { DcEngineHostFactory } from "./wasm";
+
+const realFactory: DcEngineHostFactory = async (o) => {
+  const mod = (await import("../wasm/dc_engine_host.js")) as { default: DcEngineHostFactory };
+  return mod.default(o);
+};
+
+const schema = {
+  name: "bars",
+  kind: "ohlc-bars",
+  fields: [
+    { name: "o", dtype: "STREAM_FIELD_DTYPE_FLOAT32" },
+    { name: "h", dtype: "STREAM_FIELD_DTYPE_FLOAT32" },
+    { name: "l", dtype: "STREAM_FIELD_DTYPE_FLOAT32" },
+    { name: "c", dtype: "STREAM_FIELD_DTYPE_FLOAT32" },
+  ],
+  timeBasis: { baseMs: "1764460800000", periodMs: "60000", epochKnown: true },
+  retentionRecords: 1000,
+  live: true,
+  bufferId: 7,
+};
+
+const manifest = {
+  version: "dc-manifest/1",
+  id: "enc1743-bars",
+  data: { sources: [{ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] }] },
+  scales: [
+    { id: "sx", type: "linear", domainFrom: { data: "bars", field: "x" }, range: "width" },
+    { id: "sy", type: "linear", range: "height" },
+  ],
+  marks: [
+    {
+      id: "candles",
+      type: "candle",
+      from: "bars",
+      pipeline: "instancedCandle@1",
+      encoding: {
+        x: { scale: "sx", field: "x" },
+        yOpen: { scale: "sy", field: "o" },
+        yClose: { scale: "sy", field: "c" },
+        yHigh: { scale: "sy", field: "h" },
+        yLow: { scale: "sy", field: "l" },
+        width: { value: 0.4 },
+      },
+    },
+  ],
+  fit: [{ type: "fit.visibleX@1", scale: "sy" }],
+  follow: { type: "follow.live@1" },
+};
+
+function barFrame(bufferId: number, n: number): Uint8Array {
+  const out = new Uint8Array(13 + n * 20);
+  const dv = new DataView(out.buffer);
+  dv.setUint8(0, 1);
+  dv.setUint32(1, bufferId, true);
+  dv.setUint32(5, 0, true);
+  dv.setUint32(9, n * 20, true);
+  for (let i = 0; i < n; i++) {
+    const o = 100 + i;
+    [i, o, o + 2, o - 2, o + 1].forEach((v, j) => dv.setFloat32(13 + i * 20 + j * 4, v, true));
+  }
+  return out;
+}
+
+async function readyHost(onManifestResult?: (o: ManifestOutcome) => void): Promise<EngineHost> {
+  const host = new EngineHost({ factory: realFactory, onManifestResult });
+  host.init({ getContext: () => null } as unknown as HTMLCanvasElement);
+  await host.whenReady();
+  expect(host.isReady()).toBe(true);
+  return host;
+}
+
+/** Simulate an async render in flight (the guard renderOnce sets). */
+function setRendering(host: EngineHost, on: boolean) {
+  (host as unknown as { rendering: boolean }).rendering = on;
+}
+function drain(host: EngineHost) {
+  (host as unknown as { drainQueued(): void }).drainQueued();
+}
+
+describe("EngineHost manifest path (ENC-1743) — real wasm", () => {
+  it("schema → manifest → frame mounts a view; clearManifest removes it", async () => {
+    const host = await readyHost();
+    expect(host.drawItemCount()).toBe(0);
+    const s = host.registerStreamSchema(JSON.stringify(schema));
+    expect(s).toMatchObject({ op: "registerStreamSchema", ok: true, deferred: false });
+    expect(host.loadManifest(JSON.stringify(manifest))).toMatchObject({ ok: true, deferred: false });
+    const f = host.ingestFrame(barFrame(7, 5).buffer as ArrayBuffer);
+    expect(f).toMatchObject({ ok: true, ingestedRecords: 5, droppedFrames: 0 });
+    expect(host.drawItemCount()).toBeGreaterThan(0);
+
+    expect(host.clearManifest()).toMatchObject({ ok: true });
+    expect(host.drawItemCount()).toBe(0);
+    // The schemas went with it: a frame on the old bufferId is now unregistered.
+    const after = host.ingestFrame(barFrame(7, 1));
+    expect(after).toMatchObject({ ok: true, ingestedRecords: 0, droppedFrames: 1 });
+    host.shutdown();
+  });
+
+  it("a refused manifest returns the engine's message and keeps the previous view", async () => {
+    const host = await readyHost();
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(manifest));
+    host.ingestFrame(barFrame(7, 3));
+    const before = host.drawItemCount();
+    const bad = { ...manifest, marks: [{ ...manifest.marks[0], type: "nope" }] };
+    const r = host.loadManifest(JSON.stringify(bad));
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/nope/);
+    expect(host.drawItemCount()).toBe(before);
+    host.shutdown();
+  });
+
+  it("queues calls made mid-render and applies them in order afterwards", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    setRendering(host, true);
+    const q = [
+      host.registerStreamSchema(JSON.stringify(schema)),
+      host.loadManifest(JSON.stringify(manifest)),
+      host.ingestFrame(barFrame(7, 4)),
+    ];
+    for (const o of q) expect(o).toMatchObject({ ok: true, deferred: true });
+    expect(host.drawItemCount()).toBe(-1); // unreadable mid-render, not "empty"
+    expect(host.manifestQueueStats()).toMatchObject({ queuedOps: 3, queuedFrames: 1 });
+    setRendering(host, false);
+    expect(host.drawItemCount()).toBe(0); // nothing touched the core yet
+    drain(host);
+    expect(outcomes.map((o) => o.op)).toEqual(["registerStreamSchema", "loadManifest", "ingestFrame"]);
+    expect(outcomes.every((o) => o.ok && o.deferred)).toBe(true);
+    expect(outcomes[2].ingestedRecords).toBe(4);
+    expect(host.drawItemCount()).toBeGreaterThan(0);
+    host.shutdown();
+  });
+
+  it("a deferred refusal reaches onManifestResult with the engine's message", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    setRendering(host, true);
+    host.loadManifest(JSON.stringify({ ...manifest, bogusKey: 1 }));
+    setRendering(host, false);
+    drain(host);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ op: "loadManifest", ok: false, deferred: true });
+    expect(outcomes[0].error).toMatch(/bogusKey/);
+    host.shutdown();
+  });
+
+  it("a later call queues behind an earlier queued one, even once the render is over", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    setRendering(host, true);
+    host.registerStreamSchema(JSON.stringify(schema));
+    setRendering(host, false);
+    // Not drained yet: this must not jump the queued schema.
+    const m = host.loadManifest(JSON.stringify(manifest));
+    expect(m.deferred).toBe(true);
+    drain(host);
+    expect(outcomes.map((o) => o.op)).toEqual(["registerStreamSchema", "loadManifest"]);
+    expect(outcomes.every((o) => o.ok)).toBe(true);
+    host.shutdown();
+  });
+
+  it("calls made before the module is ready run in order from loadModule's flush", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = new EngineHost({ factory: realFactory, onManifestResult: (o) => outcomes.push(o) });
+    host.init({ getContext: () => null } as unknown as HTMLCanvasElement);
+    expect(host.isReady()).toBe(false);
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(manifest));
+    host.ingestFrame(barFrame(7, 6));
+    await host.whenReady();
+    expect(outcomes.map((o) => `${o.op}:${o.ok}`)).toEqual([
+      "registerStreamSchema:true",
+      "loadManifest:true",
+      "ingestFrame:true",
+    ]);
+    expect(outcomes[2].ingestedRecords).toBe(6);
+    expect(host.drawItemCount()).toBeGreaterThan(0);
+    host.shutdown();
+  });
+
+  it("calls made during a real renderOnce run after it resolves, via its finally", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    const core = (host as unknown as { core: Record<string, unknown> }).core;
+    let finish!: (status: number) => void;
+    // Stand in for the GPU: a render that stays suspended until we say so.
+    core.render = () => new Promise<number>((r) => (finish = r));
+    (host as unknown as { canvas: unknown }).canvas = { width: 4, height: 4 };
+    const rendered = host.renderOnce();
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(manifest));
+    host.ingestFrame(barFrame(7, 2));
+    expect(outcomes).toHaveLength(0);
+    finish(0); // status 0: no blit, the finally still drains
+    await rendered;
+    expect(outcomes.map((o) => o.op)).toEqual(["registerStreamSchema", "loadManifest", "ingestFrame"]);
+    expect(outcomes[2].ingestedRecords).toBe(2);
+    host.shutdown();
+  });
+
+  it("a call made from inside onManifestResult queues behind the ops still waiting", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    let host!: EngineHost;
+    host = await readyHost((o) => {
+      outcomes.push(o);
+      // Answering the schema with a frame must NOT overtake the queued manifest.
+      if (o.op === "registerStreamSchema") host.ingestFrame(barFrame(7, 3));
+    });
+    setRendering(host, true);
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(manifest));
+    setRendering(host, false);
+    drain(host);
+    expect(outcomes.map((o) => o.op)).toEqual(["registerStreamSchema", "loadManifest", "ingestFrame"]);
+    expect(outcomes[2]).toMatchObject({ ok: true, ingestedRecords: 3, droppedFrames: 0 });
+    host.shutdown();
+  });
+
+  it("a shutdown from inside onManifestResult stops the drain without throwing", async () => {
+    let host!: EngineHost;
+    const seen: string[] = [];
+    host = await readyHost((o) => {
+      seen.push(o.op);
+      host.shutdown();
+    });
+    setRendering(host, true);
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(manifest));
+    setRendering(host, false);
+    expect(() => drain(host)).not.toThrow();
+    expect(seen).toEqual(["registerStreamSchema"]);
+  });
+
+  it("drops frames past MAX_QUEUE (counted) but never a schema or manifest", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    setRendering(host, true);
+    host.registerStreamSchema(JSON.stringify(schema));
+    for (let i = 0; i < 512; i++) expect(host.ingestFrame(barFrame(7, 1)).deferred).toBe(true);
+    const over = host.ingestFrame(barFrame(7, 1));
+    expect(over).toMatchObject({ ok: false, deferred: false });
+    expect(host.loadManifest(JSON.stringify(manifest)).deferred).toBe(true);
+    expect(host.manifestQueueStats()).toEqual({ queuedOps: 514, queuedFrames: 512, droppedFrames: 1 });
+    setRendering(host, false);
+    drain(host);
+    expect(host.manifestQueueStats()).toEqual({ queuedOps: 0, queuedFrames: 0, droppedFrames: 1 });
+    expect(outcomes[outcomes.length - 1]).toMatchObject({ op: "loadManifest", ok: true });
+    host.shutdown();
+  });
+
+  it("a queued frame owns its bytes (the caller's buffer may be reused)", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(manifest));
+    setRendering(host, true);
+    const buf = barFrame(7, 2);
+    host.ingestFrame(buf);
+    buf.fill(0xff); // a bad op byte: ingest would refuse the whole frame
+    setRendering(host, false);
+    drain(host);
+    expect(outcomes[outcomes.length - 1]).toMatchObject({ op: "ingestFrame", ok: true, ingestedRecords: 2 });
+    host.shutdown();
+  });
+
+  it("clearManifest is refused, changing nothing, inside a beginFrame transaction", async () => {
+    const host = await readyHost();
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(manifest));
+    host.ingestFrame(barFrame(7, 3));
+    const n = host.drawItemCount();
+    expect(n).toBeGreaterThan(0);
+    expect(host.applyControl({ cmd: "beginFrame" })).toMatchObject({ ok: true });
+    const r = host.clearManifest();
+    expect(r.ok).toBe(false);
+    expect(r.error).toMatch(/beginFrame/);
+    expect(host.applyControl({ cmd: "commitFrame" })).toMatchObject({ ok: true });
+    expect(host.drawItemCount()).toBe(n);
+    expect(host.clearManifest().ok).toBe(true);
+    expect(host.drawItemCount()).toBe(0);
+    host.shutdown();
+  });
+
+  it("clearManifest leaves recipe-path objects alone (D7)", async () => {
+    const host = await readyHost();
+    const cmds = [
+      { cmd: "createPane", id: 1 },
+      { cmd: "createLayer", id: 2, paneId: 1 },
+      { cmd: "createBuffer", id: 3, byteLength: 0 },
+      { cmd: "createGeometry", id: 4, vertexBufferId: 3, format: "pos2_clip", vertexCount: 3 },
+      { cmd: "createDrawItem", id: 5, layerId: 2 },
+      { cmd: "bindDrawItem", drawItemId: 5, pipeline: "triSolid@1", geometryId: 4 },
+    ];
+    for (const c of cmds) expect(host.applyControl(c)).toMatchObject({ ok: true });
+    const recipeItems = host.drawItemCount();
+    expect(recipeItems).toBe(1);
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(manifest));
+    host.ingestFrame(barFrame(7, 3));
+    expect(host.drawItemCount()).toBeGreaterThan(recipeItems);
+    host.clearManifest();
+    expect(host.drawItemCount()).toBe(recipeItems);
+    host.shutdown();
+  });
+});

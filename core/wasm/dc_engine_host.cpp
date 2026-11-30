@@ -778,6 +778,27 @@ public:
     return toControlResult(manifest_.setViewportInput(json));
   }
 
+  // ENC-1743 — remove the manifest view: every scene object the manifest made,
+  // the manifest itself, its registered stream schemas and the drop counters
+  // (ManifestSceneBinding::clear). The recipe/control path's objects are not
+  // touched (D7). The browser calls it on embassy's
+  // {"type":"view-manifest-cleared"} frame (a manifest DELETE, ENC-1701).
+  // Refused, changing nothing, while a beginFrame transaction is open — like
+  // every other manifest call: clear()'s deletes would join the caller's frame
+  // while its store/flag resets cannot be rolled back with it.
+  DcControlResult clearManifest() {
+    if (cp_.inFrame()) {
+      DcControlResult r;
+      r.ok = false;
+      r.error = "BadParam: clearManifest: a beginFrame transaction is open; call it after commitFrame";
+      return r;
+    }
+    manifest_.clear();
+    DcControlResult r;
+    r.ok = true;
+    return r;
+  }
+
   // ENC-1698 — the view window as JSON (copied string): {loaded, xScale,
   // active, following, x0, x1, extent, transform:{sx,tx}}.
   std::string viewportState() const { return manifest_.viewportJson(); }
@@ -993,6 +1014,8 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       // ENC-1695 — streams bound by bufferId.
       .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
       .function("ingestFrame", &DcEngineHost::ingestFrame)
+      // ENC-1743 — remove the manifest view (manifest DELETE).
+      .function("clearManifest", &DcEngineHost::clearManifest)
       // ENC-1698 — local pan / zoom / reset of the manifest view.
       .function("setViewportInput", &DcEngineHost::setViewportInput)
       .function("viewportState", &DcEngineHost::viewportState)
