@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:5f91ac07f7e88868",
+  "fingerprint": "fnv1a64:97895df1eb2a515c",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -159,7 +159,7 @@
           ],
           "required": false,
           "nonEmpty": true,
-          "doc": "Axis title, centred under (or over) the labels."
+          "doc": "Axis title, printable ASCII, centred under (or over) the labels."
         },
         {
           "name": "size",
@@ -335,7 +335,7 @@
           ],
           "required": false,
           "nonEmpty": true,
-          "doc": "Axis title. Drawn horizontally in its own band of the TOP gutter, over the axis (text is never rotated)."
+          "doc": "Axis title, printable ASCII. Drawn horizontally in its own band of the TOP gutter, over the axis (text is never rotated)."
         },
         {
           "name": "size",

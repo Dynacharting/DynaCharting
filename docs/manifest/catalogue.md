@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:5f91ac07f7e88868`
+- Fingerprint: `fnv1a64:97895df1eb2a515c`
 - 28 instructions in 8 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -75,7 +75,7 @@ An optional horizontal axis for one X scale: a spine along the plot box's bottom
 | `id` | string |  | non-empty | Optional node id. |
 | `scale` | string | yes | non-empty | The X scale (scale.linear or scale.time) it labels: one some mark binds on x / x2. scale.time gives time ticks. |
 | `side` | string |  | one of `bottom`, `top` | `bottom` (default) or `top`. |
-| `title` | string |  | non-empty | Axis title, centred under (or over) the labels. |
+| `title` | string |  | non-empty | Axis title, printable ASCII, centred under (or over) the labels. |
 | `size` | number |  | in [1, 2000] | Gutter height for ticks + labels, layout px. Default tick + one label line (19 at fontPx 11). A title adds its own line. |
 | `fontPx` | number |  | in [4, 200] | Label and title height, layout px. Default 11. |
 | `ticks` | number |  | integer; in [1, 50] | Target tick count (a hint; ticks land on nice values). Default 5. |
@@ -160,7 +160,7 @@ An optional vertical axis for one Y scale: a spine along the plot box's left (or
 | `id` | string |  | non-empty | Optional node id. |
 | `scale` | string | yes | non-empty | The Y scale (scale.linear or scale.time) it labels: one some mark binds on a y channel. A fitted scale's axis follows its fit. |
 | `side` | string |  | one of `left`, `right` | `left` (default) or `right`. |
-| `title` | string |  | non-empty | Axis title. Drawn horizontally in its own band of the TOP gutter, over the axis (text is never rotated). |
+| `title` | string |  | non-empty | Axis title, printable ASCII. Drawn horizontally in its own band of the TOP gutter, over the axis (text is never rotated). |
 | `size` | number |  | in [1, 2000] | Gutter width for ticks + labels, layout px. Default 64; a label wider than this is not drawn and is reported. |
 | `fontPx` | number |  | in [4, 200] | Label and title height, layout px. Default 11. |
 | `ticks` | number |  | integer; in [1, 50] | Target tick count (a hint; ticks land on nice values). Default 5. |
