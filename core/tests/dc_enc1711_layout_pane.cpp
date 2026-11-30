@@ -50,6 +50,9 @@ bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b) <= ep
 // [-1, 1] for the points/line (so the data extremes land exactly on the plot
 // box edges), and [-0.9, 0.9] for the candles (so a body's half-width stays in
 // the pane). `layoutJson` / `guidesJson` are spliced in (empty => absent).
+// ENC-1697: y and yc are fit.lifetime@1 scales, so after the first ingest their
+// marks carry the FIT transform composed with the plot-box one — every extent
+// check below measures through that composition.
 std::string manifestWith(const std::string& layoutJson, const std::string& guidesJson) {
   std::string m = R"({"version":"dc-manifest/1","id":"layout-test",
   "data":{"sources":[{"id":"s","columns":{
@@ -58,9 +61,9 @@ std::string manifestWith(const std::string& layoutJson, const std::string& guide
   if (!layoutJson.empty()) m += R"("layout":)" + layoutJson + ",";
   m += R"("scales":[
     {"id":"x","type":"linear","domainFrom":{"data":"s","field":"t"},"range":[-1,1]},
-    {"id":"y","type":"linear","domainFrom":{"data":"s","field":"v"},"range":[-1,1]},
+    {"id":"y","type":"linear","range":[-1,1]},
     {"id":"xc","type":"linear","domainFrom":{"data":"s","field":"t"},"range":[-0.9,0.9]},
-    {"id":"yc","type":"linear","domainFrom":{"data":"s","fields":["l","h"]},"range":[-0.9,0.9]}],
+    {"id":"yc","type":"linear","range":[-0.9,0.9]}],
   "marks":[
     {"id":"pts","type":"point","from":"s","pipeline":"points@1",
      "encoding":{"x":{"scale":"x","field":"t"},"y":{"scale":"y","field":"v"}}},
@@ -70,7 +73,8 @@ std::string manifestWith(const std::string& layoutJson, const std::string& guide
      "encoding":{"x":{"scale":"xc","field":"t"},
        "yOpen":{"scale":"yc","field":"o"},"yClose":{"scale":"yc","field":"c"},
        "yHigh":{"scale":"yc","field":"h"},"yLow":{"scale":"yc","field":"l"},
-       "width":{"value":0.02}}}])";
+       "width":{"value":0.02}}}],
+  "fit":[{"type":"lifetime","scale":"y"},{"type":"lifetime","scale":"yc"}])";
   if (!guidesJson.empty()) m += R"(,"testGuides":)" + guidesJson;
   m += "}";
   return m;
