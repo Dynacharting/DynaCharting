@@ -121,10 +121,13 @@ struct FitState {
 };
 
 // A reference is re-anchored when the fit's span differs from it by more than
-// this ratio, or the fit lies more than this many reference spans from it. 32
-// keeps the f32 transform error under 0.02 px at 4096 px (measured,
-// dc_enc1697_fit_precision; recorded in the ENC-1697 PR).
-inline constexpr double kFitMaxRatio = 32.0;
+// this ratio, or the fit lies more than this many reference spans from it.
+// Measured by dc_enc1697_fit_precision (the f32 storage -> encode -> GPU
+// transform chain, H = 4096 px): the transform's worst error grows as R^2 and
+// does NOT depend on the price's magnitude (1.2e-5 .. 2.5e6 alike) — 0.0039 px
+// at R = 4, 0.016 px at R = 8, 0.063 px at 16, 0.25 px at 32. 8 keeps it under
+// the 0.05 px budget with room; the cost is one re-encode per 8x zoom or drift.
+inline constexpr double kFitMaxRatio = 8.0;
 
 // ---------------------------------------------------------------------------
 // Manifest — the parsed + driven manifest. load() parses + validates the schema
