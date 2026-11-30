@@ -169,6 +169,19 @@ git diff --stat -- packages/dc-wasm/wasm/            # expect: no change
 rebuild, and commit the artifact churn on its own rather than folded into a
 source change.
 
+**Size budget: 70 MB (ENC-1725, LIMITATIONS.md DC-L-1725).** `pnpm test` runs
+`scripts/check-wasm-size.sh` (via `scripts/wasm-size.test.ts`), which measures the
+**committed** `dc_engine_host.wasm`, prints its size and headroom on every run, and fails
+when it exceeds the budget. The budget is one constant, `WASM_SIZE_BUDGET_BYTES` in that
+script — **70,000,000 bytes**, set by Nick on 2026-11-30 when the module was 5,483,691 B.
+Raising it is a deliberate decision on its own ticket, never the fix for a red test. The
+test also runs the script with a budget one byte under the current size and requires it
+to fail, so a check that can no longer fail is caught.
+
+```bash
+bash scripts/check-wasm-size.sh   # ok   wasm size 5483691 B (5.48 MB) of budget 70000000 B … headroom …
+```
+
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
 LIMITATIONS.md DC-L-1112).** The browser surface is **29 methods** on the single
 Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp`, and the module
