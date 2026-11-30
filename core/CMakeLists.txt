@@ -711,6 +711,18 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1710_append_bench PRIVATE dc)
   add_test(NAME dc_enc1710_append_bench COMMAND dc_enc1710_append_bench)
 
+  # ENC-1711 — `layout.pane@1`, the pane layout box: plot box + gutters
+  # (manifest-view-plan SPEC §3 (e), D6). dc_enc1711_test_gutter_unit.cpp is a
+  # TEST-ONLY unit (`guide.testGutter@1`) linked as an object file and
+  # self-registered: it reserves gutter space the way an axis will (ENC-1696),
+  # with no edit to the layout unit, the parser or the binding.
+  add_executable(dc_enc1711_layout_pane
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1711_layout_pane.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1711_test_gutter_unit.cpp"
+  )
+  target_link_libraries(dc_enc1711_layout_pane PRIVATE dc)
+  add_test(NAME dc_enc1711_layout_pane COMMAND dc_enc1711_layout_pane)
+
   # ENC-620a (Epic ENC-620) — Manifest LOAD-TIME VALIDATOR: the four §6.1 anti-
   # nonsense checks run WITHOUT data (ref resolution; column-set + dtype inference
   # via each transform's inferSchema; channel↔scale↔dtype↔pipeline/format matrix;
