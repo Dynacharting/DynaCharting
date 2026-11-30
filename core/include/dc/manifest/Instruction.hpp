@@ -90,6 +90,7 @@ struct ParamSpec {
   std::string name;
   unsigned types{0};  // bitmask of ParamType
   bool required{false};
+  bool nonEmpty{false};  // a string value must not be "" (ids)
   std::string doc;
 
   // String values: when non-empty, a string value must be one of these.
@@ -109,6 +110,8 @@ struct ParamSpec {
   // ----- builder helpers ---------------------------------------------------
   static ParamSpec of(std::string name, unsigned types, std::string doc = {});
   ParamSpec& req() { required = true; return *this; }
+  // A required, non-empty string (an id or a reference to one).
+  ParamSpec& reqId() { required = true; nonEmpty = true; return *this; }
   ParamSpec& oneOf(std::vector<std::string> values,
                    ManifestStatus status = ManifestStatus::BadParam) {
     allowed = std::move(values);
@@ -238,6 +241,12 @@ ManifestResult checkParams(const rapidjson::Value& obj,
                            const std::vector<ParamSpec>& params,
                            const std::string& where,
                            const char* skip = "type");
+
+// Fail when `obj` repeats a member name (RapidJSON keeps duplicates; the first
+// would be read and the second silently ignored). `prefix` is the path so far.
+ManifestResult checkNoDuplicateKeys(const rapidjson::Value& obj,
+                                    const std::string& where,
+                                    const std::string& prefix = {});
 
 // Static self-registration into InstructionRegistry::global() — ONLY for units in
 // object files linked directly into a binary (see the header note on archives).

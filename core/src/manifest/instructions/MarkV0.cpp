@@ -83,9 +83,9 @@ std::vector<ParamSpec> v0MarkParams() {
           });
 
   return {
-      ParamSpec::of("id", kParamString, "The mark id.").req(),
+      ParamSpec::of("id", kParamString, "The mark id.").reqId(),
       ParamSpec::of("from", kParamString, "The source id the mark draws from.")
-          .req(),
+          .reqId(),
       ParamSpec::of("pipeline", kParamString,
                     "Optional pin of the mark's pipeline; must be the mark's own "
                     "(a line may pin `line2d@1` to opt out of `lineAA@1`)."),
@@ -158,6 +158,10 @@ ManifestResult applyV0Mark(const InstructionNode& node, ManifestModel& m,
         const std::string s = (valIt != bind.MemberEnd() && valIt->value.IsString())
                                   ? valIt->value.GetString()
                                   : "";
+        if (valIt == bind.MemberEnd() || !valIt->value.IsString()) {
+          return {ManifestStatus::BadParam,
+                  node.where + ": color needs a hex string 'value' (\"#rrggbb\")"};
+        }
         if (!parseHexColor(s, c)) {
           return {ManifestStatus::BadParam,
                   node.where + ": color value '" + s + "' is not a hex color"};

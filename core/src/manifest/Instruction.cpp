@@ -169,11 +169,33 @@ ManifestResult checkRecord(const rapidjson::Value& obj,
                            const std::string& where, const std::string& prefix,
                            const char* skip);
 
+}  // namespace
+
+ManifestResult checkNoDuplicateKeys(const rapidjson::Value& obj,
+                                    const std::string& where,
+                                    const std::string& prefix) {
+  for (auto a = obj.MemberBegin(); a != obj.MemberEnd(); ++a) {
+    for (auto b = a + 1; b != obj.MemberEnd(); ++b) {
+      if (a->name == b->name) {
+        return {ManifestStatus::BadParam, where + ": duplicate key '" + prefix +
+                                              a->name.GetString() + "'"};
+      }
+    }
+  }
+  return {};
+}
+
+namespace {
+
 ManifestResult checkValue(const rapidjson::Value& v, const ParamSpec& spec,
                           const std::string& where, const std::string& path) {
   if (!typeMatches(v, spec.types)) {
     return {ManifestStatus::BadParam,
             where + ": param '" + path + "' must be " + typeNames(spec.types)};
+  }
+  if (v.IsString() && spec.nonEmpty && v.GetStringLength() == 0) {
+    return {ManifestStatus::MissingSection,
+            where + ": param '" + path + "' must be a non-empty string"};
   }
   if (v.IsString() && !spec.allowed.empty()) {
     const std::string s = v.GetString();
@@ -189,6 +211,7 @@ ManifestResult checkValue(const rapidjson::Value& v, const ParamSpec& spec,
     if (!spec.fields.empty())
       return checkRecord(v, spec.fields, where, path + ".", nullptr);
     if (spec.entry) {
+      if (auto r = checkNoDuplicateKeys(v, where, path + "."); !r.ok()) return r;
       for (auto it = v.MemberBegin(); it != v.MemberEnd(); ++it) {
         const std::string k = it->name.GetString();
         const std::string sub = path + "." + k;
@@ -217,6 +240,9 @@ ManifestResult checkRecord(const rapidjson::Value& obj,
                            const std::vector<ParamSpec>& params,
                            const std::string& where, const std::string& prefix,
                            const char* skip) {
+  // 0) no member may repeat: RapidJSON keeps duplicates, and a unit reading the
+  //    first of two would silently ignore the second.
+  if (auto r = checkNoDuplicateKeys(obj, where, prefix); !r.ok()) return r;
   // 1) every member must be in the schema (unknown is an error, never ignored)
   for (auto it = obj.MemberBegin(); it != obj.MemberEnd(); ++it) {
     const std::string k = it->name.GetString();

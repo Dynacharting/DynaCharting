@@ -6,7 +6,7 @@ namespace detail {
 
 std::vector<ParamSpec> v0ScaleParams(const V0ScaleKind& kind) {
   std::vector<ParamSpec> p = {
-      ParamSpec::of("id", kParamString, "The scale id channels refer to.").req(),
+      ParamSpec::of("id", kParamString, "The scale id channels refer to.").reqId(),
       ParamSpec::of("range", kParamString | kParamArray,
                     "`width` => [0,1]; `height` => [1,0] (screen y grows down); or "
                     "an explicit [r0, r1] pair.")
@@ -19,7 +19,7 @@ std::vector<ParamSpec> v0ScaleParams(const V0ScaleKind& kind) {
                     "Auto-domain from a source's column(s), folded each build. "
                     "Exclusive with `domain`.")
           .record({
-              ParamSpec::of("data", kParamString, "The source id.").req(),
+              ParamSpec::of("data", kParamString, "The source id.").reqId(),
               ParamSpec::of("field", kParamString, "One column."),
               ParamSpec::of("fields", kParamArray,
                             kind.multiField
