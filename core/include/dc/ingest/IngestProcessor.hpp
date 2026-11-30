@@ -42,6 +42,13 @@ public:
   void evictFront(Id id, std::uint32_t bytes);
   void keepLast(Id id, std::uint32_t bytes);
 
+  // ENC-1680: forget a buffer entirely — its bytes AND its maxBytes cap. Called
+  // when the scene deletes the buffer, so a later createBuffer that reuses the
+  // id (recipes use constant ids) starts empty at DEFAULT_MAX_BYTES instead of
+  // inheriting the deleted buffer's data. No-op for an unknown id.
+  void removeBuffer(Id id);
+  bool hasBuffer(Id id) const;
+
   static constexpr std::uint32_t DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
 
 private:

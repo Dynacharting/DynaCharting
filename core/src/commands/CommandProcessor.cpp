@@ -24,6 +24,23 @@ void CommandProcessor::setIngestProcessor(IngestProcessor* ingest) {
   ingest_ = ingest;
 }
 
+void CommandProcessor::setBufferBytesChangedHook(std::function<void(Id)> hook) {
+  bufferBytesChanged_ = std::move(hook);
+}
+
+void CommandProcessor::notifyBufferBytesChanged(Id id) {
+  if (bufferBytesChanged_) bufferBytesChanged_(id);
+}
+
+// ENC-1680: a deleted buffer's ingest entry (bytes + maxBytes cap) must go with
+// it. Recipes reuse constant ids, so without this a recreated id started with
+// the previous owner's bytes — customer-layer's second price-line view drew
+// nothing because buffer 2300000 still held the first view's indices.
+void CommandProcessor::dropDeletedBuffer(Id id) {
+  if (ingest_) ingest_->removeBuffer(id);
+  notifyBufferBytesChanged(id);
+}
+
 void CommandProcessor::setGlyphAtlas(GlyphAtlas* atlas) {
   atlas_ = atlas;
 }
@@ -209,6 +226,7 @@ CmdResult CommandProcessor::cmdBeginFrame(const rapidjson::Value& obj) {
   inFrame_ = true;
   frameFailed_ = false;
   pendingFrameId_ = requested;
+  pendingDeletedBuffers_.clear();
 
   CmdResult r;
   r.ok = true;
@@ -226,6 +244,7 @@ CmdResult CommandProcessor::cmdCommitFrame(const rapidjson::Value& obj) {
     // Frame id mismatch: do not commit.
     inFrame_ = false; // end frame (transaction closed)
     frameFailed_ = true;
+    pendingDeletedBuffers_.clear();
     return fail("FRAME_REJECTED",
                 "commitFrame: frameId mismatch",
                 std::string(R"({"pendingFrameId":)") + std::to_string(pendingFrameId_) +
@@ -234,6 +253,7 @@ CmdResult CommandProcessor::cmdCommitFrame(const rapidjson::Value& obj) {
 
   if (frameFailed_) {
     inFrame_ = false; // end frame without commit
+    pendingDeletedBuffers_.clear();
     return fail("FRAME_REJECTED",
                 "commitFrame: frame failed; nothing committed",
                 std::string(R"({"pendingFrameId":)") + std::to_string(pendingFrameId_) + "}");
@@ -245,6 +265,11 @@ CmdResult CommandProcessor::cmdCommitFrame(const rapidjson::Value& obj) {
   activeFrameId_ = pendingFrameId_;
 
   inFrame_ = false;
+
+  // ENC-1680: the deletes are now real — drop their ingest bytes.
+  std::vector<Id> deletedBuffers;
+  deletedBuffers.swap(pendingDeletedBuffers_);
+  for (Id bid : deletedBuffers) dropDeletedBuffer(bid);
 
   // D42: emit FrameCommitted
   if (eventBus_) {
@@ -397,7 +422,12 @@ CmdResult CommandProcessor::cmdDelete(const rapidjson::Value& obj) {
   }
 
   for (Id did : deleted) {
+    const bool wasBuffer = reg.kindOf(did) == ResourceKind::Buffer;
     reg.release(did);
+    if (wasBuffer) {
+      if (inFrame_) pendingDeletedBuffers_.push_back(did);
+      else dropDeletedBuffer(did);
+    }
   }
 
   CmdResult r;
@@ -712,6 +742,7 @@ CmdResult CommandProcessor::cmdBufferSetMaxBytes(const rapidjson::Value& obj) {
     return fail("BAD_COMMAND", "bufferSetMaxBytes: missing uint maxBytes");
   }
   ingest_->setMaxBytes(bufferId, mb->GetUint());
+  notifyBufferBytesChanged(bufferId);
 
   // D42: emit DataChanged
   if (eventBus_) {
@@ -739,6 +770,7 @@ CmdResult CommandProcessor::cmdBufferEvictFront(const rapidjson::Value& obj) {
     return fail("BAD_COMMAND", "bufferEvictFront: missing uint bytes");
   }
   ingest_->evictFront(bufferId, b->GetUint());
+  notifyBufferBytesChanged(bufferId);
 
   // D42: emit DataChanged
   if (eventBus_) {
@@ -766,6 +798,7 @@ CmdResult CommandProcessor::cmdBufferKeepLast(const rapidjson::Value& obj) {
     return fail("BAD_COMMAND", "bufferKeepLast: missing uint bytes");
   }
   ingest_->keepLast(bufferId, b->GetUint());
+  notifyBufferBytesChanged(bufferId);
 
   // D42: emit DataChanged
   if (eventBus_) {
