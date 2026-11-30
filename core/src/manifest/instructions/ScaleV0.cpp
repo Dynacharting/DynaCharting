@@ -120,6 +120,18 @@ ManifestResult applyV0Scale(const InstructionNode& node, ManifestModel& m,
     decl.domainColumns = fields;
     decl.autodomain = true;
     decl.refold = kind.bind(decl.scale.get(), decl.domainTable, fields, decl);
+    // ENC-1717: re-binding resets every streaming reducer of the scale; the
+    // domain itself goes back to empty, so a table emptied by eviction leaves
+    // the scale exactly as a fresh load would (refold skips a column with no
+    // rows). The scale object outlives `decl` (it moves into the model).
+    decl.resetDomain = [bind = kind.bind, s = decl.scale.get(), tid = decl.domainTable,
+                        fields, nice = decl.nice, target = decl.niceTarget]() {
+      ManifestModel::ScaleEntry e;
+      e.nice = nice;
+      e.niceTarget = target;
+      bind(s, tid, fields, e);
+      s->setDomain(Domain{});
+    };
   }
 
   m.addScale(std::move(decl));

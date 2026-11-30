@@ -216,7 +216,7 @@ bool Manifest::runFits(const BufferByteSource& src) {
       }
     }
     double lo = 0.0, hi = 0.0;
-    const ManifestModel::FitInput in{model_.tables, src, f.series};
+    const ManifestModel::FitInput in{model_.tables, src, f.series, fitRescan_};
     if (!f.compute(in, lo, hi)) continue;  // nothing to fit: hold the last fit
     for (const auto& mod : f.modify) mod(lo, hi);
     openDegenerate(lo, hi);
@@ -241,6 +241,7 @@ bool Manifest::runFits(const BufferByteSource& src) {
     }
     s.transform = fitTransform(s, entry.scale->range());
   }
+  fitRescan_ = false;  // ENC-1717: every policy has now seen the whole table
   return reanchored;
 }
 

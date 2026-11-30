@@ -19,6 +19,9 @@ ManifestModel::FitPolicyFn makeLifetime() {
   // known after the fit section's finalize).
   auto folds = std::make_shared<std::vector<LinearScale>>();
   return [folds](const ManifestModel::FitInput& in, double& lo, double& hi) {
+    // ENC-1717: rows were inserted before the head or evicted — the high-water
+    // marks no longer describe the table, so fold everything again.
+    if (in.rescan) folds->clear();
     if (folds->size() != in.series.size()) {
       folds->assign(in.series.size(), LinearScale{});
       for (std::size_t i = 0; i < in.series.size(); ++i)
