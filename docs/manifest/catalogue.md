@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:4a481b5d1825d1cc`
+- Fingerprint: `fnv1a64:d419de9bf5a93402`
 - 21 instructions in 5 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -113,7 +113,7 @@ One OHLC candle per row on instancedCandle@1: `x`, `yOpen`, `yHigh`, `yLow`, `yC
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
-| `id` | string | yes |  | The mark id. |
+| `id` | string | yes | non-empty | The mark id. |
 | `from` | string | yes | non-empty | The source id the mark draws from. |
 | `pipeline` | string |  |  | Optional pin of the mark's pipeline; must be the mark's own (a line may pin `line2d@1` to opt out of `lineAA@1`). |
 | `encoding` | object | yes | keys: `x`, `y`, `x2`, `y2`, `yOpen`, `open`, `yHigh`, `high`, `yLow`, `low`, `yClose`, `close`, `width`, `size`, `color` | Channel -> binding. The key set is closed; an unknown key is an error. |

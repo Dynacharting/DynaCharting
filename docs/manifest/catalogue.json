@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:4a481b5d1825d1cc",
+  "fingerprint": "fnv1a64:d419de9bf5a93402",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "sections": [
     {
@@ -138,6 +138,7 @@
             "string"
           ],
           "required": true,
+          "nonEmpty": true,
           "doc": "The mark id."
         },
         {
