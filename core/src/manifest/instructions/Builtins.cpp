@@ -3,6 +3,7 @@
 // other file changes (SPEC §2.1).
 #include "Builtins.hpp"
 
+#include "FitV1.hpp"
 #include "TransformV0.hpp"
 
 #include <cstdio>
@@ -105,6 +106,7 @@ void registerV0Sections(InstructionRegistry& r) {
 
 void registerBuiltinInstructions(InstructionRegistry& r) {
   registerV0Sections(r);
+  registerFitSection(r);  // ENC-1697
 
   registerSourceColumnsV1(r);
   registerTransformFilterV1(r);
@@ -127,6 +129,10 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerMarkLineV1(r);
   registerMarkRectV1(r);
   registerMarkCandleV1(r);
+  registerFitVisibleXV1(r);
+  registerFitLifetimeV1(r);
+  registerFitFixedV1(r);
+  registerFitIncludeZeroV1(r);
 }
 
 }  // namespace detail

@@ -39,6 +39,11 @@ void registerMarkPointV1(InstructionRegistry& r);       // mark.point@1
 void registerMarkLineV1(InstructionRegistry& r);        // mark.line@1
 void registerMarkRectV1(InstructionRegistry& r);        // mark.rect@1
 void registerMarkCandleV1(InstructionRegistry& r);      // mark.candle@1
+// ----- fit (ENC-1697) -----
+void registerFitVisibleXV1(InstructionRegistry& r);     // fit.visibleX@1
+void registerFitLifetimeV1(InstructionRegistry& r);     // fit.lifetime@1
+void registerFitFixedV1(InstructionRegistry& r);        // fit.fixed@1
+void registerFitIncludeZeroV1(InstructionRegistry& r);  // fit.includeZero@1 (modifier)
 
 // Register a built-in unit; a failure is a programming error and aborts.
 void mustAdd(InstructionRegistry& r, InstructionDef def);
