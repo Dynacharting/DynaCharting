@@ -496,6 +496,43 @@ int main() {
               r.message + "]");
   }
 
+  // ===== M. the STREAM SCHEMA says a stream is live (ENC-1695) ==============
+  {
+    auto schema = [](bool live) {
+      return std::string(R"({"name":"bars","kind":"ohlc-bars",
+"fields":[{"name":"o","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
+"timeBasis":{"baseMs":"0","periodMs":"60000","epochKnown":true},
+"retentionRecords":1000,"live":)") + (live ? "true" : "false") + R"(,"bufferId":7})";
+    };
+    auto view = [](const std::string& follow) {
+      return R"({"version":"dc-manifest/1","id":"s",
+"data":{"sources":[{"id":"bars","type":"stream","stream":"bars","fields":["o"]}]},
+"scales":[)" + kX10 + R"(,{"id":"sy","type":"linear","range":"height"}],
+"marks":[{"id":"p","type":"point","from":"bars",
+  "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"o"}}}],
+"fit":[{"type":"fit.visibleX@1","scale":"sy"}])" + follow + "}";
+    };
+    Harness a;
+    auto r = a.mb.registerStreamSchema(schema(true));
+    check(r.ok(), "M: a live schema registers [" + r.message + "]");
+    r = a.mb.load(view(""));
+    check(!r.ok() && has(r.message, "follow.*") && has(r.message, "follow.live@1") &&
+              has(r.message, "follow.holdOnPan@1") && has(r.message, "live"),
+          "M: schema first: a manifest on the live stream without follow.* fails "
+          "naming follow.* [" + r.message + "]");
+    r = a.mb.load(view(kHold));
+    check(r.ok(), "M: ...and loads with follow.holdOnPan@1 [" + r.message + "]");
+    Harness b;
+    r = b.mb.load(view(""));
+    check(r.ok(), "M: manifest first, no schema yet: loads [" + r.message + "]");
+    r = b.mb.registerStreamSchema(schema(true));
+    check(!r.ok() && has(r.message, "follow.*"),
+          "M: ...the live schema arriving second is refused naming follow.* [" +
+              r.message + "]");
+    r = b.mb.registerStreamSchema(schema(false));
+    check(r.ok(), "M: a NON-live schema needs no follow policy [" + r.message + "]");
+  }
+
   std::printf("=== ENC-1698 Results: %d passed, %d failed ===\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }
