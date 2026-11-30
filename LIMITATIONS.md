@@ -1923,12 +1923,17 @@ a sticky X reference, as a fit does). What it does not do:
 4. **A re-anchor is a full re-encode,** exactly as for a fit (DC-L-1697 (3)): a zoom or pan that
    takes the window past `kFitMaxRatio` (8) of the X reference re-encodes once and the view
    transform returns to identity. Within it a pan, zoom or reset touches no byte, and an append
-   under `follow.*` stays an O(Δ) tail write (ENC-1710), because the reference holds.
+   under `follow.*` stays an O(Δ) tail write (ENC-1710), because the reference holds. The
+   price: while the view is in force, the encoded x BYTES depend on the view's history (which
+   reference is held), so they can differ from a fresh load + build over the same rows; only the
+   SHOWN position (bytes through the transform) is identical. The same holds for a fit's y
+   (DC-L-1697). A reset with no follow policy whose reference had moved re-encodes once, back
+   onto the X scale's own domain.
 5. **The pin is the newest row's x exactly,** so a bar centred on it has its right half past the
    plot box's right edge (scissored). There is no right padding instruction.
 6. **The camera is not persisted** (D5: it stays client-side). It survives an ingest (including a
    rolled-back one) and is reset by `loadManifest`. Y is the fit's: `setViewportInput` moves X only.
-7. **Size: +86,642 B of `.wasm`** (5,855,478 → 5,942,120, measured on the merge with ENC-1710), four
+7. **Size: +87,949 B of `.wasm`** (5,855,478 → 5,943,427, measured on the merge with ENC-1710), four
    new Embind methods (33 in all: `setViewportInput`, `viewportState`, and the render-store
    readers `getRenderBufferBytes` / `renderBufferVersion`, without which "a pan does not
    re-encode" could not be checked against the shipped module, since `getBufferBytes` reads the
@@ -1937,10 +1942,10 @@ a sticky X reference, as a fit does). What it does not do:
 **Re-check.**
 ```bash
 cmake --build build --target dc_enc1698_follow_viewport
-./build/core/dc_enc1698_follow_viewport | tail -1            # -> 56 passed, 0 failed
+./build/core/dc_enc1698_follow_viewport | tail -1            # -> 63 passed, 0 failed
 ./build/core/dc_enc1698_follow_viewport | grep 'DC-L-1698'   # (2): both refusals
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A30 'ENC-1698' | grep -c PASS   # -> 28
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm         # 5942120 at ENC-1698
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm         # 5943427 at ENC-1698
 ```
 
 **Working around it.** (1) none needed until a live stream exists; ENC-1695's acceptance should
@@ -1950,7 +1955,7 @@ manifest. (5) declare the X domain a bar wider than the window you want.
 **Ticket.** ENC-1695 for (1); ENC-1717/ENC-1718 for (3). None for (2), (4), (5), (6), (7).
 
 **Verified at** the ENC-1698 branch merged with `44bb322` (ENC-1710), 2026-11-30 — the re-check
-above: 56/56, the Node section PASS, 5,942,120 B.
+above: 63/63, the Node section PASS, 5,943,427 B.
 
 ---
 
