@@ -83,6 +83,7 @@ struct Row {
   std::size_t n{0};
   double incUs{0}, fullUs{0};
   std::uint64_t touched{0};
+  std::uint64_t device{0};  // what uploadDirty would push (DC-L-1710 (2))
   bool ok{false};
 };
 
@@ -104,12 +105,14 @@ Row measure(std::size_t n, int appends, int fullReps) {
     const bool ok = h.mb.ingestColumns("s", c).ok();
     total += usSince(t0);
     if (!ok) return out;
-    std::uint64_t t = 0;
+    std::uint64_t t = 0, d = 0;
     for (const auto& cm : h.mb.manifest()->compiledMarks()) {
       allTail &= !cm.repacked;
       t += h.store.touched(cm.result.geometry.vertexBufferId);
+      d += h.store.deviceUpload(cm.result.geometry.vertexBufferId);
     }
     if (a == 0) touched = t;
+    out.device = d;
     allTail &= (t == touched);
   }
   out.incUs = total / appends;
@@ -138,14 +141,15 @@ int main(int argc, char** argv) {
     if (std::strcmp(argv[i], "--assert-flat") == 0) assertFlat = true;
 
   std::printf("=== ENC-1710 append bench (candle + lineAA, 1-row appends) ===\n");
-  std::printf("%10s  %18s  %18s  %14s\n", "N rows", "incremental us/app",
-              "full build us/app", "bytes/append");
+  std::printf("%10s  %18s  %18s  %14s  %16s\n", "N rows", "incremental us/app",
+              "full build us/app", "bytes/append", "device upload B");
   std::vector<Row> rs;
   for (std::size_t n : {1000u, 10000u, 100000u}) {
     Row r = measure(n, 400, n >= 100000 ? 10 : 50);
     rs.push_back(r);
-    std::printf("%10zu  %18.2f  %18.1f  %14llu%s\n", r.n, r.incUs, r.fullUs,
+    std::printf("%10zu  %18.2f  %18.1f  %14llu  %16llu%s\n", r.n, r.incUs, r.fullUs,
                 static_cast<unsigned long long>(r.touched),
+                static_cast<unsigned long long>(r.device),
                 r.ok ? "" : "  <-- NOT a pure tail append");
   }
 
@@ -158,6 +162,10 @@ int main(int argc, char** argv) {
       ++fail;
     }
   }
+  std::printf("(device upload B: what CpuBufferStore::uploadDirty would push for the last\n"
+              " append. It is the WHOLE buffer, not bytes/append, because a growing\n"
+              " buffer always outgrows its exact-size device capacity: LIMITATIONS.md\n"
+              " DC-L-1710 (2). CPU encode is O(delta); the device upload is not, yet.)\n");
   if (assertFlat && rs.back().incUs > 3.0 * rs.front().incUs) {
     std::printf("FAIL: incremental cost not flat: %.2f us at 1e5 vs %.2f us at 1e3\n",
                 rs.back().incUs, rs.front().incUs);

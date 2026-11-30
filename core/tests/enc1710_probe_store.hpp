@@ -30,6 +30,16 @@ class ProbeStore : public dc::CpuBufferStore {
     if (it->second.needsFullUpload) return 0;
     return it->second.dirty.empty() ? UINT32_MAX : it->second.dirty.front().offset;
   }
+  // Bytes the NEXT uploadDirty() would push for `id` to a device that already
+  // holds it: the whole buffer when it has outgrown the device capacity
+  // (CpuBufferStore::needsFull — capacity is set to the exact size on every full
+  // upload, LIMITATIONS.md DC-L-1710), otherwise the dirty ranges.
+  std::uint64_t deviceUpload(dc::Id id) const {
+    auto it = entries_.find(id);
+    if (it == entries_.end()) return 0;
+    if (needsFull(it->second, /*hasDeviceBuffer=*/true)) return it->second.cpuData.size();
+    return touched(id);
+  }
   bool fullPending(dc::Id id) const {
     auto it = entries_.find(id);
     return it != entries_.end() && it->second.needsFullUpload;
