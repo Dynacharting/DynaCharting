@@ -228,6 +228,10 @@ export class EngineHost {
   // manifest or a clear is never dropped (the R2 rule, client side).
   private pendingManifest: PendingManifestOp[] = [];
   private pendingManifestFrames = 0;
+  // True while drainManifest runs: a call made from inside onManifestResult
+  // must queue behind the ops still waiting, never jump them.
+  private drainingManifest = false;
+  private droppedManifestFrames = 0;
   private droppedBatches = 0;
   private readonly MAX_QUEUE = 512;
 
@@ -483,24 +487,46 @@ export class EngineHost {
     return this.manifestCall({ op: "clearManifest" });
   }
 
-  /** Draw items in the core's scene (recipe + manifest). 0 before ready. */
+  /**
+   * Draw items in the core's scene (recipe + manifest), or -1 when the core
+   * cannot be read right now (not ready, or a render is in flight) — which is
+   * not the same as "no view".
+   */
   drawItemCount(): number {
-    if (!this.ready || !this.core || this.rendering) return 0;
+    if (!this.ready || !this.core || this.rendering) return -1;
     return this.core.drawItemCount();
   }
 
+  /** Manifest frames queued now, and dropped because the queue was full. */
+  manifestQueueStats(): { queuedOps: number; queuedFrames: number; droppedFrames: number } {
+    return {
+      queuedOps: this.pendingManifest.length,
+      queuedFrames: this.pendingManifestFrames,
+      droppedFrames: this.droppedManifestFrames,
+    };
+  }
+
   private manifestCall(op: PendingManifestOp): ManifestOutcome {
-    if (this.ready && this.core && !this.rendering && this.pendingManifest.length === 0) {
+    if (
+      this.ready &&
+      this.core &&
+      !this.rendering &&
+      !this.drainingManifest &&
+      this.pendingManifest.length === 0
+    ) {
       const out = this.runManifestOp(this.core, op, false);
       this.frameDirty = true;
       return out;
     }
     if (op.op === "ingestFrame") {
       if (this.pendingManifestFrames >= this.MAX_QUEUE) {
-        this.droppedBatches++;
+        this.droppedManifestFrames++;
         return { op: op.op, ok: false, error: "manifest frame queue full: frame dropped", deferred: false };
       }
       this.pendingManifestFrames++;
+      // Own the bytes: the caller may reuse or transfer its buffer (or hand a
+      // view into wasm memory) before the queue drains.
+      op = { op: "ingestFrame", bytes: op.bytes.slice() };
     }
     this.pendingManifest.push(op);
     this.frameDirty = true;
@@ -528,14 +554,21 @@ export class EngineHost {
         };
         break;
       }
-      case "clearManifest":
-        core.clearManifest();
-        out = { op: op.op, ok: true, error: "", deferred };
+      case "clearManifest": {
+        const r = core.clearManifest();
+        out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
         break;
+      }
     }
     if (deferred) {
-      if (this.onManifestResult) this.onManifestResult(out);
-      else if (!out.ok) {
+      if (this.onManifestResult) {
+        // A throwing callback must not lose the ops still queued behind it.
+        try {
+          this.onManifestResult(out);
+        } catch (e) {
+          console.warn(`[dc-wasm] onManifestResult threw: ${(e as Error)?.message ?? String(e)}`);
+        }
+      } else if (!out.ok) {
         this.lastErrors.push({ code: "CONTROL_REJECTED", message: out.error, details: out.op });
         console.warn(`[dc-wasm] ${out.op} rejected: ${out.error}`);
       }
@@ -543,12 +576,23 @@ export class EngineHost {
     return out;
   }
 
+  // One op at a time off the FRONT of the queue, so a call made from inside
+  // onManifestResult (which queues while draining) lands behind the ops still
+  // waiting, and a shutdown() from the callback (core gone) stops the drain.
   private drainManifest(): void {
-    if (!this.core || this.pendingManifest.length === 0) return;
-    const ops = this.pendingManifest;
-    this.pendingManifest = [];
-    this.pendingManifestFrames = 0;
-    for (const op of ops) this.runManifestOp(this.core, op, true);
+    if (this.drainingManifest) return;
+    this.drainingManifest = true;
+    try {
+      while (this.pendingManifest.length > 0) {
+        const core = this.core;
+        if (!core || this.rendering) break;
+        const op = this.pendingManifest.shift()!;
+        if (op.op === "ingestFrame") this.pendingManifestFrames--;
+        this.runManifestOp(core, op, true);
+      }
+    } finally {
+      this.drainingManifest = false;
+    }
   }
 
   // -------------------- textures (ENC-532) --------------------
