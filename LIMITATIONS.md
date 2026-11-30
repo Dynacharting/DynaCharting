@@ -179,6 +179,10 @@ block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build
 added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
 taking the pair to **209/261** with the gap UNCHANGED at **52**; default `ctest` 209/209 green.
 The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No Dawn build was made.
+**Restamped** on the ENC-1698 branch (merged with `main` at `44bb322`), 2026-11-30 — ENC-1698
+added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **210/262** with
+the gap UNCHANGED at **52**; default `ctest` 210/210 green. The `DC_HAS_DAWN` block holds exactly
+52 `add_test(` (block at `2116-2767`). No Dawn build was made.
 
 ---
 
@@ -1849,7 +1853,8 @@ domain and the fit is a y scale+offset on a transform (`dc::FitState`,
    transform, so with a `layout.pane@1` (ENC-1711) a fitted mark carries the plot-box transform
    COMPOSED with its fit (L.x; L.sy·F.y), re-composed on every fit or surface-size change, and
    not the bare plot-box one. `follow.*`/pan (ENC-1698) must compose into the same transform,
-   not replace it.
+   not replace it. *(ENC-1698 did: the view window is the x half of both the base and the
+   fit transforms, L.sx·V — DC-L-1698.)*
 3. **A re-anchor is a full re-encode.** When the fit and the reference differ by more than
    `kFitMaxRatio` (8) in span or position, the reference moves to the fit. Measured
    (`dc_enc1697_fit_precision`, H = 4096 px): the transform's worst f32 error grows as R²
@@ -1865,8 +1870,10 @@ domain and the fit is a y scale+offset on a transform (`dc::FitState`,
    review fixes included; +268,342 B on ENC-1693's base before them); 71 of 183 `libdc.a` members are now extracted (66 of 178
    before) — the five new ones are the fit files.
 6. `fit.visibleX@1` is **O(rows)** per refit (the window is not assumed sorted), and its window is
-   the x scale's domain until a host calls `setVisibleXWindow`. **No wasm export sets the window
-   yet** — that is ENC-1698's `setViewportInput`.
+   the x scale's domain until a host calls `setVisibleXWindow`. ~~**No wasm export sets the window
+   yet** — that is ENC-1698's `setViewportInput`.~~ *(Struck 2026-11-30, ENC-1698: the view
+   window that `follow.*` and `setViewportInput` move is now the window `fit.visibleX@1` reads,
+   in the browser too — DC-L-1698; `dc_enc1698_follow_viewport` section H.)*
 7. A fitted scale may not also declare `domain`/`domainFrom` (the fit owns the domain), and a
    band/point/time scale on y takes no fit and needs none.
 
@@ -1885,10 +1892,71 @@ the volume in its own pane with `fit.fixed@1`/`fit.lifetime@1` + `fit.includeZer
 the scale. (4) for a price above 2^17 whose cent matters, ingest it offset by a session
 anchor (`price - anchor`); no instruction does this yet.
 
-**Ticket.** ENC-1698 for (2) and (6). None for (1), (3), (4), (5), (7).
+**Ticket.** ENC-1698 for (2) and (6) — both done (2026-11-30). None for (1), (3), (4), (5), (7).
 
 **Verified at** the ENC-1697 branch merged with `cc5c2d6` (ENC-1711), 2026-11-30 — the
 re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
+
+---
+
+## DC-L-1698 — The view window pans only over discovered space, needs ONE X scale, and nothing in the browser can make a source live yet 🟡
+
+**Claim.** ENC-1698 added the `follow` section — `follow.live@1` and `follow.holdOnPan@1`
+(SPEC `specs/2026-11-30-manifest-view-plan` D5, D10, §5 Q8) — and a view X window on
+`dc::Manifest` (`ViewState`, `core/include/dc/manifest/Manifest.hpp`) that a follow policy pins
+to the newest row and `setViewportInput` pans / zooms / resets. Over discovered space a view
+change writes the x half of the manifest's transforms and no vertex byte (the marks encode against
+a sticky X reference, as a fit does). What it does not do:
+
+1. **The "live source needs follow.*" rule exists, and no shipped unit can trigger it.** A
+   source is live when `ManifestModel::Source::live` is set, and only the unit that binds a source
+   to a stream schema sets it (`source.stream@1` / `registerStreamSchema`, ENC-1695). Until then
+   `source.columns@1` never claims liveness, so in the browser no manifest is refused for lacking
+   `follow.*`; the refusal is proven natively with a test-only live unit (section B).
+2. **Every mark must place x through ONE continuous X scale.** One transform moves a whole mark,
+   so a constant x or a second X scale would be moved to the wrong place. With a follow policy
+   that is a load error; without one, the manifest loads and `setViewportInput` is refused —
+   both by name, citing this entry. A band/point X scale has no window to pan.
+3. **No rediscovery.** The window is clamped to discovered space (the x range of the loaded
+   rows); panning past it stops there. Requesting the space beyond is D10's `discover.*` units
+   (ENC-1717, ENC-1718).
+4. **A re-anchor is a full re-encode,** exactly as for a fit (DC-L-1697 (3)): a zoom or pan that
+   takes the window past `kFitMaxRatio` (8) of the X reference re-encodes once and the view
+   transform returns to identity. Within it a pan, zoom or reset touches no byte, and an append
+   under `follow.*` stays an O(Δ) tail write (ENC-1710), because the reference holds.
+5. **A constant size channel is in ENCODED x units,** so it zooms with the data between
+   re-anchors and snaps back at one: `mark.candle@1`'s `width:{value}` becomes the candle6
+   `halfWidth`, which the GPU transform scales by `sx` (the shader treats it as data-space,
+   `core/src/gpu/DawnInstancedCandleBackend.cpp`, "halfWidth is a data-space number"). After a
+   re-anchor `sx` is 1 again and the same encoded half-width covers 1/R of the window it did.
+6. **The pin is the newest row's x exactly,** so a bar centred on it has its right half past the
+   plot box's right edge (scissored). There is no right padding instruction.
+7. **The camera is not persisted** (D5: it stays client-side). It survives an ingest (including a
+   rolled-back one) and is reset by `loadManifest`. Y is the fit's: `setViewportInput` moves X only.
+8. **Size: +86,642 B of `.wasm`** (5,855,478 → 5,942,120, measured on the merge with ENC-1710), four
+   new Embind methods (33 in all: `setViewportInput`, `viewportState`, and the render-store
+   readers `getRenderBufferBytes` / `renderBufferVersion`, without which "a pan does not
+   re-encode" could not be checked against the shipped module, since `getBufferBytes` reads the
+   ingest store). 74 of 186 `libdc.a` members are extracted; the three new ones are the follow files.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1698_follow_viewport
+./build/core/dc_enc1698_follow_viewport | tail -1            # -> 56 passed, 0 failed
+./build/core/dc_enc1698_follow_viewport | grep 'DC-L-1698'   # (2): both refusals
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A30 'ENC-1698' | grep -c PASS
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm         # 5942120 at ENC-1698
+```
+
+**Working around it.** (1) none needed until a live stream exists; ENC-1695's acceptance should
+carry the browser half. (2) one X scale per pane: split marks on another X scale into their own
+manifest. (5) bind the width through the X scale's field units rather than a constant when zoom
+matters. (6) declare the X domain a bar wider than the window you want.
+
+**Ticket.** ENC-1695 for (1); ENC-1717/ENC-1718 for (3). None for (2), (4), (5), (6), (7), (8).
+
+**Verified at** the ENC-1698 branch merged with `44bb322` (ENC-1710), 2026-11-30 — the re-check
+above: 56/56, the Node section PASS, 5,942,120 B.
 
 ---
 
