@@ -1,11 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-<<<<<<< HEAD
-  "fingerprint": "fnv1a64:f1864144a0df3337",
-=======
-  "fingerprint": "fnv1a64:159b3fbfd7cee21a",
->>>>>>> origin/main
+  "fingerprint": "fnv1a64:02104236d2cd48e6",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -104,19 +100,6 @@
       "doc": "Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default."
     },
     {
-<<<<<<< HEAD
-      "key": "axes",
-      "path": "axes",
-      "shape": "list",
-      "category": "guide",
-      "prefix": "axis",
-      "typeKey": "type",
-      "required": false,
-      "nonEmpty": false,
-      "order": 60,
-      "unknownStatus": "UnknownInstruction",
-      "doc": "Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane."
-=======
       "key": "follow",
       "path": "follow",
       "shape": "single",
@@ -128,7 +111,19 @@
       "order": 55,
       "unknownStatus": "UnknownInstruction",
       "doc": "Follow (required when a source is live): how the view's X window tracks a growing stream. One policy; no default."
->>>>>>> origin/main
+    },
+    {
+      "key": "axes",
+      "path": "axes",
+      "shape": "list",
+      "category": "guide",
+      "prefix": "axis",
+      "typeKey": "type",
+      "required": false,
+      "nonEmpty": false,
+      "order": 60,
+      "unknownStatus": "UnknownInstruction",
+      "doc": "Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane."
     }
   ],
   "instructions": [

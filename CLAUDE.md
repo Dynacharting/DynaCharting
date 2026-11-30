@@ -108,7 +108,8 @@ pane at `kIdBase+4`) through the generic hook in `core/include/dc/manifest/Guide
 gutter guide is a unit, not a binding edit. Gutters and fonts are layout px: pass the canvas's
 `devicePixelRatio` to `setPixelRatio`. Labels need `loadFont`; what an axis could not draw is in
 `guideWarnings()`. Compiled bytes (marks, axes) live in the RENDER store: read them with
-`getRenderBufferBytes`, never `getBufferBytes` (the ingest store), or a check passes on nothing.
+`getRenderBufferBytes` (a live view: copy it), never `getBufferBytes` (the ingest store), or a
+check passes on nothing.
 
 CMake options: `DC_BUILD_TESTS` (default ON), `DC_WARNINGS_AS_ERRORS` (default OFF), `DC_FETCH_DAWN` (default OFF — see below).
 

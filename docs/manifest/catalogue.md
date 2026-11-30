@@ -6,12 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-<<<<<<< HEAD
-- Fingerprint: `fnv1a64:f1864144a0df3337`
-=======
-- Fingerprint: `fnv1a64:159b3fbfd7cee21a`
->>>>>>> origin/main
-- 29 instructions in 8 sections
+- Fingerprint: `fnv1a64:02104236d2cd48e6`
+- 31 instructions in 9 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -32,11 +28,8 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | `scales` | list | scale | `scale` | `type` |  | yes, non-empty | Scales: each maps a data domain onto a range. |
 | `marks` | list | mark | `mark` | `type` |  | yes, non-empty | Marks: each encodes a source's rows onto a pipeline. |
 | `fit` | list | fit | `fit` | `type` |  |  | Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default. |
-<<<<<<< HEAD
-| `axes` | list | guide | `axis` | `type` |  |  | Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane. |
-=======
 | `follow` | single | follow | `follow` | `type` |  |  | Follow (required when a source is live): how the view's X window tracks a growing stream. One policy; no default. |
->>>>>>> origin/main
+| `axes` | list | guide | `axis` | `type` |  |  | Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane. |
 
 ## Instructions
 

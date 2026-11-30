@@ -357,6 +357,45 @@ int main() {
               str(xl ? xl->data[1] : 0) + " vs " + str(h.mb.plotBox().plot.yMax) + ")");
   }
 
+  // ===== C5. the x axis follows a pan / zoom (ENC-1698's view window) =======
+  {
+    Host h;
+    auto r = h.mb.load(manifestWith(kLayout, R"([{"type":"x","scale":"x"}])"));
+    check(r.ok(), "C5: axis.x@1 loads [" + r.message + "]");
+    h.mb.ingestColumns("s", rows(100));
+    const auto before = guideItems(h);
+    dc::ViewportInput zin;
+    zin.op = dc::ViewportInput::Op::Zoom;
+    zin.factor = 4.0;
+    zin.anchor = 0.5;
+    check(h.mb.setViewportInput(zin).ok(), "C5: zoom in 4x");
+    dc::ViewportInput pan;
+    pan.op = dc::ViewportInput::Op::Pan;
+    pan.dx = -0.5;
+    check(h.mb.setViewportInput(pan).ok(), "C5: pan half a window back");
+    const dc::ViewState& v = h.mb.manifest()->view();
+    const auto after = guideItems(h);
+    const Item* l0 = find(before, "lineAA@1");
+    const Item* l1 = find(after, "lineAA@1");
+    check(v.active && l0 && l1 && l0->data != l1->data, "C5: the view window is in force and the ticks moved");
+    if (l1 && v.active) {
+      // Independently: the nice values of the window [x0, x1], placed linearly
+      // across the plot box's x extent — where the data at that x is drawn.
+      const dc::PlotBox& b = h.mb.plotBox();
+      const auto want = dc::computeNiceTicks64(v.x0, v.x1, 5);
+      std::vector<double> exp, got;
+      for (double x : want.values) {
+        const double c = b.plot.xMin + (x - v.x0) / (v.x1 - v.x0) * (b.plot.xMax - b.plot.xMin);
+        if (c >= b.plot.xMin - 1e-9 && c <= b.plot.xMax + 1e-9) exp.push_back(c);
+      }
+      for (std::size_t i = 4; i + 3 < l1->data.size(); i += 4) got.push_back(l1->data[i]);
+      bool same = got.size() == exp.size() && !got.empty();
+      for (std::size_t i = 0; same && i < got.size(); ++i) same = near(got[i], exp[i], 1e-5);
+      check(same, "C5: " + std::to_string(got.size()) + " x ticks at the nice values of the window [" +
+                      str(v.x0) + ", " + str(v.x1) + "] (expected " + std::to_string(exp.size()) + ")");
+    }
+  }
+
   // ===== D. a y title takes its own top band ================================
   {
     Host h;
