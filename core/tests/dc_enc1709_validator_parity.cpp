@@ -34,6 +34,7 @@
 #include <rapidjson/writer.h>
 
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <vector>
@@ -130,6 +131,12 @@ static std::vector<std::string> mutations(const std::string& json) {
     emit(p, [](rapidjson::Value& v, auto&) { v.SetArray(); });
     emit(p, [](rapidjson::Value& v, auto&) { v.SetString(""); });
     emit(p, [](rapidjson::Value& v, auto&) { v.SetNull(); });
+    // numbers the units cast to integer types: negative, fractional, huge, and
+    // one past u32 (which a bare cast wraps to 1)
+    emit(p, [](rapidjson::Value& v, auto&) { v.SetDouble(-1.0); });
+    emit(p, [](rapidjson::Value& v, auto&) { v.SetDouble(2.5); });
+    emit(p, [](rapidjson::Value& v, auto&) { v.SetDouble(1e20); });
+    emit(p, [](rapidjson::Value& v, auto&) { v.SetDouble(4294967297.0); });
     // add an unknown member to an object
     rapidjson::Document probe;
     probe.CopyFrom(base, probe.GetAllocator());
@@ -324,6 +331,65 @@ int main() {
     check(j.load.ok() && j.report.valid(),
           "A: a join feeding a formula, declared in reverse order, loads [" +
               j.load.message + "]");
+  }
+
+  // ===== A'. Values a unit would have cast out of range are refused ==========
+  // (independent review of d03b9e8: they used to wrap — 4294967297 -> 1 — and so
+  // reached the customCompute sandbox as small, legal-looking requests.)
+  {
+    const dc::InstructionDef* cc = reg.find("transform.customCompute", 1);
+    const dc::InstructionDef* win = reg.find("transform.window", 1);
+    struct Case { const dc::InstructionDef* u; const char* from; const char* to;
+                  const char* needle; };
+    const Case cases[] = {
+        {cc, "\"x\":64", "\"x\":4294967297", "must be in"},
+        {cc, "\"cap\":4096", "\"cap\":1e30", "must be in"},
+        {cc, "\"binding\":0", "\"binding\":-1", "must be in"},
+        {cc, "\"cap\":4096", "\"cap\":40.5", "must be an integer"},
+        {win, "\"frame\":[-19,0]", "\"frame\":[3,0]", "must be in"},
+        {win, "\"frame\":[-19,0]", "\"frame\":[-3,0,1]", "must have 2"},
+        {win, "\"frame\":[-19,0]", "\"frame\":[-3,-1]", "trailing"},
+        {win, "\"frame\":[-19,0]", "\"window\":-5", "must be in"},
+        {win, "\"frame\":[-19,0]", "\"window\":2.7", "must be an integer"},
+    };
+    for (const auto& c : cases) {
+      std::string j = c.u->example;
+      const auto pos = j.find(c.from);
+      check(pos != std::string::npos, std::string("A': fixture has ") + c.from);
+      if (pos == std::string::npos) continue;
+      j.replace(pos, std::strlen(c.from), c.to);
+      Verdicts v = both(j, reg);
+      check(!v.load.ok() && !v.report.valid() && has(v.load.message, c.needle),
+            std::string("A': ") + c.u->key() + " refuses " + c.to + " [" +
+                v.load.message + "]");
+    }
+    // A duplicate output column is refused, not silently dropped: the
+    // customCompute fixture's output renamed to `y` collides with... nothing
+    // (outputs ARE the schema), so collide two outputs instead.
+    std::string dup = cc->example;
+    const std::string out1 = "{\"binding\":1,\"name\":\"m\",\"dtype\":\"f32\",\"cap\":4096}";
+    dup.replace(dup.find(out1), out1.size(), out1 + "," +
+                "{\"binding\":2,\"name\":\"m\",\"dtype\":\"i32\",\"cap\":4096}");
+    Verdicts d = both(dup, reg);
+    check(!d.load.ok() && !d.report.valid() && has(d.load.message, "'m' twice"),
+          "A': a transform producing column 'm' twice is refused [" +
+              d.load.message + "]");
+    // A cycle names only its members, in edge order — not what is downstream.
+    const char* cycDown = R"JSON({"id":"c",
+      "data":{"sources":[{"id":"src","columns":{"v":{"dtype":"f32"}}}]},
+      "transforms":[
+        {"id":"c","in":"a","op":"formula","formula":{"expr":"v","as":"c1"}},
+        {"id":"a","in":"b","op":"formula","formula":{"expr":"v","as":"a1"}},
+        {"id":"b","in":"a","op":"formula","formula":{"expr":"v","as":"b1"}}],
+      "scales":[{"id":"s","type":"linear","domain":[0,1],"range":"width"}],
+      "marks":[{"id":"p","type":"point","from":"src",
+        "encoding":{"x":{"field":"v"},"y":{"field":"v"}}}]})JSON";
+    Verdicts cy = both(cycDown, reg);
+    check(cy.load.status == dc::ManifestStatus::DagCycle &&
+              (has(cy.load.message, "cycle: a <- b <- a (") ||
+               has(cy.load.message, "cycle: b <- a <- b (")),
+          "A': the cycle message names a and b, not downstream c [" +
+              cy.load.message + "]");
   }
 
   // ===== B. NEGATIVE CONTROL: a drifted validator is caught ==================
