@@ -60,6 +60,9 @@ TickSet64 computeNiceTicks64(double lo, double hi, int targetCount) {
   const double eps = 1e-9;
   const double k0 = std::ceil(lo / nice - eps);
   const double k1 = std::floor(hi / nice + eps);
+  // Beyond 2^53 / step the index stops advancing in f64; refuse rather than
+  // emit duplicates (unreachable from f32 or epoch-ms data).
+  if (!(k1 - k0 < 1000.0) || std::fabs(k0) > 9.0e15 || std::fabs(k1) > 9.0e15) return r;
   r.min = k0 * nice;
   r.max = k1 * nice;
   for (double k = k0; k <= k1 && r.values.size() < 1000; k += 1.0) {

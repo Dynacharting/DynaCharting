@@ -156,9 +156,25 @@ struct AxisSpec {
   int ticks{kDefaultTicks};
   Rgba tickColor{0.55f, 0.55f, 0.6f, 1.0f};
   Rgba labelColor{0.8f, 0.8f, 0.85f, 1.0f};
-  std::size_t band{0};       // index into layout.reservations
-  long titleBand{-1};        // y only: the title's top-gutter band
 };
+
+// A y title's top band is reserved under this owner. The axes section's
+// finalize moves every such band OUTSIDE all axis bands, so a title never sits
+// between the plot box and an axis on the same side (a top x axis declared
+// after a titled y axis). Bands are therefore looked up by owner, not index.
+const char* const kTitleOwnerSuffix = " [title]";
+
+std::size_t bandOf(const LayoutPane& layout, const std::string& owner) {
+  for (std::size_t i = 0; i < layout.reservations.size(); ++i)
+    if (layout.reservations[i].owner == owner) return i;
+  return layout.reservations.size();  // out of range => a zero-area band
+}
+
+bool isTitleBand(const GutterReservation& r) {
+  const std::string suf = kTitleOwnerSuffix;
+  return r.owner.size() >= suf.size() &&
+         r.owner.compare(r.owner.size() - suf.size(), suf.size(), suf) == 0;
+}
 
 void pushSeg(GuideOutput& o, double x0, double y0, double x1, double y1) {
   o.segments.push_back(static_cast<float>(x0));
@@ -172,7 +188,7 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
   out.textColor = s.labelColor;
   out.lineWidthPx = 1.0;
   const PlotBox& box = ctx.box;
-  const ClipRect band = box.band(ctx.layout, s.band);
+  const ClipRect band = box.band(ctx.layout, bandOf(ctx.layout, s.where));
   const bool vertical = s.dir == GuideDir::Y;
   const bool outward = s.side == GutterSide::Left || s.side == GutterSide::Bottom;
   const double dirSign = outward ? -1.0 : 1.0;  // away from the plot box
@@ -186,8 +202,9 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
   else
     pushSeg(out, box.plot.xMin, edge, box.plot.xMax, edge);
 
-  bool fontMissing = false;
+  bool fontMissing = !ctx.fontLoaded;
   int dropped = 0;
+  int unrenderable = 0;  // a font is loaded but holds none of the label's glyphs
   std::string widest;
   double widestPx = 0.0;
 
@@ -199,11 +216,19 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
     const double gap = vertical ? ctx.pxY(kLabelGapPx) : ctx.pxX(kLabelGapPx);
     bool havePrev = false;
     double prevHi = 0.0;  // the previous drawn label's far extent along the axis
-    for (const Tick& t : ticksFor(s.isTime, lo, hi, s.ticks)) {
+    // Place every tick first, then walk them in ASCENDING clip position: an
+    // inverted range (`"height"` = [1, 0]) yields the nice values in descending
+    // position, and the overlap thinning below assumes travel in one direction.
+    std::vector<std::pair<double, Tick>> placed;
+    for (Tick& t : ticksFor(s.isTime, lo, hi, s.ticks)) {
       double p = 0.0;
       if (!ctx.toPane(s.scaleId, s.dir, t.value, p)) continue;
       if (p < -1.0 - 1e-9 || p > 1.0 + 1e-9) continue;
-      const double c = vertical ? ctx.paneToClipY(p) : ctx.paneToClipX(p);
+      placed.emplace_back(vertical ? ctx.paneToClipY(p) : ctx.paneToClipX(p), std::move(t));
+    }
+    std::sort(placed.begin(), placed.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [c, t] : placed) {
       if (vertical)
         pushSeg(out, edge, c, edge + dirSign * tick, c);
       else
@@ -212,7 +237,7 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
       if (fontMissing) continue;
       double w = 0.0, h = 0.0;
       if (!ctx.measure(t.label, s.fontPx, w, h)) {
-        fontMissing = true;
+        ++unrenderable;
         continue;
       }
       // Does it fit the band's depth?
@@ -261,14 +286,14 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
   if (!s.title.empty() && !fontMissing) {
     double w = 0.0, h = 0.0;
     if (!ctx.measure(s.title, s.fontPx, w, h)) {
-      fontMissing = true;
+      ++unrenderable;
     } else {
       GuideText g;
       g.text = s.title;
       g.fontPx = s.fontPx;
       if (vertical) {
         // Its own band of the top gutter, over the axis.
-        const ClipRect tb = box.band(ctx.layout, static_cast<std::size_t>(s.titleBand));
+        const ClipRect tb = box.band(ctx.layout, bandOf(ctx.layout, s.where + kTitleOwnerSuffix));
         g.y = (tb.yMin + tb.yMax) * 0.5;
         g.alignV = TextAlignV::Middle;
         if (outward) {
@@ -296,6 +321,10 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
     out.warnings.push_back(s.where +
                            ": no font is loaded, so its labels and title are not drawn "
                            "(load one with loadFont)");
+  }
+  if (unrenderable > 0) {
+    out.warnings.push_back(s.where + ": " + std::to_string(unrenderable) +
+                           " label(s)/title have no glyph in the loaded font and are not drawn");
   }
   if (dropped > 0) {
     char px[32];
@@ -332,6 +361,13 @@ void registerAxesSection(InstructionRegistry& r) {
   axes.prefix = "axis";
   axes.required = false;
   axes.order = 60;
+  // Title bands go outside every axis band (see kTitleOwnerSuffix).
+  axes.finalize = [](ManifestModel& m) -> ManifestResult {
+    auto& rs = m.layout.reservations;
+    std::stable_partition(rs.begin(), rs.end(),
+                          [](const GutterReservation& r) { return !isTitleBand(r); });
+    return {};
+  };
   axes.doc =
       "Axes (optional, D6): each reserves a gutter band in the pane's layout box "
       "and draws a spine, ticks, labels and an optional title there. No axes: "
@@ -494,13 +530,11 @@ void registerAxisUnit(InstructionRegistry& r, GuideDir dir) {
     double px = s.sizePx;
     if (!y && !s.title.empty()) px += lineHeightPx(s.fontPx) + kPadPx;
     if (ManifestResult rr = m.reserveGutter(s.side, px, node.where); !rr.ok()) return rr;
-    s.band = m.layout.reservations.size() - 1;
     if (y && !s.title.empty()) {
-      if (ManifestResult rr = m.reserveGutter(GutterSide::Top,
-                                              lineHeightPx(s.fontPx) + kPadPx, node.where);
+      if (ManifestResult rr = m.reserveGutter(GutterSide::Top, lineHeightPx(s.fontPx) + kPadPx,
+                                              node.where + kTitleOwnerSuffix);
           !rr.ok())
         return rr;
-      s.titleBand = static_cast<long>(m.layout.reservations.size() - 1);
     }
 
     GuideEntry g;

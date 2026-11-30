@@ -81,6 +81,9 @@ struct GuideContext {
   const LayoutPane& layout;
   const PlotBox& box;  // fits == true whenever generate is called
   GuideMeasure measure;
+  // Whether a font is loaded at all. False: a guide draws no text and says so
+  // (as opposed to a measure failing for one string with no glyph in the font).
+  bool fontLoaded{true};
 
   // Pane-local clip coordinate of `value` on scale `scaleId` along `dir`.
   // False when the scale is unknown or has no domain yet (a fitted scale before

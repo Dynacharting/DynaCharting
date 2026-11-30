@@ -318,6 +318,45 @@ int main() {
     }
   }
 
+  // ===== C3. an inverted range ("height" = [1, 0]) labels every tick =========
+  {
+    auto labelGlyphs = [&](const std::string& yRange) {
+      Host h;
+      std::string m = manifestWith(kLayout, R"([{"type":"y","scale":"y"}])");
+      const std::string from = R"({"id":"y","type":"linear","range":[-1,1]})";
+      m.replace(m.find(from), from.size(), R"({"id":"y","type":"linear","range":)" + yRange + "}");
+      if (!h.mb.load(m).ok()) return -1;
+      h.mb.ingestColumns("s", rows(40));
+      const auto items = guideItems(h);
+      const Item* t = find(items, "textSDF@1");
+      return t ? static_cast<int>(t->count) : 0;
+    };
+    const int up = labelGlyphs("[-1,1]"), height = labelGlyphs(R"("height")"),
+              down = labelGlyphs("[1,-1]");
+    check(up >= 4 && height == up && down == up,
+          "C3: every tick is labelled whatever the range direction ([-1,1] " + std::to_string(up) +
+              ", \"height\" " + std::to_string(height) + ", [1,-1] " + std::to_string(down) +
+              " glyphs)");
+  }
+
+  // ===== C4. a y title never sits between the plot and a top x axis ==========
+  {
+    Host h;
+    auto r = h.mb.load(manifestWith(
+        kLayout, R"([{"type":"y","scale":"y","title":"P"},{"type":"x","scale":"x","side":"top"}])"));
+    check(r.ok(), "C4: titled y + top x loads [" + r.message + "]");
+    h.mb.ingestColumns("s", rows(40));
+    const auto items = guideItems(h);
+    // The x axis is the second guide: its lineAA item's first segment is its spine.
+    const Item* xl = nullptr;
+    int n = 0;
+    for (const auto& it : items)
+      if (it.pipeline == "lineAA@1" && ++n == 2) xl = &it;
+    check(xl && near(xl->data[1], h.mb.plotBox().plot.yMax),
+          "C4: the top x axis's spine is ON the plot box's top edge (" +
+              str(xl ? xl->data[1] : 0) + " vs " + str(h.mb.plotBox().plot.yMax) + ")");
+  }
+
   // ===== D. a y title takes its own top band ================================
   {
     Host h;
