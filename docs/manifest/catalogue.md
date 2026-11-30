@@ -6,8 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:63740c82df5d38f4`
-- 26 instructions in 7 sections
+- Fingerprint: `fnv1a64:121bea5aa0b03799`
+- 27 instructions in 7 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -48,6 +48,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | [`scale.point@1`](#scale.point@1) | scale |
 | [`scale.time@1`](#scale.time@1) | scale |
 | [`source.columns@1`](#source.columns@1) | data |
+| [`source.stream@1`](#source.stream@1) | data |
 | [`transform.aggregate@1`](#transform.aggregate@1) | data |
 | [`transform.bin@1`](#transform.bin@1) | data |
 | [`transform.customCompute@1`](#transform.customCompute@1) | data |
@@ -1140,6 +1141,86 @@ Example:
           "field": "y"
         }
       }
+    }]
+}
+```
+
+<a id="source.stream@1"></a>
+### `source.stream@1`
+
+Category: **data**
+
+A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `id` | string | yes | non-empty | The source id marks and scales refer to. |
+| `stream` | string | yes | non-empty | The logical stream name, as the stream schema's `name` carries it (e.g. `bars`). Never a buffer id or a request id. |
+| `fields` | array | yes |  | The stream fields this source uses, by name (e.g. `["o","h","l","c"]`). Each becomes an f32 column of that name; the record's x lane is always the column `x`, so `x` is not listed. Every field must be one the bound schema carries. |
+| `fields[]` | string | yes | non-empty | A stream field name. |
+| `kind` | string |  |  | Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind. |
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-source-stream",
+  "data": {
+    "sources": [{
+        "id": "bars",
+        "type": "stream",
+        "stream": "bars",
+        "fields": ["o", "h", "l", "c"]
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domainFrom": {
+        "data": "bars",
+        "field": "x"
+      },
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "candles",
+      "type": "candle",
+      "from": "bars",
+      "pipeline": "instancedCandle@1",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "yOpen": {
+          "scale": "sy",
+          "field": "o"
+        },
+        "yClose": {
+          "scale": "sy",
+          "field": "c"
+        },
+        "yHigh": {
+          "scale": "sy",
+          "field": "h"
+        },
+        "yLow": {
+          "scale": "sy",
+          "field": "l"
+        },
+        "width": {
+          "value": 0.4
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.lifetime@1",
+      "scale": "sy"
     }]
 }
 ```

@@ -42,6 +42,7 @@
 
 #include "dc/ids/Id.hpp"
 #include "dc/manifest/Manifest.hpp"
+#include "dc/manifest/StreamSchema.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -111,6 +112,56 @@ class ManifestSceneBinding {
   ManifestResult ingestColumns(const std::string& sourceId,
                                const std::vector<ColumnValues>& columns);
 
+  // ===== ENC-1695 — streams bound by bufferId (SPEC D2, D3, D9) ==============
+  //
+  // A `source.stream@1` names a LOGICAL stream; the binary frames carry only a
+  // bufferId. The StreamSchema (StreamSchema.hpp, treaty dataplane.v1) is the
+  // one place the two meet: registerStreamSchema maps its buffer_id to its name,
+  // and ingestFrame de-interleaves each record on that buffer id into the columns
+  // of every loaded source that names the stream.
+  //
+  // Schemas outlive loadManifest — a schema and a manifest may arrive in either
+  // order (SPEC §5.2 (3)) — and are checked against each other whichever comes
+  // second: every field a source uses must be one the schema carries, and a
+  // source's `kind`, when given, must equal the schema's. The call that would
+  // create a mismatch fails naming the field (or kind) and changes nothing.
+
+  // Register one StreamSchema (its protojson object, exactly the `schema` member
+  // of the agent's {"type":"stream-schema"} frame). It replaces any schema with
+  // the same name or the same buffer id; re-registering an identical schema is a
+  // no-op. Rows already ingested are kept.
+  ManifestResult registerStreamSchema(const std::string& json);
+
+  // One ingestFrame call's outcome. A "frame" is one 13-byte-header record unit
+  // [1B op][4B bufferId LE][4B offset LE][4B payloadBytes LE][payload]; a call
+  // may carry several, concatenated, as applyDataBatch takes them.
+  struct FrameResult {
+    ManifestResult result;
+    std::size_t ingestedRecords{0};  // stream records appended (per source bound)
+    std::size_t droppedFrames{0};    // frames counted and dropped by this call
+  };
+
+  // Ingest binary frames. A frame on a buffer id no schema names is COUNTED AND
+  // DROPPED, never guessed (droppedUnregistered*()); so is one whose stream no
+  // loaded source uses (droppedUnbound*()). Neither is an error. Every other
+  // frame must be an APPEND (op 1) whose payload is whole records of the
+  // schema's stride, every value finite. Like applyDataBatch's APPEND the
+  // header's offset is not interpreted. One bad frame refuses the whole call:
+  // nothing is appended and nothing is counted. Then the records are appended
+  // and encoded exactly as ingestColumns appends (O(Δ), ENC-1710).
+  FrameResult ingestFrame(const std::uint8_t* data, std::size_t len);
+
+  // The schema bound to `bufferId` / named `name` (nullptr when none).
+  const StreamSchema* streamSchema(std::uint32_t bufferId) const;
+  const StreamSchema* streamSchemaByName(const std::string& name) const;
+  std::size_t streamSchemaCount() const { return schemas_.size(); }
+
+  // Cumulative drop counters (frames, and their payload bytes).
+  std::uint64_t droppedUnregisteredFrames() const { return dropUnregFrames_; }
+  std::uint64_t droppedUnregisteredBytes() const { return dropUnregBytes_; }
+  std::uint64_t droppedUnboundFrames() const { return dropUnboundFrames_; }
+  std::uint64_t droppedUnboundBytes() const { return dropUnboundBytes_; }
+
   // ENC-1711 — the render surface size in pixels (the host's render(w,h)). A
   // manifest with `layout.pane@1` needs it to turn gutter reservations (pixels)
   // into a plot box (clip); with no reservation the plot box is the pane at any
@@ -141,7 +192,8 @@ class ManifestSceneBinding {
   // scale has not been fitted, or none of its marks has rows).
   Id fitTransformId(const std::string& scaleId) const;
 
-  // Remove every scene object this binding created and forget the manifest.
+  // Remove every scene object this binding created and forget the manifest,
+  // the registered stream schemas and the drop counters (ENC-1695).
   void clear();
 
   bool loaded() const { return manifest_ != nullptr; }
@@ -176,6 +228,17 @@ class ManifestSceneBinding {
     Id buffer{0};
   };
   MarkIds markIds(std::size_t markIndex) const;
+
+  // ENC-1695 — rows staged for one source: its id, the row count, and per
+  // column buffer id the bytes to append. appendRows() appends every staged
+  // source and rebuilds once, rolling all of them back on a failed rebuild.
+  struct StagedRows {
+    std::string sourceId;
+    std::size_t rows{0};
+    std::vector<std::pair<Id, std::vector<std::uint8_t>>> columns;
+  };
+  ManifestResult appendRows(std::vector<StagedRows>& staged);
+  ManifestResult checkStreamBinding(const Manifest& m, const StreamSchema& s) const;
 
   ManifestResult rebuild();
   ManifestResult reconcile();
@@ -221,6 +284,13 @@ class ManifestSceneBinding {
   bool hasXWindow_{false};
   double xWindow0_{0.0};
   double xWindow1_{0.0};
+
+  // ENC-1695 — registered stream schemas, by buffer id.
+  std::unordered_map<std::uint32_t, StreamSchema> schemas_;
+  std::uint64_t dropUnregFrames_{0};
+  std::uint64_t dropUnregBytes_{0};
+  std::uint64_t dropUnboundFrames_{0};
+  std::uint64_t dropUnboundBytes_{0};
 };
 
 }  // namespace dc

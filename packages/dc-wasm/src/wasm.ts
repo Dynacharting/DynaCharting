@@ -164,6 +164,28 @@ export interface DcEngineHostInstance {
     sourceId: string,
     columns: Record<string, ArrayLike<number>>,
   ): { ok: boolean; error: string };
+  /**
+   * Register one StreamSchema (ENC-1695, SPEC D9): the `schema` object of the
+   * agent's `{"type":"stream-schema","schema":…}` text frame, as a JSON string
+   * (treaty dataplane.v1 StreamSchema protojson). Binds its `bufferId` to its
+   * logical `name`; a `source.stream@1` in the manifest binds that name. Fails
+   * naming the field when the loaded manifest uses one the schema lacks.
+   */
+  registerStreamSchema(json: string): { ok: boolean; error: string };
+  /**
+   * Ingest one binary dataplane frame (ENC-1695): one or more 13-byte-header
+   * records. Records on a registered bufferId are de-interleaved into the
+   * manifest's `source.stream@1` columns; a frame on an unregistered bufferId is
+   * counted and dropped, never guessed (and is not an error).
+   */
+  ingestFrame(frame: Uint8Array): {
+    ok: boolean;
+    error: string;
+    ingestedRecords: number;
+    droppedFrames: number;
+    droppedUnregisteredFrames: number;
+    droppedUnboundFrames: number;
+  };
   delete(): void;
 }
 

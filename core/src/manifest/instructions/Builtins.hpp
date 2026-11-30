@@ -15,6 +15,7 @@ void registerBuiltinInstructions(InstructionRegistry& r);
 
 // ----- data -----
 void registerSourceColumnsV1(InstructionRegistry& r);   // source.columns@1
+void registerSourceStreamV1(InstructionRegistry& r);    // source.stream@1 (ENC-1695)
 // ----- data: transforms (ENC-1709) -----
 void registerTransformFilterV1(InstructionRegistry& r);    // transform.filter@1
 void registerTransformFormulaV1(InstructionRegistry& r);   // transform.formula@1
