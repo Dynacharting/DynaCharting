@@ -45,6 +45,23 @@ void registerV0Sections(InstructionRegistry& r) {
   data.doc = "Data sources: each declares a table of typed columns.";
   mustAddSection(r, std::move(data));
 
+  // ENC-1709: derived datasets. Applied after the sources they read and before
+  // the scales and marks that name them. Nodes say `op`, may refer to each other
+  // in any order, and are resolved together by the finalize step.
+  SectionDef transforms;
+  transforms.key = "transforms";
+  transforms.shape = SectionShape::List;
+  transforms.category = InstructionCategory::Data;
+  transforms.prefix = "transform";
+  transforms.typeKey = "op";
+  transforms.required = false;
+  transforms.order = 15;
+  transforms.doc =
+      "Transforms (optional): each derives a dataset from a source or another "
+      "transform; marks and scales name it like a source.";
+  transforms.finalize = finalizeTransforms;
+  mustAddSection(r, std::move(transforms));
+
   SectionDef coords;
   coords.key = "coords";
   coords.shape = SectionShape::Single;
