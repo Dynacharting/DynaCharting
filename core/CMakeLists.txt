@@ -847,6 +847,14 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_d2_5_cache PRIVATE dc)
   add_test(NAME dc_d2_5_cache COMMAND dc_d2_5_cache)
 
+  # ENC-1680: delete of a buffer drops its ingest bytes + cap and zeroes the
+  # render store; a recreated id starts empty. Plain `dc` test (default build).
+  add_executable(dc_enc1680_buffer_delete
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/enc1680_buffer_delete.cpp"
+  )
+  target_link_libraries(dc_enc1680_buffer_delete PRIVATE dc)
+  add_test(NAME dc_enc1680_buffer_delete COMMAND dc_enc1680_buffer_delete)
+
   add_executable(dc_d3_4_recipes
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/d3_4_recipes.cpp"
   )
