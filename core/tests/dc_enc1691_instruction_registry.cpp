@@ -266,6 +266,37 @@ int main() {
              std::string(R"({"version":"dc-manifest/2",)") + base().substr(27),
              dc::ManifestStatus::UnknownVersion, {"dc-manifest/2"});
 
+  // Empty ids / id references (v0 rejected an empty id; keep it that way).
+  {
+    std::string emptyMark = base();
+    emptyMark.replace(emptyMark.find(R"("id":"p")"), 8, R"("id":"")");
+    expectFail("B: an empty mark id", emptyMark, dc::ManifestStatus::MissingSection,
+               {"'id'", "non-empty"});
+    std::string emptySrc = base();
+    emptySrc.replace(emptySrc.find(R"("id":"d")"), 8, R"("id":"")");
+    expectFail("B: an empty source id", emptySrc, dc::ManifestStatus::MissingSection,
+               {"'id'"});
+    std::string emptyFrom = base();
+    emptyFrom.replace(emptyFrom.find(R"("from":"d")"), 10, R"("from":"")");
+    expectFail("B: an empty mark 'from'", emptyFrom, dc::ManifestStatus::MissingSection,
+               {"'from'"});
+  }
+
+  // Duplicate JSON keys: RapidJSON keeps both, so reading the first would silently
+  // ignore the second. Each is an error naming the key.
+  expectFail("B: a duplicated 'type' on a mark",
+             base("", "\"point\",\"type\":\"area\""), dc::ManifestStatus::BadParam,
+             {"duplicate key 'type'"});
+  expectFail("B: a duplicated encoding key",
+             base("", "\"point\"", R"(,"y":{"field":"a"})"),
+             dc::ManifestStatus::BadParam, {"duplicate key 'encoding.y'"});
+  expectFail("B: a duplicated top-level key",
+             base("", "\"point\"", "", R"("id":"again",)"),
+             dc::ManifestStatus::BadParam, {"duplicate key 'id'"});
+  expectFail("B: a numeric color value",
+             base("", "\"point\"", R"(,"color":{"value":3})"),
+             dc::ManifestStatus::BadParam, {"hex string"});
+
   // =========================================================================
   // C. EVERY UNIT IS SELF-DESCRIBING, AND ITS EXAMPLE LOADS AND BUILDS.
   // =========================================================================
@@ -282,8 +313,17 @@ int main() {
     auto br = lr.ok() ? m.build(src) : lr;
     check(lr.ok() && br.ok(),
           "C: " + k + "'s example loads and builds [" + lr.message + br.message + "]");
-    check(has(u->example, k.substr(k.find('.') + 1, k.find('@') - k.find('.') - 1).c_str()),
-          "C: " + k + "'s example names it");
+    // ...and the example really USES this unit: on a registry holding every
+    // section and every unit EXCEPT this one, the same example must fail.
+    dc::InstructionRegistry without;
+    for (const dc::SectionDef* s : reg.sections()) without.addSection(*s);
+    for (const dc::InstructionDef* o : reg.all())
+      if (o != u) without.add(*o);
+    dc::Manifest wm;
+    auto wr = wm.load(u->example, without);
+    check(!wr.ok() && has(wr.message, k.c_str()),
+          "C: without " + k + " its own example is refused naming it [" +
+              wr.message + "]");
   }
   check(reg.all().size() == 11u,
         "C: 10 built-in units + the test unit are registered (got " +

@@ -122,6 +122,8 @@ ManifestResult resolve(const InstructionRegistry& reg, const SectionDef& sec,
 ManifestResult applyNode(const InstructionRegistry& reg, const SectionDef& sec,
                          const rapidjson::Value& node, const std::string& label,
                          ManifestModel& model) {
+  // Duplicate keys first, so a repeated `type` cannot pick its unit silently.
+  if (auto r = checkNoDuplicateKeys(node, label); !r.ok()) return r;
   const InstructionDef* def = nullptr;
   if (auto r = resolve(reg, sec, node, label, def); !r.ok()) return r;
   const std::string where = label + " (" + def->key() + ")";
@@ -222,6 +224,7 @@ ManifestResult Manifest::load(const std::string& jsonText,
 
   // Top-level keys: `id`, `version`, and the registered sections. Anything else
   // is an error naming the key (v0 never looked at unrecognised keys).
+  if (auto r = checkNoDuplicateKeys(d, "manifest"); !r.ok()) return r;
   for (auto it = d.MemberBegin(); it != d.MemberEnd(); ++it) {
     const std::string k = it->name.GetString();
     if (k == "id" || k == "version") {
