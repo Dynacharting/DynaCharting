@@ -587,22 +587,23 @@ void testLatestPerBucket() {
   const std::string m = manifest(kLiteralX, kFixedY, "", "latestPerBucket");
   Host h, ref;
   check(h.setup(m) && ref.setup(m), "loads with consume latestPerBucket");
-  check(live(h, bars(50, 60)), "live 50..59 (indexes x -> row)");
-  check(region(h, 0, 10, bars(0, 10)).result.ok(), "region [0,10): rows 50..59 move to 10..19");
+  check(live(h, bars(50, 60)), "live 50..59");
+  check(live(h, bars(60, 61)), "live 60 (its call indexes x -> row over rows 0..9)");
+  check(region(h, 0, 10, bars(0, 10)).result.ok(), "region [0,10): rows 50..60 move to 10..20");
   Bar fix = bar(55);
   fix.c = fix.o + 7.0f;
   fix.h = std::max(fix.h, fix.c);
   check(live(h, {fix}), "a corrected bar for the held bucket x=55");
-  check(h.mb.rowCount("bars") == 20, "it rewrote a row, appended none");
+  check(h.mb.rowCount("bars") == 21, "it rewrote a row, appended none");
   Bar fix5 = bar(5);
   fix5.c = fix5.o - 6.0f;
   fix5.l = std::min(fix5.l, fix5.c);
   check(live(h, {fix5}), "a corrected bar for x=5, a bucket the REGION brought");
-  check(h.mb.rowCount("bars") == 20,
+  check(h.mb.rowCount("bars") == 21,
         "it rewrote that row too, appended none (" + std::to_string(h.mb.rowCount("bars")) + ")");
   auto want = bars(0, 10);
   want[5] = fix5;
-  for (const Bar& b : bars(50, 60)) want.push_back(b.x == 55.0f ? fix : b);
+  for (const Bar& b : bars(50, 61)) want.push_back(b.x == 55.0f ? fix : b);
   check(live(ref, want), "reference: the final bars in x order");
   std::string d = sameDrawItems(ref, h);
   check(d.empty(), "x=55 was rewritten at its row after the move (not row 5)" +
