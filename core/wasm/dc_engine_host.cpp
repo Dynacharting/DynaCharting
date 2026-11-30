@@ -761,6 +761,8 @@ public:
   }
   double renderBufferVersion(double bufferId) const {
     return static_cast<double>(store_.getCpuDataVersion(static_cast<dc::Id>(bufferId)));
+  }
+
   // ---- ENC-1695: streams bound by bufferId (SPEC D2, D3, D9) --------------
   // Thin marshalling over ManifestSceneBinding::registerStreamSchema /
   // ingestFrame (ctest: dc_enc1695_source_stream).
@@ -953,7 +955,7 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("ingestColumns", &DcEngineHost::ingestColumns)
       // ENC-1695 — streams bound by bufferId.
       .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
-      .function("ingestFrame", &DcEngineHost::ingestFrame);
+      .function("ingestFrame", &DcEngineHost::ingestFrame)
       // ENC-1698 — local pan / zoom / reset of the manifest view.
       .function("setViewportInput", &DcEngineHost::setViewportInput)
       .function("viewportState", &DcEngineHost::viewportState)
