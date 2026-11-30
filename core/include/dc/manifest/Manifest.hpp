@@ -46,12 +46,26 @@
 // a trivial CPU helper in the ENC-606 proof, never computed here), NO color
 // scales / polar (Phase 2), NO facets / interaction / multi-layer, NO pixel render
 // proof (that is ENC-606). A single implicit layer holds every mark.
+//
+// ENC-1691 — THE INSTRUCTION REGISTRY (manifest-view-plan SPEC §2.1, D8)
+// ---------------------------------------------------------------------
+// load() no longer contains the v0 grammar. Each construct is an instruction unit
+// keyed by `name@major` (source.columns@1, coords.cartesian@1, scale.linear|time|
+// band|point@1, mark.point|line|rect|candle@1) under src/manifest/instructions/,
+// and load() dispatches every node through InstructionRegistry (Instruction.hpp)
+// with no switch over names. The port TIGHTENED v0: an unknown instruction, an
+// unknown @major, a param outside a unit's schema (including an unknown ENCODING
+// key such as `strokeWidth`, which v0 skipped on purpose), an unrecognised
+// top-level key and a `version` other than "dc-manifest/1" are now load errors
+// that name the offender. build() compiles whatever the units put in the
+// ManifestModel.
 #pragma once
 
 #include "dc/data/TableStore.hpp"
 #include "dc/encode/EncodePass.hpp"
 #include "dc/encode/Encoding.hpp"
 #include "dc/ids/Id.hpp"
+#include "dc/manifest/ManifestModel.hpp"  // ManifestStatus / ManifestResult
 #include "dc/scale/Scale.hpp"
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Types.hpp"
@@ -64,33 +78,7 @@
 
 namespace dc {
 
-// ---------------------------------------------------------------------------
-// ManifestStatus — the outcome of a parse / build. Ok carries an empty message;
-// every failure mode carries a clear, localized message (which ref dangled, which
-// dtype a scale rejected, which channel the pipeline was missing).
-// ---------------------------------------------------------------------------
-enum class ManifestStatus : std::uint8_t {
-  Ok,
-  BadJson,             // not a JSON object / parse error
-  MissingSection,      // a required top-level section is absent / wrong shape
-  UnknownCoords,       // coords.type is not "cartesian" (v0 only supports it)
-  UnknownDType,        // a column dtype string is not f32/i32/cat/timestamp
-  UnknownScaleType,    // a scale type string is not linear/time/band/point
-  UnknownMarkType,     // a mark type string is not point/line/rect/candle
-  UnknownPipeline,     // a mark pipeline key is not in the catalog
-  DuplicateId,         // two tables / scales / marks share an id string
-  DanglingRef,         // a from/scale/field/domainFrom ref does not resolve (§6.1 #1)
-  DTypeMismatch,       // a scale's domain dtype is rejected by the scale type (§6.1 #2)
-  EncodeRejected,      // the encode pass rejected a mark (channel-set / format gate, §6.1 #3)
-};
-
-const char* toString(ManifestStatus s);
-
-struct ManifestResult {
-  ManifestStatus status{ManifestStatus::Ok};
-  std::string message;  // a clear, localized human-readable explanation
-  bool ok() const { return status == ManifestStatus::Ok; }
-};
+class InstructionRegistry;
 
 // ---------------------------------------------------------------------------
 // CompiledMark — one mark's compile output: the EncodeResult (DrawItem +
@@ -127,7 +115,14 @@ class Manifest {
   // structural pre-check of 3 (channel set covers the pipeline). Returns a
   // ManifestResult; on failure the manifest is left in a partially-built state and
   // must NOT be built.
+  //
+  // ENC-1691: every node is dispatched by `name@major` through the instruction
+  // registry (Instruction.hpp) — InstructionRegistry::global() unless one is
+  // passed. Unknown instructions, majors, params, encoding keys and top-level
+  // keys are load errors naming the offender.
   ManifestResult load(const std::string& jsonText);
+  ManifestResult load(const std::string& jsonText,
+                      const InstructionRegistry& registry);
 
   // Re-fold every auto-domained scale over the live columns (O(Δ)) and run the
   // encode pass for every mark, producing the rendered scene (compiledMarks()).
@@ -139,12 +134,12 @@ class Manifest {
 
   // ----- accessors (post-load / post-build) ---------------------------------
 
-  const std::string& id() const { return manifestId_; }
+  const std::string& id() const { return model_.manifestId; }
 
   // The schema (tables + columns) the data section declared. The caller drives the
   // ingest feed against these column buffer ids.
-  const TableStore& tables() const { return tables_; }
-  TableStore& tables() { return tables_; }
+  const TableStore& tables() const { return model_.tables; }
+  TableStore& tables() { return model_.tables; }
 
   // The logical table id for a manifest data-source id (e.g. "ohlc" -> Id). 0/none
   // if unknown.
@@ -167,82 +162,8 @@ class Manifest {
   const CompiledMark* compiledMark(const std::string& markId) const;
 
  private:
-  // ----- parsed schema (control plane) --------------------------------------
-
-  struct ColumnDecl {
-    std::string name;
-    DType dtype{DType::F32};
-    Id bufferId{kInvalidId};
-  };
-
-  struct SourceDecl {
-    std::string id;
-    Id tableId{kInvalidId};
-    std::string rowKeyColumn;                 // the `rowKey` column name (if any)
-    std::vector<ColumnDecl> columns;
-    std::unordered_map<std::string, std::size_t> columnByName;
-  };
-
-  struct ScaleDecl {
-    std::string id;
-    ScaleType type{ScaleType::Linear};
-    std::unique_ptr<Scale> scale;
-    // auto-domain binding (empty domainTable => a literal domain was supplied).
-    Id domainTable{kInvalidId};
-    std::string domainColumn;               // first domainFrom field (back-compat)
-    std::vector<std::string> domainColumns;  // ALL domainFrom fields (ENC-622)
-    bool autodomain{false};
-    bool nice{false};
-    int niceTarget{5};
-  };
-
-  struct ChannelDecl {
-    Channel channel{Channel::X};
-    bool isConstant{false};
-    double value{0.0};        // constant value (isConstant)
-    std::string field;        // column name (field binding)
-    std::string scaleId;      // scale ref (empty => identity)
-  };
-
-  struct MarkDecl {
-    std::string id;
-    Mark mark{Mark::Point};
-    LineStyle lineStyle{LineStyle::LineAA};  // ENC-993: AA by default
-    std::string pipeline;     // resolved + validated pipeline key
-    std::string from;         // data-source id the mark draws from
-    Id tableId{kInvalidId};
-    std::vector<ChannelDecl> channels;
-    std::optional<Rgba> color;
-    std::optional<Rgba> colorUp;
-    std::optional<Rgba> colorDown;
-  };
-
-  // helpers (return a localized failure or Ok)
-  ManifestResult parseData(const void* dataValue);
-  ManifestResult parseScales(const void* scalesValue);
-  ManifestResult parseCoords(const void* coordsValue);
-  ManifestResult parseMarks(const void* marksValue);
-
-  // Resolve a manifest channel key ("x","yOpen","width",...) -> Channel. Returns
-  // false on an unknown channel key.
-  static bool channelOf(const std::string& key, Channel& out);
-
-  ManifestResult fail(ManifestStatus s, std::string msg) const {
-    return ManifestResult{s, std::move(msg)};
-  }
-
-  std::string manifestId_;
-  TableStore tables_;
-  Id nextTableId_{1};
-
-  std::vector<SourceDecl> sources_;
-  std::unordered_map<std::string, std::size_t> sourceById_;
-
-  std::vector<ScaleDecl> scales_;
-  std::unordered_map<std::string, std::size_t> scaleById_;
-
-  std::vector<MarkDecl> marks_;
-  std::unordered_map<std::string, std::size_t> markById_;
+  // The parsed schema (control plane), filled by the instruction units.
+  ManifestModel model_;
 
   EncodePass encodePass_;
   std::vector<CompiledMark> compiled_;

@@ -628,6 +628,19 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_uce_manifest PRIVATE dc)
   add_test(NAME dc_uce_manifest COMMAND dc_uce_manifest)
 
+  # ENC-1691 — the manifest INSTRUCTION REGISTRY (manifest-view-plan SPEC §2.1,
+  # D8). dc_enc1691_test_unit.cpp is a TEST-ONLY unit (`mark.dot@1`) linked as an
+  # object file and self-registered; the test parses + builds a manifest using it
+  # through the unchanged Manifest::load (the modularity proof), asserts unknown
+  # instructions / majors / params / encoding keys / top-level keys are errors that
+  # name the offender, and loads + builds every registered unit's own example.
+  add_executable(dc_enc1691_instruction_registry
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1691_instruction_registry.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1691_test_unit.cpp"
+  )
+  target_link_libraries(dc_enc1691_instruction_registry PRIVATE dc)
+  add_test(NAME dc_enc1691_instruction_registry COMMAND dc_enc1691_instruction_registry)
+
   # ENC-620a (Epic ENC-620) — Manifest LOAD-TIME VALIDATOR: the four §6.1 anti-
   # nonsense checks run WITHOUT data (ref resolution; column-set + dtype inference
   # via each transform's inferSchema; channel↔scale↔dtype↔pipeline/format matrix;
