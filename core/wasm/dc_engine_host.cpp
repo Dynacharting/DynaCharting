@@ -616,6 +616,19 @@ public:
     std::uint32_t size = ingest_.getBufferSize(id);
     return emscripten::val(emscripten::typed_memory_view(size, data));
   }
+  // ENC-1696 — the bytes the RENDERER reads for `bufferId` (the render store),
+  // copied. getBufferBytes reads the ingest store, which never holds compiled
+  // output: a manifest's mark and axis buffers (and setTextGeometry's glyphs)
+  // are written straight to the render store, so they read as empty there.
+  // This is how a caller checks where a manifest axis actually put its ticks
+  // and labels. A copy (not a typed_memory_view), so it is safe to hold.
+  emscripten::val getRenderBufferBytes(double bufferId) const {
+    auto id = static_cast<dc::Id>(bufferId);
+    const std::uint8_t* data = store_.getCpuData(id);
+    const std::uint32_t size = data ? store_.getCpuDataSize(id) : 0;
+    emscripten::val view = emscripten::val(emscripten::typed_memory_view(size, data));
+    return emscripten::val::global("Uint8Array").call<emscripten::val>("from", view);
+  }
   double bufferSize(double bufferId) const {
     return static_cast<double>(
         ingest_.getBufferSize(static_cast<dc::Id>(bufferId)));
@@ -903,5 +916,6 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("ingestColumns", &DcEngineHost::ingestColumns)
       // ENC-1696 — manifest axes: high-DPI sizing, and what they could not draw.
       .function("setPixelRatio", &DcEngineHost::setPixelRatio)
-      .function("guideWarnings", &DcEngineHost::guideWarnings);
+      .function("guideWarnings", &DcEngineHost::guideWarnings)
+      .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes);
 }

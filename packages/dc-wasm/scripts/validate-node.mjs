@@ -489,7 +489,7 @@ assert(
 console.log("\n[manifest] axis.x@1 / axis.y@1 (ENC-1696)");
 const keys1696 = JSON.parse(liveCatalogue).instructions.map((u) => u.key);
 assert(keys1696.includes("axis.x@1") && keys1696.includes("axis.y@1"), "the shipped catalogue lists axis.x@1 and axis.y@1");
-for (const m of ["setPixelRatio", "guideWarnings"]) assert(typeof host[m] === "function", `${m}() present on the module`);
+for (const m of ["setPixelRatio", "guideWarnings", "getRenderBufferBytes"]) assert(typeof host[m] === "function", `${m}() present on the module`);
 const fontBytes = readFileSync(resolve(here, "../../../third_party/test_font.ttf"));
 assert(host.loadFont(new Uint8Array(fontBytes)) === true, "loadFont(test_font.ttf)");
 const AW = 800, AH = 600;
@@ -514,7 +514,10 @@ async function axisView(manifest) {
     .filter(([id]) => Number(id) >= GUIDE_BASE && Number(id) < MANIFEST_BASE + 0x00800000)
     .map(([, d]) => {
       const geo = doc.geometries[String(d.geometryId)];
-      return { pipeline: d.pipeline, count: geo?.vertexCount, f: new Float32Array(readBuffer(geo?.vertexBufferId).buffer) };
+      // The RENDER store's bytes: compiled output never enters the ingest store
+      // getBufferBytes reads (ENC-1696 getRenderBufferBytes).
+      const bytes = host.getRenderBufferBytes(geo?.vertexBufferId);
+      return { pipeline: d.pipeline, count: geo?.vertexCount, f: new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4) };
     });
   return { doc, guides, pane: doc.panes?.[String(MANIFEST_BASE + 1)]?.region };
 }
@@ -540,6 +543,8 @@ const axLines = withAxis.guides.find((g) => g.pipeline === "lineAA@1");
 const axText = withAxis.guides.filter((g) => g.pipeline === "textSDF@1");
 assert(axLines && axLines.count >= 3 && axLines.f.length === axLines.count * 4, `axis.y@1: a lineAA@1 spine + tick item (${axLines?.count} segments)`);
 assert(axText.length === 1 && axText[0].count >= 2, `axis.y@1: a textSDF@1 label item (${axText[0]?.count} glyphs)`);
+// Non-vacuous: the bytes checked below are the ones the renderer draws.
+assert(axText[0]?.f.length === axText[0]?.count * 8, `axis.y@1: the label item's render bytes are ${axText[0]?.count} glyph8 quads (${axText[0]?.f.length} floats)`);
 const lineOut = axLines ? inside(axLines.f, 4, leftGutter) : "missing";
 assert(lineOut === "", `axis.y@1: every tick/spine segment is inside the left gutter ${lineOut}`);
 // Labels are in the left gutter; the title's glyphs are in its top band.
