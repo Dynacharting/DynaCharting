@@ -193,6 +193,9 @@ still holds exactly 52 `add_test(`. No Dawn build was made.
 **Restamped** on the ENC-1721 branch (merged with `main` at `36ea9bd`), 2026-11-30 — ENC-1721
 added one default-build test (`dc_enc1721_consume_rule`), taking the pair to **213/265** with
 the gap UNCHANGED at **52**; default `ctest` 213/213 green. No Dawn build was made.
+**Restamped** on the ENC-1717 branch (merged with `main` at `d0b1d4b`), 2026-11-30 — ENC-1717
+added one default-build test (`dc_enc1717_discovered_space`), taking the pair to **214/266** with
+the gap UNCHANGED at **52**; default `ctest` 214/214 green. No Dawn build was made.
 
 ---
 
@@ -2075,7 +2078,7 @@ region once there is a source for it.
 
 **Ticket.** ENC-1718 for (1) and (2). None for (3)–(7).
 
-**Verified at** the ENC-1717 branch merged with `main` at `36ea9bd`, 2026-11-30 — the re-check above.
+**Verified at** the ENC-1717 branch merged with `main` at `d0b1d4b`, 2026-11-30 — the re-check above.
 
 ---
 
