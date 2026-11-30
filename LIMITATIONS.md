@@ -167,6 +167,10 @@ holds exactly 52 `add_test(`. No Dawn build was made.
 default-build test (`dc_enc1693_manifest_scene`), taking the pair to **204/256** with the gap
 UNCHANGED at **52**; default `ctest` 204/204 green. The `DC_HAS_DAWN` block moved to `2059-2709`
 and still holds exactly 52 `add_test(`. No Dawn build was made.
+**Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — ENC-1711 added one
+default-build test (`dc_enc1711_layout_pane`), taking the pair to **205/257** with the gap
+UNCHANGED at **52**; default `ctest` 205/205 green. The `DC_HAS_DAWN` block moved to `2071-2721`
+and still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
