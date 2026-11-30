@@ -1,0 +1,340 @@
+// ENC-1710 — incremental append: a manifest view encodes appended rows through
+// EncodePass::compileInto (O(Δ)) instead of Manifest::build's full repack
+// (manifest-view-plan SPEC §3 (d), D1/D2).
+//
+// The ticket's acceptance, checked here through the real ManifestSceneBinding
+// (the code dc_engine_host's ingestColumns runs):
+//   1. Appending k rows to an N-row table touches EXACTLY k records' bytes per
+//      mark — measured on the render store's own pending-upload state (dirty
+//      ranges / full-upload flag, enc1710_probe_store.hpp), at the tail offset —
+//      for every v0 mark: candle, lineAA line, line2d line, point, rect.
+//   2. After every append the store's bytes are byte-identical to ONE full
+//      Manifest::build of the same manifest over the same columns, and the scene
+//      geometry vertex counts equal that build's.
+//   3. Ids are stable: the draw items, geometries and buffers are the same
+//      objects before and after an append (nothing deleted and re-created).
+//   4. A scale whose mapping moves forces a repack, and only then: an
+//      auto-domain append inside the current domain stays incremental; one that
+//      widens it repacks the marks that read it — and stays byte-identical.
+//   5. NEGATIVE CONTROL: the instrument can see a full repack. After
+//      resetIncremental() the same append touches the whole buffer, so a pass
+//      of (1) is not the instrument being blind.
+//   6. Scale::mappingKey sees every input map() reads (time base epoch, ordinal
+//      codes) — a key that missed one would keep stale bytes silently.
+#include "dc/commands/CommandProcessor.hpp"
+#include "dc/manifest/ManifestSceneBinding.hpp"
+#include "dc/scene/ResourceRegistry.hpp"
+#include "dc/scene/Scene.hpp"
+#include "enc1710_probe_store.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_fail = 0;
+void check(bool cond, const std::string& msg) {
+  std::printf("  %s: %s\n", cond ? "PASS" : "FAIL", msg.c_str());
+  if (!cond) ++g_fail;
+}
+
+// Every v0 mark, all on LITERAL domains: the mapping never moves, so every
+// append after the first must be a pure tail encode.
+const char* kAllMarks = R"JSON(
+{
+  "version": "dc-manifest/1", "id": "enc1710-all-marks",
+  "data": { "sources": [{ "id": "s", "columns": {
+      "t": {"dtype":"timestamp"},
+      "open": {"dtype":"f32"}, "high": {"dtype":"f32"},
+      "low": {"dtype":"f32"},  "close": {"dtype":"f32"},
+      "x0": {"dtype":"f32"},   "x1": {"dtype":"f32"} } }] },
+  "scales": [
+    { "id":"xt","type":"time","domain":[1700000000000, 1700600000000],"range":"width" },
+    { "id":"yp","type":"linear","domain":[0, 200],"range":"height" },
+    { "id":"xs","type":"linear","domain":[0, 100000],"range":"width" }
+  ],
+  "marks": [
+    { "id":"candles","type":"candle","from":"s","pipeline":"instancedCandle@1",
+      "encoding":{ "x":{"scale":"xt","field":"t"},
+        "yOpen":{"scale":"yp","field":"open"},"yClose":{"scale":"yp","field":"close"},
+        "yHigh":{"scale":"yp","field":"high"},"yLow":{"scale":"yp","field":"low"},
+        "width":{"value":0.002},
+        "color":{"condition":{"value":"#26a69a"},"value":"#ef5350"} } },
+    { "id":"aa","type":"line","from":"s","pipeline":"lineAA@1",
+      "encoding":{ "x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"close"},
+        "color":{"value":"#ffb300"} } },
+    { "id":"hair","type":"line","from":"s","pipeline":"line2d@1",
+      "encoding":{ "x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"open"} } },
+    { "id":"dots","type":"point","from":"s","pipeline":"points@1",
+      "encoding":{ "x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"high"} } },
+    { "id":"bars","type":"rect","from":"s","pipeline":"instancedRect@1",
+      "encoding":{ "x":{"scale":"xs","field":"x0"},"x2":{"scale":"xs","field":"x1"},
+        "y":{"scale":"yp","field":"low"},"y2":{"scale":"yp","field":"high"} } }
+  ]
+}
+)JSON";
+
+// Bytes per emitted record, per mark (points: one 8B vertex per row; line2d:
+// two 8B vertices per segment; lineAA/rect: one 16B record; candle: 24B).
+const std::map<std::string, std::uint32_t> kStride = {
+    {"candles", 24}, {"aa", 16}, {"hair", 16}, {"dots", 8}, {"bars", 16}};
+// Records for an n-row table (a line has n-1 segments).
+std::uint32_t recordsFor(const std::string& mark, std::size_t n) {
+  if (mark == "aa" || mark == "hair") return n >= 2 ? static_cast<std::uint32_t>(n - 1) : 0;
+  return static_cast<std::uint32_t>(n);
+}
+
+// One auto-domained Y next to a literal-domain X: (4).
+const char* kAutoY = R"JSON(
+{
+  "version": "dc-manifest/1", "id": "enc1710-auto-y",
+  "data": { "sources": [{ "id": "s", "columns": {
+      "x": {"dtype":"f32"}, "y": {"dtype":"f32"}, "z": {"dtype":"f32"} } }] },
+  "scales": [
+    { "id":"sx","type":"linear","domain":[0, 100000],"range":"width" },
+    { "id":"sy","type":"linear","domainFrom":{"data":"s","field":"y"},"range":"height" },
+    { "id":"sz","type":"linear","domain":[0, 10],"range":"height" }
+  ],
+  "marks": [
+    { "id":"auto","type":"point","from":"s","pipeline":"points@1",
+      "encoding":{ "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"} } },
+    { "id":"fixed","type":"point","from":"s","pipeline":"points@1",
+      "encoding":{ "x":{"scale":"sx","field":"x"},"y":{"scale":"sz","field":"z"} } }
+  ]
+}
+)JSON";
+
+using Cols = std::vector<dc::ManifestSceneBinding::ColumnValues>;
+
+// Rows [from, from+n) of a deterministic series, inside every literal domain.
+Cols rowsAll(std::size_t from, std::size_t n) {
+  Cols c{{"t", {}}, {"open", {}}, {"high", {}}, {"low", {}}, {"close", {}},
+         {"x0", {}}, {"x1", {}}};
+  for (std::size_t k = 0; k < n; ++k) {
+    const double i = static_cast<double>(from + k);
+    const double base = 100.0 + 40.0 * std::sin(0.013 * i) + 7.0 * std::sin(0.7 * i);
+    const double o = base, cl = base + 3.0 * std::cos(1.3 * i);
+    c[0].values.push_back(1700000000000.0 + 1000.0 * i);
+    c[1].values.push_back(o);
+    c[2].values.push_back(std::max(o, cl) + 1.5);
+    c[3].values.push_back(std::min(o, cl) - 1.5);
+    c[4].values.push_back(cl);
+    c[5].values.push_back(i);
+    c[6].values.push_back(i + 0.8);
+  }
+  return c;
+}
+
+Cols rowsXYZ(std::size_t from, const std::vector<double>& ys) {
+  Cols c{{"x", {}}, {"y", {}}, {"z", {}}};
+  for (std::size_t k = 0; k < ys.size(); ++k) {
+    c[0].values.push_back(static_cast<double>(from + k));
+    c[1].values.push_back(ys[k]);
+    c[2].values.push_back(static_cast<double>((from + k) % 10));
+  }
+  return c;
+}
+
+struct Host {
+  dc::Scene scene;
+  dc::ResourceRegistry reg;
+  dc::CommandProcessor cp{scene, reg};
+  enc1710::ProbeStore store;
+  dc::ManifestSceneBinding mb{cp, scene, store};
+};
+
+// (2): the store and the scene equal ONE full build over the same columns.
+bool equalsFullBuild(Host& h, std::string* why) {
+  dc::Manifest ref;
+  if (!ref.load(h.mb.manifestJson()).ok()) return *why = "reference load", false;
+  if (!ref.build(h.mb.columnSource(), dc::ManifestSceneBinding::kIdBase + 16).ok())
+    return *why = "reference build", false;
+  for (const auto& cm : ref.compiledMarks()) {
+    const auto& g = cm.result.geometry;
+    const auto size = h.store.getCpuDataSize(g.vertexBufferId);
+    if (size != cm.result.bytes.size()) {
+      *why = cm.id + ": store " + std::to_string(size) + "B vs full build " +
+             std::to_string(cm.result.bytes.size()) + "B";
+      return false;
+    }
+    if (size && std::memcmp(h.store.getCpuData(g.vertexBufferId), cm.result.bytes.data(),
+                            size) != 0) {
+      *why = cm.id + ": store bytes differ from the full build";
+      return false;
+    }
+    if (g.vertexCount == 0) continue;
+    const dc::Geometry* live = h.scene.getGeometry(g.id);
+    if (!live || live->vertexCount != g.vertexCount) {
+      *why = cm.id + ": scene vertexCount differs from the full build";
+      return false;
+    }
+    const dc::Buffer* b = h.scene.getBuffer(g.vertexBufferId);
+    if (!b || b->byteLength != size) {
+      *why = cm.id + ": scene buffer byteLength differs from the store";
+      return false;
+    }
+  }
+  return true;
+}
+
+const dc::CompiledMark* markOf(Host& h, const std::string& id) {
+  return h.mb.manifest()->compiledMark(id);
+}
+
+}  // namespace
+
+int main() {
+  std::printf("=== ENC-1710 incremental append ===\n");
+
+  // ------------------------------------------------------------------ (1)(2)(3)
+  {
+    Host h;
+    auto r = h.mb.load(kAllMarks);
+    if (!r.ok()) std::printf("    load: %s\n", r.message.c_str());
+    check(r.ok(), "load: five-mark literal-domain manifest");
+
+    std::size_t n = 0;
+    r = h.mb.ingestColumns("s", rowsAll(0, 1000));
+    n = 1000;
+    check(r.ok() && h.mb.rowCount("s") == 1000, "first ingest: 1000 rows");
+    std::string why;
+    check(equalsFullBuild(h, &why), "first ingest: store == full build " + why);
+    bool allRepacked = true;
+    for (const auto& cm : h.mb.manifest()->compiledMarks()) allRepacked &= cm.repacked;
+    check(allRepacked, "first ingest: every mark is packed whole (nothing was packed yet)");
+
+    // Scene objects that must survive every append unchanged (3).
+    std::map<std::string, const dc::DrawItem*> items;
+    std::map<std::string, const dc::Geometry*> geos;
+    for (const auto& cm : h.mb.manifest()->compiledMarks()) {
+      items[cm.id] = h.scene.getDrawItem(cm.result.drawItem.id);
+      geos[cm.id] = h.scene.getGeometry(cm.result.geometry.id);
+    }
+    const auto idsBefore = h.mb.drawItemIds();
+
+    for (std::size_t k : {1u, 7u, 64u, 1u, 333u}) {
+      h.store.settle();
+      r = h.mb.ingestColumns("s", rowsAll(n, k));
+      const std::size_t before = n;
+      n += k;
+      const std::string tag = "append " + std::to_string(k) + " to " +
+                              std::to_string(before) + ": ";
+      check(r.ok() && h.mb.rowCount("s") == n, tag + "accepted");
+
+      for (const auto& [mark, stride] : kStride) {
+        const dc::CompiledMark* cm = markOf(h, mark);
+        if (!cm) { check(false, tag + mark + " compiled"); continue; }
+        const dc::Id vb = cm->result.geometry.vertexBufferId;
+        const std::uint64_t want =
+            static_cast<std::uint64_t>(recordsFor(mark, n) - recordsFor(mark, before)) *
+            stride;
+        const std::uint32_t wantAt = recordsFor(mark, before) * stride;
+        check(!cm->repacked && cm->packedFromRow == before,
+              tag + mark + " encoded only rows [" + std::to_string(before) + ", " +
+                  std::to_string(n) + ")");
+        check(!h.store.fullPending(vb) && h.store.touched(vb) == want &&
+                  h.store.firstDirty(vb) == wantAt,
+              tag + mark + " touched " + std::to_string(h.store.touched(vb)) +
+                  "B at +" + std::to_string(h.store.firstDirty(vb)) + " (want " +
+                  std::to_string(want) + "B at +" + std::to_string(wantAt) + ")");
+      }
+      check(equalsFullBuild(h, &why), tag + "store + scene == full build " + why);
+      bool same = h.mb.drawItemIds() == idsBefore;
+      for (const auto& cm : h.mb.manifest()->compiledMarks()) {
+        same &= h.scene.getDrawItem(cm.result.drawItem.id) == items[cm.id];
+        same &= h.scene.getGeometry(cm.result.geometry.id) == geos[cm.id];
+      }
+      check(same, tag + "same draw items / geometries (ids stable, nothing re-created)");
+    }
+
+    // ------------------------------------------------------------------- (5)
+    // Negative control: forget the packed state, append, and the instrument
+    // must see the whole buffer go out — otherwise (1) proved nothing.
+    h.store.settle();
+    const_cast<dc::Manifest*>(h.mb.manifest())->resetIncremental();
+    r = h.mb.ingestColumns("s", rowsAll(n, 5));
+    n += 5;
+    const dc::CompiledMark* c = markOf(h, "candles");
+    const dc::Id vb = c->result.geometry.vertexBufferId;
+    check(r.ok() && c->repacked && h.store.fullPending(vb) &&
+              h.store.touched(vb) == static_cast<std::uint64_t>(n) * 24u,
+          "negative control: after resetIncremental the append touches the whole "
+          "candle buffer (" + std::to_string(h.store.touched(vb)) + "B)");
+    check(equalsFullBuild(h, &why), "negative control: still == full build " + why);
+  }
+
+  // ---------------------------------------------------------------------- (4)
+  {
+    Host h;
+    check(h.mb.load(kAutoY).ok(), "auto-y: load");
+    check(h.mb.ingestColumns("s", rowsXYZ(0, {10, 50, 20, 40})).ok(), "auto-y: 4 rows");
+    std::string why;
+
+    h.store.settle();
+    check(h.mb.ingestColumns("s", rowsXYZ(4, {30, 11, 49})).ok(), "auto-y: 3 rows inside [10,50]");
+    check(!markOf(h, "auto")->repacked && !markOf(h, "fixed")->repacked,
+          "auto-y: an append inside the domain keeps both marks incremental");
+    check(h.store.touched(markOf(h, "auto")->result.geometry.vertexBufferId) == 3u * 8u,
+          "auto-y: ... touching 3 points");
+    check(equalsFullBuild(h, &why), "auto-y: == full build " + why);
+
+    h.store.settle();
+    check(h.mb.ingestColumns("s", rowsXYZ(7, {75})).ok(), "auto-y: 1 row widening to 75");
+    const auto* a = markOf(h, "auto");
+    const auto* f = markOf(h, "fixed");
+    check(a->repacked && h.store.touched(a->result.geometry.vertexBufferId) == 8u * 8u,
+          "auto-y: a widened domain repacks the mark that reads it (8 points)");
+    check(!f->repacked && h.store.touched(f->result.geometry.vertexBufferId) == 8u,
+          "auto-y: ... and only that one: the literal-domain mark appends 1 point");
+    check(equalsFullBuild(h, &why), "auto-y: after the repack == full build " + why);
+
+    h.store.settle();
+    check(h.mb.ingestColumns("s", rowsXYZ(8, {60})).ok(), "auto-y: 1 row back inside");
+    check(!markOf(h, "auto")->repacked, "auto-y: incremental again once the domain holds");
+    check(equalsFullBuild(h, &why), "auto-y: == full build " + why);
+  }
+
+  // ---------------------------------------------------------------------- (6)
+  {
+    auto keyOf = [](const dc::Scale& s) {
+      std::vector<double> k;
+      s.mappingKey(k);
+      return k;
+    };
+    dc::TimeScale t(1000.0, 2000.0, dc::Range{-1, 1});
+    const auto k0 = keyOf(t);
+    t.setBaseEpochMs(1500.0);
+    check(keyOf(t) != k0, "mappingKey: a TimeScale base-epoch move changes the key");
+
+    dc::BandScale b;
+    b.setRange(0, 1);
+    b.setCategories({1, 2});
+    const auto b0 = keyOf(b);
+    b.setCategories({1, 2, 3});
+    const auto b1 = keyOf(b);
+    check(b1 != b0, "mappingKey: a new band category changes the key");
+    b.setCategories({2, 1, 3});
+    const auto b2 = keyOf(b);
+    check(b2 != b1, "mappingKey: reordered categories change the key");
+    b.setPaddingInner(0.2);
+    check(keyOf(b) != b2, "mappingKey: padding is in the key");
+
+    dc::LinearScale l;
+    l.setDomain(0, 1);
+    l.setRange(0, 1);
+    const auto l0 = keyOf(l);
+    l.setRange(0, 2);
+    check(keyOf(l) != l0, "mappingKey: a range change changes the key");
+  }
+
+  if (g_fail) {
+    std::printf("ENC-1710 FAILED (%d)\n", g_fail);
+    return 1;
+  }
+  std::printf("ENC-1710 OK\n");
+  return 0;
+}

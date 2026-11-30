@@ -91,6 +91,15 @@ struct CompiledMark {
   LineStyle lineStyle{LineStyle::LineAA};  // ENC-993: AA by default
   std::string pipeline;  // resolved pipeline key (e.g. "instancedCandle@1")
   EncodeResult result;   // the encode pass output (geometry + drawItem + bytes)
+
+  // ENC-1710 — set by Manifest::update() only (build() leaves the defaults).
+  //   repacked  — the whole mark was re-encoded and `result.bytes` is the WHOLE
+  //               buffer (also written to the store with setCpuData). Otherwise
+  //               only the tail was encoded: `result.bytes` is that tail and it is
+  //               already in the store at its offset (writeRange).
+  //   packedFromRow — the first row this update encoded (0 when repacked).
+  bool repacked{true};
+  std::size_t packedFromRow{0};
 };
 
 // ---------------------------------------------------------------------------
@@ -132,6 +141,35 @@ class Manifest {
   // are allocated densely from `firstId`.
   ManifestResult build(const BufferByteSource& src, Id firstId = 100000);
 
+  // ENC-1710 — the streaming per-frame step: build()'s result, at O(Δ).
+  //
+  // Re-folds the auto-domains exactly as build() does, then, per mark:
+  //   * if the store already holds this mark's bytes from a previous update(),
+  //     no scale the mark reads has changed its mapping (Scale::mappingKey), and
+  //     the table only grew — encode ONLY the new rows through
+  //     EncodePass::compileInto, which writeRange()s them at the buffer's tail
+  //     (a line mark also re-emits the one segment joining old to new);
+  //   * otherwise (first update, a scale's domain/range moved, the table shrank,
+  //     or an arc mark whose chord count is derived) — repack the whole mark and
+  //     setCpuData() it.
+  // Ids are allocated exactly as build() allocates them, so they are stable
+  // across calls and identical to build()'s. The bytes in `store` after any
+  // sequence of update() calls equal what one build() over the same columns
+  // produces (dc_enc1710_incremental_append proves it byte for byte).
+  //
+  // A changed mapping is the only thing that costs a full repack. Under an
+  // auto-domained scale that is every append that widens the domain
+  // (LIMITATIONS.md DC-L-1710); a literal-domain scale never repacks.
+  //
+  // `store` must be the one the previous update() wrote to, and nothing else
+  // may have edited these vertex buffers since; call resetIncremental() if
+  // something did (the next update() then repacks everything).
+  ManifestResult update(const BufferByteSource& src, CpuBufferStore& store,
+                        Id firstId = 100000);
+
+  // Forget what update() has packed: the next update() repacks every mark.
+  void resetIncremental() { packed_.clear(); }
+
   // ----- accessors (post-load / post-build) ---------------------------------
 
   const std::string& id() const { return model_.manifestId; }
@@ -171,11 +209,24 @@ class Manifest {
   const CompiledMark* compiledMark(const std::string& markId) const;
 
  private:
+  // ENC-1710: what update() last left in the store for one mark.
+  struct PackState {
+    Id vertexBufferId{0};
+    std::size_t rows{0};             // rows packed so far
+    std::vector<double> mappingKey;  // its scales' mapping when they were packed
+  };
+
+  ManifestResult checkBuildable() const;
+  void refoldScales(const BufferByteSource& src);
+  Encoding encodingOf(const ManifestModel::MarkEntry& md) const;
+  std::vector<double> mappingKeyOf(const ManifestModel::MarkEntry& md) const;
+
   // The parsed schema (control plane), filled by the instruction units.
   ManifestModel model_;
 
   EncodePass encodePass_;
   std::vector<CompiledMark> compiled_;
+  std::unordered_map<std::string, PackState> packed_;  // by mark id
 };
 
 }  // namespace dc

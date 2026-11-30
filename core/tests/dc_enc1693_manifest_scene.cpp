@@ -112,8 +112,17 @@ struct Host {
 };
 
 // The scene must hold exactly what the manifest compiled, byte for byte.
+// ENC-1710: the binding now encodes appends incrementally, so the last update's
+// `result.bytes` may be only a tail. The reference is therefore a FULL
+// Manifest::build of the same manifest over the binding's own columns — the
+// store must equal it byte for byte.
 bool sceneMatchesCompile(Host& h) {
-  const auto& marks = h.mb.manifest()->compiledMarks();
+  dc::Manifest ref;
+  if (!ref.load(h.mb.manifestJson()).ok()) return false;
+  if (!ref.build(h.mb.columnSource(), dc::ManifestSceneBinding::kIdBase + 16).ok())
+    return false;
+  const auto& marks = ref.compiledMarks();
+  if (marks.size() != h.mb.manifest()->compiledMarks().size()) return false;
   std::size_t drawable = 0;
   for (const auto& cm : marks)
     if (cm.result.geometry.vertexCount > 0) ++drawable;

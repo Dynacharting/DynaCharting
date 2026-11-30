@@ -693,6 +693,24 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1693_manifest_scene PRIVATE dc)
   add_test(NAME dc_enc1693_manifest_scene COMMAND dc_enc1693_manifest_scene)
 
+  # ENC-1710 — incremental append (manifest-view-plan SPEC §3 (d), D1/D2): an
+  # appended row is encoded through EncodePass::compileInto, O(Δ), and the store
+  # stays byte-identical to a full Manifest::build. The test measures the bytes an
+  # append touches on the render store's own pending-upload state, and carries a
+  # negative control proving that instrument sees a full repack. The bench prints
+  # per-append cost at N = 1e3/1e4/1e5 (ctest asserts only its byte counts;
+  # `dc_enc1710_append_bench --assert-flat` asserts the timing too).
+  add_executable(dc_enc1710_incremental_append
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1710_incremental_append.cpp"
+  )
+  target_link_libraries(dc_enc1710_incremental_append PRIVATE dc)
+  add_test(NAME dc_enc1710_incremental_append COMMAND dc_enc1710_incremental_append)
+  add_executable(dc_enc1710_append_bench
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1710_append_bench.cpp"
+  )
+  target_link_libraries(dc_enc1710_append_bench PRIVATE dc)
+  add_test(NAME dc_enc1710_append_bench COMMAND dc_enc1710_append_bench)
+
   # ENC-620a (Epic ENC-620) — Manifest LOAD-TIME VALIDATOR: the four §6.1 anti-
   # nonsense checks run WITHOUT data (ref resolution; column-set + dtype inference
   # via each transform's inferSchema; channel↔scale↔dtype↔pipeline/format matrix;

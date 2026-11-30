@@ -6,6 +6,7 @@
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Scene.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -174,14 +175,16 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   }
 
   // Accepted: the new manifest replaces the old one, with no rows yet. Over
-  // empty columns every mark has 0 vertices, so wire() creates nothing and
+  // empty columns every mark has 0 vertices, so sync() creates nothing and
   // cannot fail; the marks appear on the first ingest that gives them rows.
+  // The new manifest has packed nothing (ENC-1710), so that first ingest
+  // repacks every mark into the store.
   unwireMarks();
   manifest_ = std::move(next);
   json_ = jsonText;
   columns_.clear();
   rows_.clear();
-  return wire(*manifest_);
+  return sync(*manifest_);
 }
 
 // ===========================================================================
@@ -317,6 +320,9 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     // then fold the restored columns from row 0.
     auto fresh = std::make_unique<Manifest>();
     if (fresh->load(json_).ok()) manifest_ = std::move(fresh);
+    // The failed update may have written some marks' tails into the store;
+    // repack every mark from the restored columns (ENC-1710).
+    manifest_->resetIncremental();
     if (!rebuild().ok()) unwireMarks();
     return r;
   }
@@ -329,10 +335,10 @@ std::size_t ManifestSceneBinding::rowCount(const std::string& sourceId) const {
 }
 
 // ===========================================================================
-// rebuild + wire
+// rebuild + sync
 // ===========================================================================
-ManifestResult ManifestSceneBinding::rebuild() {
-  const BufferByteSource src{
+BufferByteSource ManifestSceneBinding::columnSource() const {
+  return BufferByteSource{
       [this](Id id) -> const std::uint8_t* {
         auto it = columns_.find(id);
         return (it == columns_.end() || it->second.empty()) ? nullptr
@@ -343,24 +349,35 @@ ManifestResult ManifestSceneBinding::rebuild() {
         return it == columns_.end() ? 0u
                                     : static_cast<std::uint32_t>(it->second.size());
       }};
-  ManifestResult r = manifest_->build(src, idBase_ + 16);
-  if (!r.ok()) return r;
-  unwireMarks();
-  return wire(*manifest_);
 }
 
-ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
-  std::string err;
-  bool haveLayer = false;
+// ENC-1710: Manifest::update() encodes only the appended rows straight into the
+// render store (or repacks a mark whose scale mapping moved); sync() then only
+// patches the scene's vertex counts. Ids are stable, so no scene object is
+// deleted and re-created on an append.
+ManifestResult ManifestSceneBinding::rebuild() {
+  ManifestResult r = manifest_->update(columnSource(), store_, idBase_ + 16);
+  if (!r.ok()) return r;
+  return sync(*manifest_);
+}
+
+ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
+  // A wired mark that has gone back to 0 vertices (only a rolled-back first
+  // ingest does that) cannot stay bound: start from a clean slate. The store
+  // bytes are dropped with it, so the manifest must repack whatever it re-wires.
   for (const CompiledMark& cm : m.compiledMarks()) {
-    if (cm.result.geometry.vertexCount > 0 && !haveLayer) {
-      // The pane/layer may have been deleted by the control path since load.
-      if (ManifestResult pl = ensurePaneLayer(); !pl.ok()) return pl;
-      haveLayer = true;
+    if (cm.result.geometry.vertexCount == 0 && wired_.count(cm.id)) {
+      unwireMarks();
+      manifest_->resetIncremental();
+      return rebuild();  // repacks every mark; the empty one is not re-wired
     }
+  }
+
+  std::string err;
+  for (const CompiledMark& cm : m.compiledMarks()) {
     // A mark with nothing to draw yet (no rows, or one row of a line) gets no
     // scene objects: bindDrawItem refuses a 0-vertex geometry, and an empty
-    // draw item would draw nothing anyway. It appears on the rebuild that gives
+    // draw item would draw nothing anyway. It appears on the update that gives
     // it vertices.
     if (cm.result.geometry.vertexCount == 0) continue;
     const Geometry& g = cm.result.geometry;
@@ -368,40 +385,66 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
     const Id bufId = g.vertexBufferId;
     const Id geoId = g.id;
     const Id diId = d.id;
-    const auto bytes = static_cast<std::uint32_t>(cm.result.bytes.size());
+    // The bytes are already in the render store: update() wrote them (a tail
+    // via writeRange, or a repack via setCpuData). They are compiled output,
+    // not ingest data, so the host's syncAllBuffers() (an ingest mirror) never
+    // overwrites them — the same rule setTextGeometry's glyph bytes follow.
+    const std::uint32_t bytes = store_.getCpuDataSize(bufId);
 
-    const bool ok =
-        command(R"({"cmd":"createBuffer","id":)" + std::to_string(bufId) +
-                    R"(,"byteLength":)" + std::to_string(bytes) + "}",
-                &err) &&
-        (buffers_.push_back(bufId), true) &&
-        command(R"({"cmd":"createGeometry","id":)" + std::to_string(geoId) +
-                    R"(,"vertexBufferId":)" + std::to_string(bufId) +
-                    R"(,"vertexCount":)" + std::to_string(g.vertexCount) +
-                    R"(,"format":")" + toString(g.format) + R"("})",
-                &err) &&
-        (geometries_.push_back(geoId), true) &&
-        command(R"({"cmd":"createDrawItem","id":)" + std::to_string(diId) +
-                    R"(,"layerId":)" + std::to_string(layerId()) + "}",
-                &err) &&
-        (drawItems_.push_back(diId), true) &&
-        command(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(diId) +
-                    R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
-                    std::to_string(geoId) + "}",
-                &err);
-    if (!ok) {
-      unwireMarks();
-      return fail(ManifestStatus::DuplicateId,
-                  "manifest mark '" + cm.id + "': cannot wire into the scene: " + err);
+    // The control path may have deleted any of our objects since the last
+    // ingest; a missing one is re-created rather than trusted from a flag.
+    const bool present = wired_.count(cm.id) && scene_.getDrawItem(diId) &&
+                         scene_.getGeometry(geoId) && scene_.getBuffer(bufId);
+    if (!present) {
+      if (wired_.count(cm.id)) {
+        // Partially deleted: drop what is left of this mark and re-create it.
+        command(R"({"cmd":"delete","id":)" + std::to_string(diId) + "}", nullptr);
+        command(R"({"cmd":"delete","id":)" + std::to_string(geoId) + "}", nullptr);
+        command(R"({"cmd":"delete","id":)" + std::to_string(bufId) + "}", nullptr);
+        auto drop = [](std::vector<Id>& v, Id id) {
+          v.erase(std::remove(v.begin(), v.end(), id), v.end());
+        };
+        drop(drawItems_, diId);
+        drop(geometries_, geoId);
+        drop(buffers_, bufId);
+        wired_.erase(cm.id);
+      }
+      if (ManifestResult pl = ensurePaneLayer(); !pl.ok()) return pl;
+      const bool ok =
+          command(R"({"cmd":"createBuffer","id":)" + std::to_string(bufId) +
+                      R"(,"byteLength":)" + std::to_string(bytes) + "}",
+                  &err) &&
+          (buffers_.push_back(bufId), true) &&
+          command(R"({"cmd":"createGeometry","id":)" + std::to_string(geoId) +
+                      R"(,"vertexBufferId":)" + std::to_string(bufId) +
+                      R"(,"vertexCount":)" + std::to_string(g.vertexCount) +
+                      R"(,"format":")" + toString(g.format) + R"("})",
+                  &err) &&
+          (geometries_.push_back(geoId), true) &&
+          command(R"({"cmd":"createDrawItem","id":)" + std::to_string(diId) +
+                      R"(,"layerId":)" + std::to_string(layerId()) + "}",
+                  &err) &&
+          (drawItems_.push_back(diId), true) &&
+          command(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(diId) +
+                      R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
+                      std::to_string(geoId) + "}",
+                  &err);
+      if (!ok) {
+        unwireMarks();
+        if (manifest_) manifest_->resetIncremental();
+        return fail(ManifestStatus::DuplicateId,
+                    "manifest mark '" + cm.id + "': cannot wire into the scene: " + err);
+      }
+      wired_.insert(cm.id);
+    } else {
+      // Already wired: an append changes only how much of the buffer is drawn.
+      if (Geometry* live = scene_.getGeometryMutable(geoId)) live->vertexCount = g.vertexCount;
+      if (Buffer* b = scene_.getBufferMutable(bufId)) b->byteLength = bytes;
     }
 
-    // Bytes go straight to the render store: they are compiled output, not
-    // ingest data, so the host's syncAllBuffers() (an ingest mirror) never
-    // overwrites them — the same rule setTextGeometry's glyph bytes follow.
-    store_.setCpuData(bufId, bytes ? cm.result.bytes.data() : nullptr, bytes);
-
     // The compiled style (color / colorUp / colorDown, and whatever else the
-    // encode resolved) — keep the scene's own binding fields.
+    // encode resolved) — keep the scene's own binding fields. Re-applied on
+    // every ingest, so the manifest owns its draw items' style.
     if (DrawItem* live = scene_.getDrawItemMutable(diId)) {
       DrawItem styled = d;
       styled.id = live->id;
@@ -429,6 +472,7 @@ void ManifestSceneBinding::unwireMarks() {
   drawItems_.clear();
   geometries_.clear();
   buffers_.clear();
+  wired_.clear();
 }
 
 void ManifestSceneBinding::clear() {
