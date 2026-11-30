@@ -26,6 +26,12 @@
 //     ticket that consumes them (axes, ENC-1696). source.columns@1 keeps its
 //     (uninterpreted) `role`, unchanged.
 // Adding either later is an additive param on this unit, not a new major.
+//
+// ENC-1721 (SPEC D13) — `consume`, REQUIRED with no default (D5 style): how
+// repeated records for one bucket (equal x) are consumed. `append` keeps every
+// record (ENC-1695's behaviour); `latestPerBucket` rewrites the held row in
+// place, last write wins. The rewrite itself is the host binding's
+// (ManifestSceneBinding::ingestFrame); LIMITATIONS.md DC-L-1721.
 #include "Builtins.hpp"
 
 #include <unordered_set>
