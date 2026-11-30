@@ -192,6 +192,22 @@ class Scale {
   const Domain& domain() const { return domain_; }
   const Range& range() const { return range_; }
 
+  // ENC-1710 — every input map() reads, flattened into `out` (appended). Two
+  // equal keys mean map() is the same function, so bytes already encoded through
+  // this scale are still valid and an append can encode only the new rows; a
+  // changed key means everything encoded through it must be repacked. The base
+  // covers the type, domain and range; a subclass whose map() reads more state
+  // (TimeScale's base epoch, an ordinal scale's codes and padding) MUST append
+  // it, or an incremental encode keeps stale bytes with nothing rejected.
+  virtual void mappingKey(std::vector<double>& out) const {
+    out.push_back(static_cast<double>(type()));
+    out.push_back(domain_.empty ? 1.0 : 0.0);
+    out.push_back(domain_.min);
+    out.push_back(domain_.max);
+    out.push_back(range_.r0);
+    out.push_back(range_.r1);
+  }
+
   void setDomain(const Domain& d) { domain_ = d; }
   void setDomain(double lo, double hi) {
     domain_.min = lo;
@@ -323,6 +339,13 @@ class TimeScale : public Scale {
   double baseEpochMs() const { return baseEpochMs_; }
   void setBaseEpochMs(double base) { baseEpochMs_ = base; }
 
+  // ENC-1710: Encoding rounds a timestamp through normalizedOffsetF32 against the
+  // base epoch before map(), so the base is part of the mapping.
+  void mappingKey(std::vector<double>& out) const override {
+    Scale::mappingKey(out);
+    out.push_back(baseEpochMs_);
+  }
+
   // The ONLY f32 surface: a timestamp normalized to a relative f32 offset (ms)
   // against the CPU base epoch. This is what a GPU transform consumes; it is
   // exactly representable for the spans a single view shows (no f32 epoch-ms cast
@@ -402,6 +425,17 @@ struct OrdinalDomain {
 class OrdinalScale : public Scale {
  public:
   const OrdinalDomain& ordinalDomain() const { return ordinal_; }
+
+  // ENC-1710: placement reads the code set and both paddings (a new category
+  // moves every band), so all of them are part of the mapping.
+  void mappingKey(std::vector<double>& out) const override {
+    Scale::mappingKey(out);
+    out.push_back(paddingInner_);
+    out.push_back(paddingOuter_);
+    out.push_back(effectiveInnerPadding());
+    out.push_back(static_cast<double>(ordinal_.codes.size()));
+    for (std::uint32_t c : ordinal_.codes) out.push_back(static_cast<double>(c));
+  }
 
   // Padding in [0,1] as a FRACTION of a step. paddingInner carves the gap BETWEEN
   // bands; paddingOuter the gap before the first / after the last. (D3 semantics.)

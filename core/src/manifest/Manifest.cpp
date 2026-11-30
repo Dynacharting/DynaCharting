@@ -442,12 +442,12 @@ const FitState* Manifest::fit(const std::string& scaleId) const {
 // ===========================================================================
 // build() — re-fold auto-domains + run the encode pass per mark (§6.1 #3 gate)
 // ===========================================================================
-ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
-  // 0) ENC-1709: transforms load (they are registered units, so the data-free
-  //    check and load agree), but build() does not run them — a transform output
-  //    has no bytes. Drawing from one, or auto-domaining over one, would render
-  //    an empty or stale frame with nothing rejected, so refuse it by name
-  //    instead (LIMITATIONS.md DC-L-1709).
+ManifestResult Manifest::checkBuildable() const {
+  // ENC-1709: transforms load (they are registered units, so the data-free
+  // check and load agree), but build() does not run them — a transform output
+  // has no bytes. Drawing from one, or auto-domaining over one, would render
+  // an empty or stale frame with nothing rejected, so refuse it by name
+  // instead (LIMITATIONS.md DC-L-1709).
   for (const auto& md : model_.marks) {
     const auto* s = model_.source(md.from);
     if (s && !s->producer.empty()) {
@@ -470,13 +470,18 @@ ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
       }
     }
   }
+  return {};
+}
 
-  // 1) Re-fold every auto-domained scale over its live column(s) (O(Δ)). The
-  //    scale's unit supplied the refold; build() knows no scale class.
+// Re-fold every auto-domained scale over its live column(s) (O(Δ)). The scale's
+// unit supplied the refold; build() knows no scale class.
+void Manifest::refoldScales(const BufferByteSource& src) {
   for (auto& sd : model_.scales) {
     if (sd.autodomain && sd.refold) sd.refold(model_.tables, src);
   }
+}
 
+<<<<<<< HEAD
   // 1a) ENC-1698: the view window (discovered space, follow pin, clamp), and the
   //     X reference the marks are encoded against. While the view is not in
   //     force the reference is the X scale's own domain (the pre-ENC-1698
@@ -521,26 +526,49 @@ ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
 
   // 1b) ENC-1697: run the fits (after the x scales folded — their domains are the
   //     default visible window). A fitted scale encodes against its reference.
+=======
+Encoding Manifest::encodingOf(const ManifestModel::MarkEntry& md) const {
+  Encoding enc;
+  for (const auto& cd : md.channels) {
+    if (cd.isConstant) {
+      enc.constant(cd.channel, cd.value);
+    } else {
+      const Scale* sc = nullptr;
+      if (!cd.scaleId.empty()) sc = model_.scaleEntry(cd.scaleId)->scale.get();
+      enc.set(cd.channel, ChannelBinding::fieldScaled(cd.field, sc));
+    }
+  }
+  if (md.color) enc.setColor(*md.color);
+  if (md.colorUp) enc.setColorUp(*md.colorUp);
+  if (md.colorDown) enc.setColorDown(*md.colorDown);
+  return enc;
+}
+
+// ENC-1710: the mapping of every scale the mark's channels read, in channel
+// order. Equal keys => every already-encoded byte of the mark is still valid.
+std::vector<double> Manifest::mappingKeyOf(const ManifestModel::MarkEntry& md) const {
+  std::vector<double> key;
+  for (const auto& cd : md.channels) {
+    if (cd.isConstant || cd.scaleId.empty()) continue;
+    const auto* e = model_.scaleEntry(cd.scaleId);
+    if (e && e->scale) e->scale->mappingKey(key);
+  }
+  return key;
+}
+
+ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
+  if (ManifestResult c = checkBuildable(); !c.ok()) return c;
+  refoldScales(src);
+  // ENC-1697: run the fits (after the x scales folded — their domains are the
+  // default visible window). A fitted scale encodes against its reference.
+>>>>>>> origin/main
   runFits(src);
 
-  // 2) Run the encode pass per mark, allocating ids densely off firstId.
+  // Run the encode pass per mark, allocating ids densely off firstId.
   compiled_.clear();
   Id nextId = firstId;
   for (auto& md : model_.marks) {
-    Encoding enc;
-    for (const auto& cd : md.channels) {
-      if (cd.isConstant) {
-        enc.constant(cd.channel, cd.value);
-      } else {
-        const Scale* sc = nullptr;
-        if (!cd.scaleId.empty()) sc = model_.scaleEntry(cd.scaleId)->scale.get();
-        enc.set(cd.channel, ChannelBinding::fieldScaled(cd.field, sc));
-      }
-    }
-    if (md.color) enc.setColor(*md.color);
-    if (md.colorUp) enc.setColorUp(*md.colorUp);
-    if (md.colorDown) enc.setColorDown(*md.colorDown);
-
+    const Encoding enc = encodingOf(md);
     const Id geoId = nextId++;
     const Id diId = nextId++;
     const Id vbId = nextId++;
@@ -562,6 +590,83 @@ ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
     cm.lineStyle = md.lineStyle;
     cm.pipeline = md.pipeline;
     cm.result = std::move(res);
+    compiled_.push_back(std::move(cm));
+  }
+
+  return ManifestResult{};
+}
+
+// ===========================================================================
+// update() — ENC-1710: build()'s output at O(Δ) per append
+// ===========================================================================
+ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& store,
+                                Id firstId) {
+  if (ManifestResult c = checkBuildable(); !c.ok()) return c;
+  refoldScales(src);
+  // ENC-1697: exactly as build(). A fitted scale's domain is its sticky
+  // reference, so its mappingKey moves — and its marks repack — only when the
+  // fit re-anchors (kFitMaxRatio); an ordinary fit change is a transform.
+  runFits(src);
+
+  compiled_.clear();
+  Id nextId = firstId;
+  for (auto& md : model_.marks) {
+    const Encoding enc = encodingOf(md);
+    const Id geoId = nextId++;
+    const Id diId = nextId++;
+    const Id vbId = nextId++;
+
+    std::vector<double> key = mappingKeyOf(md);
+    const std::size_t rows = model_.tables.rowCount(md.tableId, src);
+
+    // Encode only the tail when everything already in the store is still what a
+    // full compile would write there. An arc's derived chord count can move the
+    // stride of every packed row, so an arc always repacks (EncodePass.hpp).
+    auto it = packed_.find(md.id);
+    const bool incremental = it != packed_.end() &&
+                             it->second.vertexBufferId == vbId &&
+                             it->second.mappingKey == key &&
+                             rows >= it->second.rows && md.mark != Mark::Arc;
+    const std::size_t fromRow = incremental ? it->second.rows : 0;
+
+    // A failed update leaves this mark's store bytes unknown: forget them first,
+    // so whatever happens next repacks it.
+    const bool hadPacked = it != packed_.end();
+    if (hadPacked) packed_.erase(it);
+
+    EncodeResult res =
+        incremental
+            ? encodePass_.compileInto(md.mark, enc, model_.tables, md.tableId, src,
+                                      store, geoId, diId, vbId, fromRow, nullptr,
+                                      md.lineStyle)
+            : encodePass_.compile(md.mark, enc, model_.tables, md.tableId, src,
+                                  geoId, diId, vbId, nullptr, md.lineStyle);
+    if (!res.ok) {
+      return fail(ManifestStatus::EncodeRejected,
+                  "mark '" + md.id + "' (" + md.pipeline + "): encode rejected: " +
+                      std::string(toString(res.error)) + " — " + res.message);
+    }
+    // A mark never packed before that still has no bytes writes nothing: the
+    // store id is not ours to clear until we have put something in it (a host
+    // may hold a control-path buffer there — ManifestSceneBinding refuses that
+    // only for a mark about to be wired).
+    const bool ownsStore = incremental || hadPacked || !res.bytes.empty();
+    if (!incremental && ownsStore) {
+      store.setCpuData(vbId, res.bytes.empty() ? nullptr : res.bytes.data(),
+                       static_cast<std::uint32_t>(res.bytes.size()));
+    }
+    res.drawItem.pipeline = md.pipeline;
+    // Only a mark whose bytes are in the store can append onto them next time.
+    if (ownsStore) packed_[md.id] = PackState{vbId, rows, std::move(key)};
+
+    CompiledMark cm;
+    cm.id = md.id;
+    cm.mark = md.mark;
+    cm.lineStyle = md.lineStyle;
+    cm.pipeline = md.pipeline;
+    cm.result = std::move(res);
+    cm.repacked = !incremental;
+    cm.packedFromRow = fromRow;
     compiled_.push_back(std::move(cm));
   }
 
