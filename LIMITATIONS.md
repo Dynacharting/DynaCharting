@@ -179,10 +179,13 @@ block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build
 added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
 taking the pair to **209/261** with the gap UNCHANGED at **52**; default `ctest` 209/209 green.
 The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No Dawn build was made.
-**Restamped** on the ENC-1698 branch (merged with `main` at `44bb322`), 2026-11-30 — ENC-1698
-added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **210/262** with
-the gap UNCHANGED at **52**; default `ctest` 210/210 green. The `DC_HAS_DAWN` block holds exactly
-52 `add_test(` (block at `2116-2767`). No Dawn build was made.
+**Restamped** on the ENC-1695 branch (base `44bb322`), 2026-11-30 — ENC-1695 added one
+default-build test (`dc_enc1695_source_stream`), taking the pair to **210/262** with the gap
+UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
+**Restamped** on the ENC-1698 branch (merged with `main` at `95b6213`), 2026-11-30 — ENC-1698
+added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **211/263** with
+the gap UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block holds exactly
+52 `add_test(` (block at `2127-2777`). No Dawn build was made.
 
 ---
 
@@ -1834,6 +1837,48 @@ owner, since `CpuBufferStore` is shared with the recipe path. (3): None.
 
 ---
 
+## DC-L-1695 — A stream source stores `x` as the raw bar ordinal, appends every record, and ignores the header offset 🟡
+
+**Claim.** ENC-1695 added `source.stream@1`, `registerStreamSchema(json)` and `ingestFrame(bytes)`.
+A manifest names a logical stream and the fields it uses. A treaty `StreamSchema` binds the stream's
+`bufferId` to that name, and each record `[x][f0..fn-1]` is de-interleaved into the source's
+columns. Frames on an unregistered bufferId are counted and dropped. The view equals the same data
+ingested columnar (`dc_enc1695_source_stream`, and validate-node.mjs §3d on the shipped module).
+The wasm grew 5,855,478 → 6,062,962 B (+207,484). It has four limits:
+
+1. **`x` is the f32 bar ordinal as sent, not a time.** The schema's `timeBasis` is parsed and
+   kept (`streamSchema(id)->baseMs/periodMs`), but nothing turns `x` into epoch-ms. So a stream
+   source's `x` column is `f32`, and a `scale.time@1` cannot bind it; use `scale.linear@1` over
+   the ordinal. Applying the basis is for whichever ticket needs a time axis (ENC-1696).
+2. **Every record is appended.** A krn `Pack` tree can emit up to four records per bucket
+   (SPEC D13), and each one becomes its own row, so a bucket can draw more than once. Op 2
+   (`updateRange`) is refused by name. The consume rule (`latestPerBucket` / `append`) is
+   ENC-1721.
+3. **The header's offset is not interpreted.** As with `applyDataBatch`'s APPEND, the record is
+   appended at the end whatever offset it carries. A replay that overlaps records already
+   ingested (for example after a reconnect) therefore duplicates them.
+4. **A refused schema is not kept.** If the loaded manifest uses a field a schema lacks,
+   `registerStreamSchema` fails and nothing is registered. A later manifest that would fit does
+   not see the schema, so the producer must re-send it (the dataplane replays schemas to a joiner,
+   SPEC D12 R4).
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1695_source_stream && ./build/core/dc_enc1695_source_stream | tail -1   # ALL PASS
+grep -n "timeBasis\|baseMs" core/src/manifest/ManifestSceneBinding.cpp            # (1): no hit, so the basis is never applied
+grep -n "updateRange" core/src/manifest/ManifestSceneBinding.cpp                  # (2): the refusal
+```
+
+**Working around it.** (1): use a linear X over the ordinal. (2): request `onBucketClose` from
+krn (ENC-1720) so there is one record per bucket. (3): reload the manifest before a full replay.
+(4): re-send the schema after a manifest change.
+
+**Ticket.** (1): ENC-1696. (2): ENC-1721 (consume rule), ENC-1720 (emit policy). (3) and (4): None.
+
+**Verified at** the ENC-1695 branch (base `44bb322`), 2026-11-30, using the re-check above.
+
+---
+
 ## DC-L-1697 — A fit moves a whole mark through one transform, and f32 storage limits deep zoom 🟡
 
 **Claim.** ENC-1697 added the `fit` section (SPEC `specs/2026-11-30-manifest-view-plan` D5,
@@ -1899,7 +1944,7 @@ re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
 
 ---
 
-## DC-L-1698 — The view window pans only over discovered space, needs ONE X scale, and nothing in the browser can make a source live yet 🟡
+## DC-L-1698 — The view window pans only over discovered space, needs ONE X scale, and liveness is known only once a schema arrives 🟡
 
 **Claim.** ENC-1698 added the `follow` section — `follow.live@1` and `follow.holdOnPan@1`
 (SPEC `specs/2026-11-30-manifest-view-plan` D5, D10, §5 Q8) — and a view X window on
@@ -1908,11 +1953,15 @@ to the newest row and `setViewportInput` pans / zooms / resets. Over discovered 
 change writes the x half of the manifest's transforms and no vertex byte (the marks encode against
 a sticky X reference, as a fit does). What it does not do:
 
-1. **The "live source needs follow.*" rule exists, and no shipped unit can trigger it.** A
-   source is live when `ManifestModel::Source::live` is set, and only the unit that binds a source
-   to a stream schema sets it (`source.stream@1` / `registerStreamSchema`, ENC-1695). Until then
-   `source.columns@1` never claims liveness, so in the browser no manifest is refused for lacking
-   `follow.*`; the refusal is proven natively with a test-only live unit (section B).
+1. **Liveness is the stream SCHEMA's, so "a live stream needs follow.*" is checked when schema
+   and manifest meet, not by `ManifestValidator`.** A `source.stream@1` source is live when the
+   `StreamSchema` bound to its stream says `live` (ENC-1695). `ManifestSceneBinding` refuses the
+   pair, naming `follow.*`, whichever arrives second (`loadManifest` or `registerStreamSchema`,
+   test section M and validate-node §3e). A data-free validation cannot know it: a manifest that
+   will draw a live stream validates without a follow policy until its schema is registered. The
+   load-time rule over `ManifestModel::Source::live` (which a transform inherits from its input)
+   is the seam for a source unit that knows liveness at load; no shipped unit sets it today, so it
+   is proven with a test-only unit (sections B and L4). `source.columns@1` makes no liveness claim.
 2. **Every mark must place x through ONE continuous X scale.** One transform moves a whole mark,
    so a constant x or a second X scale would be moved to the wrong place. With a follow policy
    that is a load error; without one, the manifest loads and `setViewportInput` is refused —
@@ -1933,29 +1982,32 @@ a sticky X reference, as a fit does). What it does not do:
    plot box's right edge (scissored). There is no right padding instruction.
 6. **The camera is not persisted** (D5: it stays client-side). It survives an ingest (including a
    rolled-back one) and is reset by `loadManifest`. Y is the fit's: `setViewportInput` moves X only.
-7. **Size: +87,949 B of `.wasm`** (5,855,478 → 5,943,427, measured on the merge with ENC-1710), four
-   new Embind methods (33 in all: `setViewportInput`, `viewportState`, and the render-store
+7. **Size: +90,655 B of `.wasm`** (6,062,962 → 6,153,617, measured on the merge with ENC-1695), four
+   new Embind methods (35 in all: `setViewportInput`, `viewportState`, and the render-store
    readers `getRenderBufferBytes` / `renderBufferVersion`, without which "a pan does not
    re-encode" could not be checked against the shipped module, since `getBufferBytes` reads the
-   ingest store). 74 of 186 `libdc.a` members are extracted; the three new ones are the follow files.
+   ingest store — validate-node §3d's stream-vs-columnar byte comparison had been comparing two
+   empty arrays through it, and now reads the render store). 76 of 188 `libdc.a` members are
+   extracted; the three new ones are the follow files.
 
 **Re-check.**
 ```bash
 cmake --build build --target dc_enc1698_follow_viewport
-./build/core/dc_enc1698_follow_viewport | tail -1            # -> 63 passed, 0 failed
+./build/core/dc_enc1698_follow_viewport | tail -1            # -> 69 passed, 0 failed
 ./build/core/dc_enc1698_follow_viewport | grep 'DC-L-1698'   # (2): both refusals
-node packages/dc-wasm/scripts/validate-node.mjs | grep -A30 'ENC-1698' | grep -c PASS   # -> 28
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm         # 5943427 at ENC-1698
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A40 'ENC-1698' | grep -c PASS   # -> 37
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm         # 6153617 at ENC-1698
 ```
 
-**Working around it.** (1) none needed until a live stream exists; ENC-1695's acceptance should
-carry the browser half. (2) one X scale per pane: split marks on another X scale into their own
-manifest. (5) declare the X domain a bar wider than the window you want.
+**Working around it.** (1) register a stream's schema before validating a manifest that draws
+it, or give every manifest that draws a `source.stream@1` a follow policy. (2) one X scale per
+pane: split marks on another X scale into their own manifest. (5) declare the X domain a bar
+wider than the window you want.
 
-**Ticket.** ENC-1695 for (1); ENC-1717/ENC-1718 for (3). None for (2), (4), (5), (6), (7).
+**Ticket.** ENC-1717/ENC-1718 for (3). None for (1), (2), (4), (5), (6), (7).
 
-**Verified at** the ENC-1698 branch merged with `44bb322` (ENC-1710), 2026-11-30 — the re-check
-above: 63/63, the Node section PASS, 5,943,427 B.
+**Verified at** the ENC-1698 branch merged with `95b6213` (ENC-1695), 2026-11-30 — the re-check
+above: 69/69, the Node section PASS, 6,153,617 B.
 
 ---
 
@@ -2129,6 +2181,11 @@ DC-L-1112), or raise the constant as a decision on its own ticket.
 
 ## DC-L-1112 — The browser wasm contains 66 of the core's 178 translation units, and 16 whole subsystems are not in it at all 🔴
 
+> **Restamped by ENC-1695 (2026-11-30):** `registerStreamSchema` and `ingestFrame` bring the
+> surface to **31 methods**, and the census to **73 of 185** members extracted
+> (`wasm-census.sh dc::parseStreamSchema ManifestSceneBinding::ingestFrame` gives PRESENT / PRESENT).
+> The zero-code subsystem list is unchanged.
+>
 > **Restamped by ENC-1693 (2026-11-30): the manifest layer is now IN the module.**
 > `manifestCatalogue` / `loadManifest` / `ingestColumns` (29 methods now, the 26 below plus those
 > three) reach `manifest/`, `manifest/instructions/`, `encode/`, `data/`, `scale/` and
