@@ -90,6 +90,7 @@ struct ParamSpec {
   std::string name;
   unsigned types{0};  // bitmask of ParamType
   bool required{false};
+  bool nonEmpty{false};  // a string value must not be "" (ids)
   std::string doc;
 
   // String values: when non-empty, a string value must be one of these.
