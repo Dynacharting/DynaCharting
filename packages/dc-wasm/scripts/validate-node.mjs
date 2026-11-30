@@ -441,8 +441,11 @@ assert(lBuf2?.byteLength === (N + 3) * 24, `ENC-1710: candle buffer grew to ${(N
 
 // ENC-1710 review: in THIS host a control-path delete of a buffer empties its
 // render-store bytes (the ENC-1680 hook). Deleting the manifest pane, then
-// appending, must rebuild the marks with their full bytes — bf4deff left the
-// re-created candle buffer at 0 bytes here while the native test passed.
+// appending, must rebuild the marks whole. A SMOKE check only: the scene
+// document's byteLength is what the binding reports, and node cannot read the
+// render store, so this passed even on bf4deff, whose store was empty here. The
+// discriminating test is native: dc_enc1710_incremental_append (7), on a host
+// wired with the same hook, fails 10 checks against bf4deff's binding.
 const MANIFEST_PANE = MANIFEST_BASE + 1;
 assert(host.applyControl(JSON.stringify({ cmd: "delete", id: MANIFEST_PANE })).ok, "ENC-1710: control path deletes the manifest pane");
 assert(host.ingestColumns("ohlc", { t: [t0 + 60000 * (N + 3)], open: [100], high: [102], low: [99], close: [101] }).ok, "ENC-1710: append after the pane delete ok");

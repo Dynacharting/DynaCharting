@@ -1771,7 +1771,10 @@ the port: both anchor PASS lines print, two `TransformNotExecuted` returns in `b
 
 **Claim.** ENC-1710 made a manifest append encode only the new rows: `Manifest::update` runs
 `EncodePass::compileInto` from the last packed row, writing the tail into the render store at its
-offset, and `ManifestSceneBinding` patches the scene in place. Appending k rows touches exactly
+offset, and `ManifestSceneBinding` patches the scene in place. Before writing a byte the binding
+checks its scene objects are intact and its store bytes unedited (store version); a control-path
+delete, re-bind or write on one of them makes the next ingest repack, and a squatter on a
+reserved id is refused before anything is written. Appending k rows touches exactly
 k records per mark in the store's pending upload (dc_enc1710_incremental_append), the store is
 byte-identical to one full `Manifest::build`, and a one-row append costs ~3–8 µs at N = 1e3…1e5
 against ~0.37–25.6 ms for the full build it replaced (dc_enc1710_append_bench, this box). Two
@@ -1845,7 +1848,7 @@ loads, ingests and becomes draw items in the scene `render()` walks — with fiv
    fail by name rather than draw into it; an `applyDataBatch` aimed at one of the manifest's
    vertex buffer ids is not guarded.
 5. **Size: +2,403,842 B of `.wasm`** (3,034,126 → 5,437,968, +79%; `.js` +5,954 B; ENC-1710 then
-   added +65,750 B, → 5,503,718, for `Manifest::update` + `compileInto`), not the
+   added +92,478 B, → 5,530,446, for `Manifest::update` + `compileInto` + the binding's reconcile), not the
    +125,046 B EncodePass floor DC-L-1112 measured. The census says why: 48 more `libdc.a` members
    (16 → 64) and 8,037 more functions (8,935 → 16,972). `InstructionRegistry::global()` registers
    every built-in unit, and since ENC-1709 that includes the eleven `transform.*@1` units, which
@@ -1866,7 +1869,7 @@ cmake --build build --target dc_enc1693_manifest_scene && ./build/core/dc_enc169
 #  -> ENC-1693 PASS (scene == compile output byte for byte; every refusal named; D7 pane survives)
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/\[manifest\]/,/\[surface\]/p'
 #  -> manifestCatalogue() === committed catalogue.json; +2 draw items; candle 20 -> 21 instances
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5503718 (5437968 before ENC-1710)
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5530446 (5437968 before ENC-1710)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh \
   dc::Manifest::load dc::EncodePass::compile dc::catalogueJson dc::ManifestSceneBinding::ingestColumns
 #  -> all PRESENT, exit 0
@@ -1881,7 +1884,7 @@ units would be a second vocabulary, which D8 forbids).
 
 **Verified at** the ENC-1693 branch (base `2316a52`), 2026-11-30 — the re-check above: native
 test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT. **Restamped by ENC-1710**
-(base `9ab52f3`), 2026-11-30: native test PASS, node block PASS, 5,503,718 B, the four symbols PRESENT.
+(base `9ab52f3`), 2026-11-30: native test PASS, node block PASS, 5,530,446 B, the four symbols PRESENT.
 
 ---
 
