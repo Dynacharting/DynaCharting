@@ -45,6 +45,9 @@ void registerFitVisibleXV1(InstructionRegistry& r);     // fit.visibleX@1
 void registerFitLifetimeV1(InstructionRegistry& r);     // fit.lifetime@1
 void registerFitFixedV1(InstructionRegistry& r);        // fit.fixed@1
 void registerFitIncludeZeroV1(InstructionRegistry& r);  // fit.includeZero@1 (modifier)
+// ----- follow (ENC-1698) -----
+void registerFollowLiveV1(InstructionRegistry& r);       // follow.live@1
+void registerFollowHoldOnPanV1(InstructionRegistry& r);  // follow.holdOnPan@1
 
 // Register a built-in unit; a failure is a programming error and aborts.
 void mustAdd(InstructionRegistry& r, InstructionDef def);
