@@ -26,10 +26,14 @@
 // of the marks that scale places, and written from Manifest::fits(). A view
 // change over discovered data (setVisibleXWindow) rewrites only those.
 //
-// REBUILD MODEL (deliberately the simple one): every successful ingest re-runs
-// Manifest::build over the whole table and REPLACES the manifest's draw items,
-// geometries and vertex buffers. That is O(rows) per ingest; O(Δ) append through
-// EncodePass::compileInto is ENC-1710.
+// APPEND MODEL (ENC-1710): every successful ingest runs Manifest::update, which
+// encodes ONLY the appended rows through EncodePass::compileInto, straight into
+// the render store at the buffer's tail, and the scene objects are patched in
+// place (vertex count, byte length, style) — never deleted and re-created, so
+// their ids are stable for the life of the manifest. A mark is repacked whole
+// only when a scale it reads changed its mapping (an auto-domain that widened —
+// LIMITATIONS.md DC-L-1710). Either way the store holds exactly what one full
+// Manifest::build over the same columns produces.
 //
 // FAILURE MODEL: a call that fails changes nothing that was visible. A rejected
 // load keeps the previous view; a rejected ingest appends no bytes. Every error
@@ -44,6 +48,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace dc {
@@ -96,9 +101,10 @@ class ManifestSceneBinding {
   // Values are checked against the column dtype before any byte is appended:
   // f32 must be finite and in float range; i32 / timestamp must be integral and
   // in range; `cat` and `list` columns are refused (no dictionary / offsets
-  // path yet — LIMITATIONS.md DC-L-1693). Then the view is rebuilt and the
-  // scene objects replaced — so the manifest owns its draw items' style: a
-  // control-path edit to one is overwritten by the next ingest.
+  // path yet — LIMITATIONS.md DC-L-1693). Then the new rows are encoded
+  // (O(Δ), ENC-1710) and the scene objects updated in place — and the manifest
+  // owns its draw items' style: a control-path edit to one is overwritten by
+  // the next ingest.
   //
   // Both load() and ingestColumns() refuse while a beginFrame transaction is
   // open: they edit the active scene and must not join the caller's frame.
@@ -152,16 +158,30 @@ class ManifestSceneBinding {
   Id transformId() const { return idBase_ + 3; }
   const std::vector<Id>& drawItemIds() const { return drawItems_; }
 
+  // ENC-1710: the column bytes this binding holds, as the byte source the
+  // manifest compiles from. A test builds a reference Manifest over it to prove
+  // the incremental store bytes equal a full rebuild.
+  BufferByteSource columnSource() const;
+  // The loaded manifest's text (empty before a successful load).
+  const std::string& manifestJson() const { return json_; }
+
  private:
   struct Rows {
     std::size_t count{0};
   };
 
+  struct MarkIds {
+    Id geometry{0};
+    Id drawItem{0};
+    Id buffer{0};
+  };
+  MarkIds markIds(std::size_t markIndex) const;
+
   ManifestResult rebuild();
+  ManifestResult reconcile();
+  ManifestResult sync(const Manifest& m);
   ManifestResult refitOnly();
   ManifestResult applyFitTransforms();
-  BufferByteSource byteSource() const;
-  ManifestResult wire(const Manifest& m);
   ManifestResult ensurePaneLayer();
   ManifestResult ensureTransform();
   ManifestResult applyLayout(const Manifest& m);
@@ -191,6 +211,12 @@ class ManifestSceneBinding {
   std::vector<Id> drawItems_;
   std::vector<Id> geometries_;
   std::vector<Id> buffers_;
+  std::unordered_set<std::string> wired_;  // mark ids with scene objects
+  // ENC-1710: each wired vertex buffer's render-store version as sync() left it.
+  // A different version at the next ingest means someone else edited the bytes
+  // an incremental append would build on (reconcile()).
+  std::unordered_map<Id, std::uint64_t> storeVersion_;
+  bool refusedBeforeWrite_{false};  // the last rebuild() stopped in reconcile()
   std::vector<std::pair<std::string, Id>> transforms_;  // ENC-1697: scale -> id
   bool hasXWindow_{false};
   double xWindow0_{0.0};

@@ -431,6 +431,55 @@ assert(host.bufferCount() >= controlBuffers, "control-path buffers still present
 assert(bytesEqual(readBuffer(10), controlBytes10), "control-path buffer 10 bytes unchanged");
 assert(mdoc2.drawItems["3"]?.pipeline === "triSolid@1", "control-path drawItem 3 unchanged");
 
+// ENC-1710: on literal-domain scales an append is a pure tail encode in the
+// SHIPPED module too — the same draw item, geometry and buffer ids, the buffer
+// growing by exactly one candle6 record (24B) and one line2d segment (16B).
+// (The byte-for-byte equality with a full build is dc_enc1710_incremental_append;
+// getBufferBytes reads the ingest store and cannot see compiled bytes.)
+const literal = structuredClone(candleManifest);
+literal.id = "enc1710-literal";
+literal.scales = [
+  { id: "xt", type: "time", domain: [t0, t0 + 60000 * 1000], range: "width" },
+  { id: "yp", type: "linear", range: "height" },
+];
+// ENC-1697: Y is fitted (mandatory); fit.fixed@1 never moves its reference.
+literal.fit = [{ type: "fit.fixed@1", scale: "yp", min: 0, max: 200 }];
+assert(host.loadManifest(JSON.stringify(literal)).ok, "ENC-1710: literal-domain manifest loads");
+assert(host.ingestColumns("ohlc", cols).ok, `ENC-1710: ingest ${N} rows`);
+const ldoc1 = JSON.parse(host.getSceneDocument(false));
+const lItems1 = Object.keys(ldoc1.drawItems ?? {}).filter((id) => Number(id) >= MANIFEST_BASE).sort();
+const lCandle = Object.entries(ldoc1.drawItems).find(([id, d]) => Number(id) >= MANIFEST_BASE && d.pipeline === "instancedCandle@1")?.[1];
+const lGeo1 = lCandle && ldoc1.geometries[String(lCandle.geometryId)];
+const lBuf1 = lGeo1 && ldoc1.buffers[String(lGeo1.vertexBufferId)];
+assert(lBuf1?.byteLength === N * 24, `ENC-1710: candle buffer is ${N} x 24B (got ${lBuf1?.byteLength})`);
+for (let a = 0; a < 3; a++) {
+  const r = host.ingestColumns("ohlc", { t: [t0 + 60000 * (N + a)], open: [100], high: [102], low: [99], close: [101] });
+  assert(r.ok, `ENC-1710: append ${a + 1} ok`);
+}
+const ldoc2 = JSON.parse(host.getSceneDocument(false));
+const lItems2 = Object.keys(ldoc2.drawItems ?? {}).filter((id) => Number(id) >= MANIFEST_BASE).sort();
+const lGeo2 = ldoc2.geometries[String(lCandle?.geometryId)];
+const lBuf2 = lGeo2 && ldoc2.buffers[String(lGeo2.vertexBufferId)];
+assert(JSON.stringify(lItems2) === JSON.stringify(lItems1), "ENC-1710: same manifest draw item ids after 3 appends");
+assert(lGeo2?.vertexBufferId === lGeo1?.vertexBufferId && lGeo2?.vertexCount === N + 3, `ENC-1710: same candle geometry + buffer, ${N + 3} instances (got ${lGeo2?.vertexCount})`);
+assert(lBuf2?.byteLength === (N + 3) * 24, `ENC-1710: candle buffer grew to ${(N + 3) * 24}B (got ${lBuf2?.byteLength})`);
+
+// ENC-1710 review: in THIS host a control-path delete of a buffer empties its
+// render-store bytes (the ENC-1680 hook). Deleting the manifest pane, then
+// appending, must rebuild the marks whole. A SMOKE check only: the scene
+// document's byteLength is what the binding reports, and node cannot read the
+// render store, so this passed even on bf4deff, whose store was empty here. The
+// discriminating test is native: dc_enc1710_incremental_append (7), on a host
+// wired with the same hook, fails 10 checks against bf4deff's binding.
+const MANIFEST_PANE = MANIFEST_BASE + 1;
+assert(host.applyControl(JSON.stringify({ cmd: "delete", id: MANIFEST_PANE })).ok, "ENC-1710: control path deletes the manifest pane");
+assert(host.ingestColumns("ohlc", { t: [t0 + 60000 * (N + 3)], open: [100], high: [102], low: [99], close: [101] }).ok, "ENC-1710: append after the pane delete ok");
+const ldoc3 = JSON.parse(host.getSceneDocument(false));
+const lGeo3 = ldoc3.geometries[String(lCandle?.geometryId)];
+const lBuf3 = lGeo3 && ldoc3.buffers[String(lGeo3.vertexBufferId)];
+assert(ldoc3.panes?.[String(MANIFEST_PANE)] !== undefined, "ENC-1710: manifest pane re-created");
+assert(lGeo3?.vertexCount === N + 4 && lBuf3?.byteLength === (N + 4) * 24, `ENC-1710: candle rebuilt whole after the pane delete: ${N + 4} instances, ${(N + 4) * 24}B (got ${lGeo3?.vertexCount}, ${lBuf3?.byteLength}B)`);
+
 // ---------------------------------------------------------------------------
 // 3d. layout.pane@1 — ENC-1711 (manifest-view-plan SPEC §3 (e), D6). The unit is
 //     in the shipped module's catalogue, a manifest declaring it loads, every

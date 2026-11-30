@@ -175,6 +175,10 @@ and still holds exactly 52 `add_test(`. No Dawn build was made.
 default-build tests (`dc_enc1697_fit_policies`, `dc_enc1697_fit_precision`), taking the pair to
 **207/259** with the gap UNCHANGED at **52**; default `ctest` 207/207 green. The `DC_HAS_DAWN`
 block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build was made.
+**Restamped** on the ENC-1710 branch (merged with `main` at `316c585`), 2026-11-30 — ENC-1710
+added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
+taking the pair to **209/261** with the gap UNCHANGED at **52**; default `ctest` 209/209 green.
+The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No Dawn build was made.
 
 ---
 
@@ -1771,6 +1775,61 @@ the port: both anchor PASS lines print, two `TransformNotExecuted` returns in `b
 
 ---
 
+## DC-L-1710 — An append is O(Δ) to encode, but a widening auto-domain repacks the mark, and the device upload is still the whole buffer 🟡
+
+**Claim.** ENC-1710 made a manifest append encode only the new rows: `Manifest::update` runs
+`EncodePass::compileInto` from the last packed row, writing the tail into the render store at its
+offset, and `ManifestSceneBinding` patches the scene in place. Before writing a byte the binding
+checks its scene objects are intact and its store bytes unedited (store version); a control-path
+delete, re-bind or write on one of them makes the next ingest repack, and a squatter on a
+reserved id is refused before anything is written. Appending k rows touches exactly
+k records per mark in the store's pending upload (dc_enc1710_incremental_append), the store is
+byte-identical to one full `Manifest::build`, and a one-row append costs ~3–8 µs at N = 1e3…1e5
+against ~0.37–25.6 ms for the full build it replaced (dc_enc1710_append_bench, this box). Two
+things are still O(rows) per append:
+
+1. **A mark is repacked whole whenever a scale it reads changes its mapping.** Bytes are baked
+   through `scale->map()`, so a moved domain invalidates every packed row. `update()` compares
+   each mark's `Scale::mappingKey` (domain, range, and whatever else `map()` reads) with the
+   key it packed under, and repacks on any difference. Under an **auto-domained** scale
+   (`domainFrom`) that is every append that widens the domain — for a time X, every append. A
+   literal `domain` never repacks, and neither does a **fitted** Y scale (ENC-1697) between
+   re-anchors: it encodes against a sticky reference domain and the fit is a transform, so it
+   repacks only when the fit drifts past `kFitMaxRatio` (DC-L-1697 (3)). That is SPEC D10's
+   intent; an auto-domained **X** is still the common repack today.
+2. **The device upload is the whole buffer on every growing append.** `CpuBufferStore`
+   records `gpuCapacity` as the exact CPU size after a full upload, and `needsFull()` forces a
+   full re-upload whenever the CPU buffer is larger — which an append always makes it. So the
+   CPU encode is O(Δ) and the dirty range is k records, but `uploadDirty()` pushes all N
+   records (4,015,984 B at N = 1e5 in the bench). Fixing it means geometric device-capacity
+   growth in the shared upload path, which the recipe path also uses (D7), so it is not done here.
+3. **A control-path write into a manifest vertex buffer blocks that mark until a reload.** The
+   binding cannot tell "our buffer, edited" from "the control path deleted ours and created its
+   own on the id", and it will not destroy bytes it did not write. So once anyone else changes
+   the bytes under a manifest vertex buffer (an `applyDataBatch` or `bufferKeepLast` aimed at a
+   reserved id, a re-created buffer), every ingest that needs that mark is refused, naming the
+   id, and nothing is written. Other marks stay on screen. `loadManifest` again recovers.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1710_incremental_append dc_enc1710_append_bench
+./build/core/dc_enc1710_incremental_append | tail -1          # ENC-1710 OK (incl. the auto-y repack cases)
+./build/core/dc_enc1710_append_bench | sed -n 2,5p
+#  -> bytes/append 40 at every N; device upload B = the whole buffer (55984 / 415984 / 4015984)
+```
+
+**Working around it.** (1): fit Y with a `fit.*` policy (no repack until a re-anchor) and
+give X a literal `domain` wide enough for the session, until `follow.*`/pan (ENC-1698) moves X by
+transform too. (2): none on this path. (3): do not
+address the manifest's reserved id range (`0x70000000`+) from the control path; reload to recover.
+
+**Ticket.** (1): ENC-1697 (Y, done), ENC-1698 (X). (2): None — a candidate for the render-path
+owner, since `CpuBufferStore` is shared with the recipe path. (3): None.
+
+**Verified at** the ENC-1710 branch (base `9ab52f3`), 2026-11-30 — the re-check above.
+
+---
+
 ## DC-L-1697 — A fit moves a whole mark through one transform, and f32 storage limits deep zoom 🟡
 
 **Claim.** ENC-1697 added the `fit` section (SPEC `specs/2026-11-30-manifest-view-plan` D5,
@@ -1818,7 +1877,7 @@ cmake --build build --target dc_enc1697_fit_policies dc_enc1697_fit_precision
 ./build/core/dc_enc1697_fit_precision | grep -E 'R = |PASS|FAIL'
 #  -> R = 8 worst 0.01563 px <- shipped; PASS
 ./build/core/dc_enc1697_fit_policies | grep 'DC-L-1697'   # (1): the constant-y refusal
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5760115
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5760115 at ENC-1697; 5855478 after ENC-1710
 ```
 
 **Working around it.** (1) bind the baseline to a column of zeros on the same scale, or draw
@@ -1833,7 +1892,7 @@ re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
 
 ---
 
-## DC-L-1693 — The browser manifest path rebuilds the whole view per ingest, takes numbers only, and cost 2.40 MB 🟡
+## DC-L-1693 — The browser manifest path takes numbers only and cost 2.40 MB (its per-ingest full rebuild is fixed by ENC-1710) 🟡
 
 **Claim.** ENC-1693 put the manifest layer in the browser module: `manifestCatalogue()`,
 `loadManifest(json)` and `ingestColumns(sourceId, { column: ArrayLike<number> })` on
@@ -1841,9 +1900,13 @@ re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
 (`core/include/dc/manifest/ManifestSceneBinding.hpp`). It works — a v0 candle + line manifest
 loads, ingests and becomes draw items in the scene `render()` walks — with five limits:
 
-1. **Every ingest recompiles the whole view.** `ingestColumns` re-runs `Manifest::build` over all
+1. ~~**Every ingest recompiles the whole view.** `ingestColumns` re-runs `Manifest::build` over all
    rows and deletes + recreates the manifest's draw items, geometries and vertex buffers. O(rows)
-   per call, not O(Δ). The O(Δ) path (`EncodePass::compileInto`) is ENC-1710.
+   per call, not O(Δ). The O(Δ) path (`EncodePass::compileInto`) is ENC-1710.~~ — **FIXED by
+   ENC-1710 (2026-11-30).** `ingestColumns` now runs `Manifest::update`, which encodes only the
+   appended rows through `compileInto` into the render store and patches the scene objects in
+   place (same ids, nothing re-created). What is still O(rows) per append — a widening
+   auto-domain, and the device upload — is **DC-L-1710**.
 2. **Only `f32` and `timestamp` columns are usable.** A numbers-only call has no category
    dictionary and no offsets buffer, so a source with a `cat` or `list` column is refused at
    ingest by name (`DTypeMismatch … 'k' (cat) … DC-L-1693`) and nothing is appended; a band/point
@@ -1863,7 +1926,8 @@ loads, ingests and becomes draw items in the scene `render()` walks — with fiv
    layer +2, marks from +16). A control-path object holding one of those ids makes `loadManifest`
    fail by name rather than draw into it; an `applyDataBatch` aimed at one of the manifest's
    vertex buffer ids is not guarded.
-5. **Size: +2,403,842 B of `.wasm`** (3,034,126 → 5,437,968, +79%; `.js` +5,954 B), not the
+5. **Size: +2,403,842 B of `.wasm`** (3,034,126 → 5,437,968, +79%; `.js` +5,954 B; ENC-1711 and ENC-1710 then
+   added more: see the restamps below), not the
    +125,046 B EncodePass floor DC-L-1112 measured. The census says why: 48 more `libdc.a` members
    (16 → 64) and 8,037 more functions (8,935 → 16,972). `InstructionRegistry::global()` registers
    every built-in unit, and since ENC-1709 that includes the eleven `transform.*@1` units, which
@@ -1886,18 +1950,18 @@ cmake --build build --target dc_enc1693_manifest_scene && ./build/core/dc_enc169
 #  -> ENC-1693 PASS (scene == compile output byte for byte; every refusal named; D7 pane survives)
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/\[manifest\]/,/\[surface\]/p'
 #  -> manifestCatalogue() === committed catalogue.json; +2 draw items; candle 20 -> 21 instances
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5483691 (5437968 at ENC-1693)
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5855478 (5760115 before ENC-1710, 5437968 at ENC-1693)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh \
   dc::Manifest::load dc::EncodePass::compile dc::catalogueJson dc::ManifestSceneBinding::ingestColumns
 #  -> all PRESENT, exit 0
 ```
 
-**Working around it.** (1) is acceptable at chart sizes until ENC-1710. For (2), map categories
+**Working around it.** (1) is fixed (ENC-1710). For (2), map categories
 (or integers) to an `f32` code column and use a linear scale. For (5), nothing on this path; the budget is a
 decision for SPEC `specs/2026-11-30-manifest-view-plan` (a wasm registry without the transform
 units would be a second vocabulary, which D8 forbids).
 
-**Ticket.** ENC-1710 for (1). None for (2)–(5); (2) is likely `source.stream@1`'s (ENC-1695).
+**Ticket.** ENC-1710 for (1), done. None for (2)–(5); (2) is likely `source.stream@1`'s (ENC-1695).
 
 **Verified at** the ENC-1693 branch (base `2316a52`), 2026-11-30 — the re-check above: native
 test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT.
@@ -1907,6 +1971,9 @@ block PASS, the four symbols PRESENT; the module is now **5,483,691 B** (+45,723
 **Restamped** on the ENC-1697 branch (merged with `cc5c2d6`), 2026-11-30 — native test PASS,
 the node block PASS, four symbols PRESENT; the module is now **5,760,115 B** (+276,424 B for the
 four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
+**Restamped** on the ENC-1710 branch (merged with `main` at `316c585`), 2026-11-30 — native test
+PASS, the node block PASS, the four symbols PRESENT; the module is now **5,855,478 B**
+(+95,363 B over `main`'s 5,760,115 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
 
 ---
 

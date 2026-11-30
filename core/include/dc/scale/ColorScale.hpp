@@ -229,6 +229,13 @@ class DivergingColorScale : public Scale {
   double mid() const { return mid_; }
   void setMid(double m) { mid_ = m; }
 
+  // ENC-1710: map() pivots on `mid`, so it is part of the mapping. (The ramp is
+  // not: map() returns the ramp parameter t, not a colour.)
+  void mappingKey(std::vector<double>& out) const override {
+    Scale::mappingKey(out);
+    out.push_back(mid_);
+  }
+
   const ColorRamp& ramp() const { return ramp_; }
   void setRamp(ColorRamp r) { ramp_ = std::move(r); }
 
