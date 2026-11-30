@@ -182,6 +182,10 @@ The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No 
 **Restamped** on the ENC-1695 branch (base `44bb322`), 2026-11-30 — ENC-1695 added one
 default-build test (`dc_enc1695_source_stream`), taking the pair to **210/262** with the gap
 UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
+**Restamped** on the ENC-1698 branch (merged with `main` at `95b6213`), 2026-11-30 — ENC-1698
+added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **211/263** with
+the gap UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block holds exactly
+52 `add_test(` (block at `2127-2777`). No Dawn build was made.
 
 ---
 
@@ -1940,7 +1944,7 @@ re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
 
 ---
 
-## DC-L-1698 — The view window pans only over discovered space, needs ONE X scale, and nothing in the browser can make a source live yet 🟡
+## DC-L-1698 — The view window pans only over discovered space, needs ONE X scale, and liveness is known only once a schema arrives 🟡
 
 **Claim.** ENC-1698 added the `follow` section — `follow.live@1` and `follow.holdOnPan@1`
 (SPEC `specs/2026-11-30-manifest-view-plan` D5, D10, §5 Q8) — and a view X window on
@@ -1949,11 +1953,15 @@ to the newest row and `setViewportInput` pans / zooms / resets. Over discovered 
 change writes the x half of the manifest's transforms and no vertex byte (the marks encode against
 a sticky X reference, as a fit does). What it does not do:
 
-1. **The "live source needs follow.*" rule exists, and no shipped unit can trigger it.** A
-   source is live when `ManifestModel::Source::live` is set, and only the unit that binds a source
-   to a stream schema sets it (`source.stream@1` / `registerStreamSchema`, ENC-1695). Until then
-   `source.columns@1` never claims liveness, so in the browser no manifest is refused for lacking
-   `follow.*`; the refusal is proven natively with a test-only live unit (section B).
+1. **Liveness is the stream SCHEMA's, so "a live stream needs follow.*" is checked when schema
+   and manifest meet, not by `ManifestValidator`.** A `source.stream@1` source is live when the
+   `StreamSchema` bound to its stream says `live` (ENC-1695). `ManifestSceneBinding` refuses the
+   pair, naming `follow.*`, whichever arrives second (`loadManifest` or `registerStreamSchema`,
+   test section M and validate-node §3e). A data-free validation cannot know it: a manifest that
+   will draw a live stream validates without a follow policy until its schema is registered. The
+   load-time rule over `ManifestModel::Source::live` (which a transform inherits from its input)
+   is the seam for a source unit that knows liveness at load; no shipped unit sets it today, so it
+   is proven with a test-only unit (sections B and L4). `source.columns@1` makes no liveness claim.
 2. **Every mark must place x through ONE continuous X scale.** One transform moves a whole mark,
    so a constant x or a second X scale would be moved to the wrong place. With a follow policy
    that is a load error; without one, the manifest loads and `setViewportInput` is refused —
@@ -1974,11 +1982,13 @@ a sticky X reference, as a fit does). What it does not do:
    plot box's right edge (scissored). There is no right padding instruction.
 6. **The camera is not persisted** (D5: it stays client-side). It survives an ingest (including a
    rolled-back one) and is reset by `loadManifest`. Y is the fit's: `setViewportInput` moves X only.
-7. **Size: +87,949 B of `.wasm`** (5,855,478 → 5,943,427, measured on the merge with ENC-1710), four
-   new Embind methods (33 in all: `setViewportInput`, `viewportState`, and the render-store
+7. **Size: +90,655 B of `.wasm`** (6,062,962 → 6,153,617, measured on the merge with ENC-1695), four
+   new Embind methods (35 in all: `setViewportInput`, `viewportState`, and the render-store
    readers `getRenderBufferBytes` / `renderBufferVersion`, without which "a pan does not
    re-encode" could not be checked against the shipped module, since `getBufferBytes` reads the
-   ingest store). 74 of 186 `libdc.a` members are extracted; the three new ones are the follow files.
+   ingest store — validate-node §3d's stream-vs-columnar byte comparison had been comparing two
+   empty arrays through it, and now reads the render store). 76 of 188 `libdc.a` members are
+   extracted; the three new ones are the follow files.
 
 **Re-check.**
 ```bash
