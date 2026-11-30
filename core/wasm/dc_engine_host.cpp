@@ -60,6 +60,9 @@
 #include "dc/debug/Stats.hpp"
 #include "dc/debug/WallClockMs.hpp"
 #include "dc/document/SceneExport.hpp"
+#include "dc/manifest/Catalogue.hpp"
+#include "dc/manifest/Instruction.hpp"
+#include "dc/manifest/ManifestSceneBinding.hpp"
 
 namespace {
 
@@ -642,7 +645,108 @@ public:
     return dc::serializeSceneDocument(doc, compact);
   }
 
+  // ---- ENC-1693: the manifest layer (manifest-view-plan SPEC §3 (c), D1/D8) --
+  // Three exports put the C++ view planner (Manifest v0 on the instruction
+  // registry, EncodePass, TableStore, the scales) in the browser module. Before
+  // them none of core/src/manifest, encode, data or scale contributed a single
+  // function to this artifact (DC-L-1112). All three are thin marshalling over
+  // dc::ManifestSceneBinding, whose logic is ctest-covered natively
+  // (dc_enc1693_manifest_scene); this file is EMSCRIPTEN-gated.
+  //
+  // The manifest's scene objects live in a reserved id range
+  // (ManifestSceneBinding::kIdBase, 0x70000000…) in this host's one Scene, so the
+  // existing render()/pick() draw them with no change, and nothing the control
+  // path (applyControl / applyDataBatch) created is touched (D7).
+
+  // The instruction catalogue, generated from the registry the engine actually
+  // dispatches through — byte-identical to docs/manifest/catalogue.json, which
+  // validate-node.mjs asserts. Returned as a copied JS string (like
+  // getSceneDocument). "" only if generation failed, which the native drift test
+  // dc_enc1692_catalogue would already have caught.
+  std::string manifestCatalogue() const {
+    dc::CatalogueResult r = dc::catalogueJson(dc::InstructionRegistry::global());
+    return r.ok ? r.text : std::string();
+  }
+
+  // Load a `dc-manifest/1` document. { ok } or { ok:false, error } where error
+  // is "<Status>: <message>" and names the offending instruction / param / key /
+  // ref (D8: unknown is an error, never ignored). A rejected manifest changes
+  // nothing; an accepted one replaces the previous manifest view and its data.
+  DcControlResult loadManifest(const std::string& jsonText) {
+    return toControlResult(manifest_.load(jsonText));
+  }
+
+  // Append rows to the loaded manifest's data source `sourceId`. `columns` is a
+  // plain JS object { columnName: ArrayLike<number> } (a typed array or an
+  // array) naming EVERY declared column of the source, all the same length.
+  // Values are numbers: f32/i32 as such, `timestamp` as integral epoch-ms (exact
+  // to 2^53). The view is recompiled and its draw items replaced, so the next
+  // render() draws the new rows. Full rebuild per call — O(Δ) append is ENC-1710.
+  DcControlResult ingestColumns(const std::string& sourceId,
+                                emscripten::val columns) {
+    std::vector<dc::ManifestSceneBinding::ColumnValues> cols;
+    if (columns.isNull() || columns.isUndefined() ||
+        columns.typeOf().as<std::string>() != "object") {
+      DcControlResult out;
+      out.ok = false;
+      out.error = "BadParam: ingestColumns: columns must be an object "
+                  "{ name: ArrayLike<number> }";
+      return out;
+    }
+    emscripten::val keys =
+        emscripten::val::global("Object").call<emscripten::val>("keys", columns);
+    const unsigned n = keys["length"].as<unsigned>();
+    cols.reserve(n);
+    for (unsigned i = 0; i < n; ++i) {
+      dc::ManifestSceneBinding::ColumnValues c;
+      c.name = keys[i].as<std::string>();
+      emscripten::val v = columns[c.name];
+      // Only a numeric typed array or an array of numbers. convertJSArrayTo-
+      // NumberVector would otherwise coerce: a string becomes one row per
+      // character, null becomes 0, "x" becomes NaN, and a BigInt64Array throws a
+      // JS TypeError instead of returning { ok:false }.
+      std::string bad = checkNumericColumn(v);
+      if (!bad.empty()) {
+        DcControlResult out;
+        out.ok = false;
+        out.error = "BadParam: ingestColumns: column '" + c.name + "' " + bad;
+        return out;
+      }
+      c.values = emscripten::convertJSArrayToNumberVector<double>(v);
+      cols.push_back(std::move(c));
+    }
+    return toControlResult(manifest_.ingestColumns(sourceId, cols));
+  }
+
 private:
+  // "" when `v` is a numeric typed array (not BigInt) or an Array whose every
+  // element is a JS number; otherwise why it is not.
+  static std::string checkNumericColumn(const emscripten::val& v) {
+    using emscripten::val;
+    if (val::global("ArrayBuffer").call<bool>("isView", v)) {
+      const std::string ctor = v["constructor"]["name"].as<std::string>();
+      if (ctor == "BigInt64Array" || ctor == "BigUint64Array")
+        return "is a " + ctor + "; pass numbers (epoch-ms timestamps are exact to 2^53)";
+      if (ctor == "DataView") return "is a DataView; pass a typed array or an array";
+      return "";
+    }
+    if (!val::global("Array").call<bool>("isArray", v))
+      return "must be a typed array or an array of numbers";
+    const unsigned len = v["length"].as<unsigned>();
+    for (unsigned i = 0; i < len; ++i) {
+      if (v[i].typeOf().as<std::string>() != "number")
+        return "row " + std::to_string(i) + " is not a number";
+    }
+    return "";
+  }
+
+  static DcControlResult toControlResult(const dc::ManifestResult& r) {
+    DcControlResult out;
+    out.ok = r.ok();
+    if (!r.ok()) out.error = std::string(dc::toString(r.status)) + ": " + r.message;
+    return out;
+  }
+
   // Bring up the DawnSceneRenderer on first use (device acquisition SUSPENDS via
   // ASYNCIFY in the browser). No atlas / textures supplied, so textSDF@1 /
   // texturedQuad@1 are skipped (the other 8 pipelines register) — identical to
@@ -701,6 +805,10 @@ private:
   DcEngineStats stats_{};
   std::uint64_t ingestedBytesAccum_{0};
   std::uint64_t droppedBytesAccum_{0};
+
+  // ENC-1693 — declared LAST: it holds references to cp_, scene_ and store_,
+  // and is destroyed first.
+  dc::ManifestSceneBinding manifest_{cp_, scene_, store_};
 };
 
 }  // namespace
@@ -748,5 +856,9 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("listResources", &DcEngineHost::listResources)
       .function("getBufferBytes", &DcEngineHost::getBufferBytes)
       .function("bufferSize", &DcEngineHost::bufferSize)
-      .function("getSceneDocument", &DcEngineHost::getSceneDocument);
+      .function("getSceneDocument", &DcEngineHost::getSceneDocument)
+      // ENC-1693 — the manifest layer.
+      .function("manifestCatalogue", &DcEngineHost::manifestCatalogue)
+      .function("loadManifest", &DcEngineHost::loadManifest)
+      .function("ingestColumns", &DcEngineHost::ingestColumns);
 }

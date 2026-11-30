@@ -1,0 +1,445 @@
+// ENC-1693 — the manifest layer wired into a host Scene. See ManifestSceneBinding.hpp.
+#include "dc/manifest/ManifestSceneBinding.hpp"
+
+#include "dc/commands/CommandProcessor.hpp"
+#include "dc/render/CpuBufferStore.hpp"
+#include "dc/scene/Geometry.hpp"
+#include "dc/scene/Scene.hpp"
+
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <unordered_set>
+
+namespace dc {
+
+namespace {
+
+ManifestResult fail(ManifestStatus s, std::string msg) {
+  return ManifestResult{s, std::move(msg)};
+}
+
+const char* dtypeName(DType d) {
+  switch (d) {
+    case DType::F32: return "f32";
+    case DType::I32: return "i32";
+    case DType::Cat: return "cat";
+    case DType::Timestamp: return "timestamp";
+    case DType::List: return "list";
+  }
+  return "?";
+}
+
+std::size_t dtypeWidth(DType d) {
+  return d == DType::Timestamp ? 8u : 4u;
+}
+
+template <typename T>
+void appendRaw(std::vector<std::uint8_t>& out, T v) {
+  const std::size_t at = out.size();
+  out.resize(at + sizeof(T));
+  std::memcpy(out.data() + at, &v, sizeof(T));
+}
+
+}  // namespace
+
+ManifestSceneBinding::ManifestSceneBinding(CommandProcessor& cp, Scene& scene,
+                                           CpuBufferStore& store, Id idBase)
+    : cp_(cp), scene_(scene), store_(store), idBase_(idBase) {}
+
+ManifestSceneBinding::~ManifestSceneBinding() = default;
+
+bool ManifestSceneBinding::command(const std::string& json, std::string* err) {
+  CmdResult r = cp_.applyJsonText(json);
+  if (!r.ok && err) {
+    *err = (r.err.code.empty() ? r.err.message : r.err.code + ": " + r.err.message) +
+           " (" + json + ")";
+  }
+  return r.ok;
+}
+
+// ===========================================================================
+// load
+// ===========================================================================
+// Columns the compile path can actually READ. Encoding resolves a channel field
+// through viewF32 (or the timestamp path), and LinearScale auto-domains through
+// reduceColumnF32, so an i32 column bound to either loads, compiles over zero
+// rows, and then fails or never gets a domain on the first real row. Refuse it
+// at load instead, by name (LIMITATIONS.md DC-L-1693).
+ManifestResult ManifestSceneBinding::checkReadableColumns(const Manifest& m) const {
+  const ManifestModel& mm = m.model();
+  auto dtypeOf = [&](const ManifestModel::Source* s, const std::string& col,
+                     DType* out) {
+    if (!s) return false;
+    auto it = s->columnByName.find(col);
+    if (it == s->columnByName.end()) return false;
+    *out = s->columns[it->second].dtype;
+    return true;
+  };
+  for (const auto& md : mm.marks) {
+    const auto* s = mm.source(md.from);
+    for (const auto& cd : md.channels) {
+      DType d{};
+      if (cd.isConstant || !dtypeOf(s, cd.field, &d)) continue;
+      if (d == DType::I32) {
+        return ManifestResult{
+            ManifestStatus::DTypeMismatch,
+            "loadManifest: mark '" + md.id + "' binds i32 column '" + cd.field +
+                "', which the encode pass reads only as f32 or timestamp "
+                "(LIMITATIONS.md DC-L-1693)",
+            md.id, "marks['" + md.id + "'].encoding"};
+      }
+    }
+  }
+  for (const auto& sd : mm.scales) {
+    if (!sd.autodomain) continue;
+    const ManifestModel::Source* s = nullptr;
+    for (const auto& src : mm.sources)
+      if (src.tableId == sd.domainTable) s = &src;
+    for (const auto& col : sd.domainColumns) {
+      DType d{};
+      if (dtypeOf(s, col, &d) && d == DType::I32) {
+        return ManifestResult{
+            ManifestStatus::DTypeMismatch,
+            "loadManifest: scale '" + sd.id + "' auto-domains over i32 column '" +
+                col + "', which the scale folds only as f32 or timestamp "
+                "(LIMITATIONS.md DC-L-1693)",
+            sd.id, "scales['" + sd.id + "'].domainFrom"};
+      }
+    }
+  }
+  return {};
+}
+
+// The binding edits the ACTIVE scene (styles, render-store bytes) and its
+// commands must not join a caller's transaction, so it refuses to run while a
+// beginFrame is open rather than writing half into the pending scene.
+ManifestResult ManifestSceneBinding::refuseInFrame(const char* who) const {
+  if (!cp_.inFrame()) return {};
+  return fail(ManifestStatus::BadParam,
+              std::string(who) +
+                  ": a beginFrame transaction is open; call it after commitFrame");
+}
+
+// The reserved pane + layer must exist and be ours. They are re-checked against
+// the scene every time, not trusted from a flag: a control-path `delete` of the
+// pane (or a frame that rolled back its creation) must not wedge the binding.
+// A control-path object squatting on a reserved id is refused by name.
+ManifestResult ManifestSceneBinding::ensurePaneLayer() {
+  std::string err;
+  if (paneCreated_ && !scene_.getPane(paneId())) paneCreated_ = false;
+  if (!paneCreated_) {
+    const std::string paneJson = R"({"cmd":"createPane","id":)" +
+                                 std::to_string(paneId()) +
+                                 R"(,"name":"manifest"})";
+    if (!command(paneJson, &err)) {
+      return fail(ManifestStatus::DuplicateId,
+                  "cannot create the manifest pane: " + err);
+    }
+    paneCreated_ = true;
+  }
+  if (!scene_.getLayer(layerId())) {
+    const std::string layerJson = R"({"cmd":"createLayer","id":)" +
+                                  std::to_string(layerId()) +
+                                  R"(,"paneId":)" + std::to_string(paneId()) + "}";
+    if (!command(layerJson, &err)) {
+      return fail(ManifestStatus::DuplicateId,
+                  "cannot create the manifest layer: " + err);
+    }
+  }
+  return {};
+}
+
+ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
+  if (auto f = refuseInFrame("loadManifest"); !f.ok()) return f;
+  auto next = std::make_unique<Manifest>();
+  ManifestResult r = next->load(jsonText);
+  if (!r.ok()) return r;
+
+  // Compile once over empty columns. A manifest that cannot draw (a mark whose
+  // channels do not cover its pipeline, a transform it cannot execute) is
+  // refused HERE, by name, rather than accepted and then failing on the first
+  // ingest. The empty source reads every column as 0 bytes.
+  const BufferByteSource empty{[](Id) -> const std::uint8_t* { return nullptr; },
+                               [](Id) -> std::uint32_t { return 0; }};
+  r = next->build(empty, idBase_ + 16);
+  if (!r.ok()) return r;
+  r = checkReadableColumns(*next);
+  if (!r.ok()) return r;
+
+  r = ensurePaneLayer();
+  if (!r.ok()) {
+    r.message = "loadManifest: " + r.message;
+    return r;
+  }
+
+  // Accepted: the new manifest replaces the old one, with no rows yet. Over
+  // empty columns every mark has 0 vertices, so wire() creates nothing and
+  // cannot fail; the marks appear on the first ingest that gives them rows.
+  unwireMarks();
+  manifest_ = std::move(next);
+  json_ = jsonText;
+  columns_.clear();
+  rows_.clear();
+  return wire(*manifest_);
+}
+
+// ===========================================================================
+// ingestColumns
+// ===========================================================================
+ManifestResult ManifestSceneBinding::ingestColumns(
+    const std::string& sourceId, const std::vector<ColumnValues>& columns) {
+  if (auto f = refuseInFrame("ingestColumns"); !f.ok()) return f;
+  if (!manifest_) {
+    return fail(ManifestStatus::MissingSection,
+                "ingestColumns: no manifest is loaded (call loadManifest first)");
+  }
+  const ManifestModel::Source* table = manifest_->model().source(sourceId);
+  if (!table) {
+    return fail(ManifestStatus::DanglingRef,
+                "ingestColumns: '" + sourceId +
+                    "' is not a data source of the loaded manifest");
+  }
+  if (!table->producer.empty()) {
+    // A transform output: its columns are inferred, nothing ingests into them.
+    return fail(ManifestStatus::TransformNotExecuted,
+                "ingestColumns: '" + sourceId + "' is the output of transform '" +
+                    table->producer + "', not a declared source");
+  }
+
+  // 1) Every given column is declared, once.
+  std::unordered_map<std::string, const ColumnValues*> given;
+  for (const auto& c : columns) {
+    if (!table->columnByName.count(c.name)) {
+      return fail(ManifestStatus::UnknownColumn,
+                  "ingestColumns: '" + sourceId + "' declares no column '" +
+                      c.name + "'");
+    }
+    if (!given.emplace(c.name, &c).second) {
+      return fail(ManifestStatus::DuplicateId,
+                  "ingestColumns: column '" + c.name + "' given twice");
+    }
+  }
+  // 2) Every declared column is given, with one length.
+  std::size_t n = 0;
+  bool first = true;
+  for (const auto& col : table->columns) {
+    auto it = given.find(col.name);
+    if (it == given.end()) {
+      return fail(ManifestStatus::MissingSection,
+                  "ingestColumns: '" + sourceId + "' column '" + col.name +
+                      "' is missing (every declared column is appended together)");
+    }
+    const std::size_t len = it->second->values.size();
+    if (first) {
+      n = len;
+      first = false;
+    } else if (len != n) {
+      return fail(ManifestStatus::BadParam,
+                  "ingestColumns: '" + sourceId + "' column '" + col.name +
+                      "' has " + std::to_string(len) + " values, expected " +
+                      std::to_string(n) + " (columns must have equal length)");
+    }
+  }
+  if (n == 0) return {};
+
+  // 3) Convert every column before appending any, so a refusal appends nothing.
+  std::vector<std::pair<Id, std::vector<std::uint8_t>>> staged;
+  staged.reserve(table->columns.size());
+  for (const auto& col : table->columns) {
+    const auto& vals = given[col.name]->values;
+    const std::string where =
+        "ingestColumns: '" + sourceId + "' column '" + col.name + "' (" +
+        dtypeName(col.dtype) + ")";
+    if (col.dtype == DType::Cat || col.dtype == DType::List) {
+      return fail(ManifestStatus::DTypeMismatch,
+                  where + ": this dtype cannot be ingested as numbers yet "
+                          "(LIMITATIONS.md DC-L-1693)");
+    }
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(vals.size() * dtypeWidth(col.dtype));
+    for (std::size_t i = 0; i < vals.size(); ++i) {
+      const double v = vals[i];
+      const std::string at = where + " row " + std::to_string(i) + ": ";
+      switch (col.dtype) {
+        case DType::F32:
+          // NaN would poison a running auto-domain for good, and a double
+          // outside float range is UB to narrow. Refuse both.
+          if (!std::isfinite(v) ||
+              std::fabs(v) > static_cast<double>(std::numeric_limits<float>::max())) {
+            return fail(ManifestStatus::BadParam,
+                        at + std::to_string(v) + " is not a finite f32");
+          }
+          appendRaw(bytes, static_cast<float>(v));
+          break;
+        case DType::I32:
+          if (!std::isfinite(v) || v != std::trunc(v) ||
+              v < static_cast<double>(std::numeric_limits<std::int32_t>::min()) ||
+              v > static_cast<double>(std::numeric_limits<std::int32_t>::max())) {
+            return fail(ManifestStatus::BadParam,
+                        at + std::to_string(v) + " is not an i32");
+          }
+          appendRaw(bytes, static_cast<std::int32_t>(v));
+          break;
+        case DType::Timestamp:
+          // A JS number is exact for integers up to 2^53; epoch-ms is ~2^41.
+          if (!std::isfinite(v) || v != std::trunc(v) || std::fabs(v) > 9007199254740992.0) {
+            return fail(ManifestStatus::BadParam,
+                        at + std::to_string(v) + " is not an integral epoch-ms timestamp");
+          }
+          appendRaw(bytes, static_cast<std::int64_t>(v));
+          break;
+        case DType::Cat:
+        case DType::List:
+          break;  // refused above
+      }
+    }
+    staged.emplace_back(col.bufferId, std::move(bytes));
+  }
+
+  // 4) Append, rebuild, and on a (structural, so unexpected) build failure roll
+  //    the bytes back off so the view stays what it was.
+  std::vector<std::pair<Id, std::size_t>> before;
+  for (auto& [id, bytes] : staged) {
+    auto& dst = columns_[id];
+    before.emplace_back(id, dst.size());
+    dst.insert(dst.end(), bytes.begin(), bytes.end());
+  }
+  rows_[sourceId].count += n;
+
+  ManifestResult r = rebuild();
+  if (!r.ok()) {
+    for (auto& [id, size] : before) columns_[id].resize(size);
+    rows_[sourceId].count -= n;
+    // The scales' running domains have already folded the rejected rows, and a
+    // domain over a column restored to 0 rows is never reset (the reducer skips
+    // a null column). Re-load the same manifest so every scale starts clean,
+    // then fold the restored columns from row 0.
+    auto fresh = std::make_unique<Manifest>();
+    if (fresh->load(json_).ok()) manifest_ = std::move(fresh);
+    if (!rebuild().ok()) unwireMarks();
+    return r;
+  }
+  return {};
+}
+
+std::size_t ManifestSceneBinding::rowCount(const std::string& sourceId) const {
+  auto it = rows_.find(sourceId);
+  return it == rows_.end() ? 0 : it->second.count;
+}
+
+// ===========================================================================
+// rebuild + wire
+// ===========================================================================
+ManifestResult ManifestSceneBinding::rebuild() {
+  const BufferByteSource src{
+      [this](Id id) -> const std::uint8_t* {
+        auto it = columns_.find(id);
+        return (it == columns_.end() || it->second.empty()) ? nullptr
+                                                            : it->second.data();
+      },
+      [this](Id id) -> std::uint32_t {
+        auto it = columns_.find(id);
+        return it == columns_.end() ? 0u
+                                    : static_cast<std::uint32_t>(it->second.size());
+      }};
+  ManifestResult r = manifest_->build(src, idBase_ + 16);
+  if (!r.ok()) return r;
+  unwireMarks();
+  return wire(*manifest_);
+}
+
+ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
+  std::string err;
+  bool haveLayer = false;
+  for (const CompiledMark& cm : m.compiledMarks()) {
+    if (cm.result.geometry.vertexCount > 0 && !haveLayer) {
+      // The pane/layer may have been deleted by the control path since load.
+      if (ManifestResult pl = ensurePaneLayer(); !pl.ok()) return pl;
+      haveLayer = true;
+    }
+    // A mark with nothing to draw yet (no rows, or one row of a line) gets no
+    // scene objects: bindDrawItem refuses a 0-vertex geometry, and an empty
+    // draw item would draw nothing anyway. It appears on the rebuild that gives
+    // it vertices.
+    if (cm.result.geometry.vertexCount == 0) continue;
+    const Geometry& g = cm.result.geometry;
+    const DrawItem& d = cm.result.drawItem;
+    const Id bufId = g.vertexBufferId;
+    const Id geoId = g.id;
+    const Id diId = d.id;
+    const auto bytes = static_cast<std::uint32_t>(cm.result.bytes.size());
+
+    const bool ok =
+        command(R"({"cmd":"createBuffer","id":)" + std::to_string(bufId) +
+                    R"(,"byteLength":)" + std::to_string(bytes) + "}",
+                &err) &&
+        (buffers_.push_back(bufId), true) &&
+        command(R"({"cmd":"createGeometry","id":)" + std::to_string(geoId) +
+                    R"(,"vertexBufferId":)" + std::to_string(bufId) +
+                    R"(,"vertexCount":)" + std::to_string(g.vertexCount) +
+                    R"(,"format":")" + toString(g.format) + R"("})",
+                &err) &&
+        (geometries_.push_back(geoId), true) &&
+        command(R"({"cmd":"createDrawItem","id":)" + std::to_string(diId) +
+                    R"(,"layerId":)" + std::to_string(layerId()) + "}",
+                &err) &&
+        (drawItems_.push_back(diId), true) &&
+        command(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(diId) +
+                    R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
+                    std::to_string(geoId) + "}",
+                &err);
+    if (!ok) {
+      unwireMarks();
+      return fail(ManifestStatus::DuplicateId,
+                  "manifest mark '" + cm.id + "': cannot wire into the scene: " + err);
+    }
+
+    // Bytes go straight to the render store: they are compiled output, not
+    // ingest data, so the host's syncAllBuffers() (an ingest mirror) never
+    // overwrites them — the same rule setTextGeometry's glyph bytes follow.
+    store_.setCpuData(bufId, bytes ? cm.result.bytes.data() : nullptr, bytes);
+
+    // The compiled style (color / colorUp / colorDown, and whatever else the
+    // encode resolved) — keep the scene's own binding fields.
+    if (DrawItem* live = scene_.getDrawItemMutable(diId)) {
+      DrawItem styled = d;
+      styled.id = live->id;
+      styled.layerId = live->layerId;
+      styled.name = live->name;
+      styled.pipeline = live->pipeline;
+      styled.geometryId = live->geometryId;
+      styled.transformId = live->transformId;
+      *live = styled;
+    }
+  }
+  return {};
+}
+
+void ManifestSceneBinding::unwireMarks() {
+  // Draw items first (they reference geometries), then geometries, then buffers.
+  for (Id id : drawItems_)
+    command(R"({"cmd":"delete","id":)" + std::to_string(id) + "}", nullptr);
+  for (Id id : geometries_)
+    command(R"({"cmd":"delete","id":)" + std::to_string(id) + "}", nullptr);
+  for (Id id : buffers_) {
+    command(R"({"cmd":"delete","id":)" + std::to_string(id) + "}", nullptr);
+    store_.setCpuData(id, nullptr, 0);
+  }
+  drawItems_.clear();
+  geometries_.clear();
+  buffers_.clear();
+}
+
+void ManifestSceneBinding::clear() {
+  unwireMarks();
+  if (paneCreated_) {
+    command(R"({"cmd":"delete","id":)" + std::to_string(paneId()) + "}", nullptr);
+    paneCreated_ = false;
+  }
+  manifest_.reset();
+  columns_.clear();
+  rows_.clear();
+}
+
+}  // namespace dc
