@@ -172,6 +172,7 @@ struct Host {
 
 // (2): the store and the scene equal ONE full build over the same columns.
 bool equalsFullBuild(Host& h, std::string* why) {
+  why->clear();
   dc::Manifest ref;
   if (!ref.load(h.mb.manifestJson()).ok()) return *why = "reference load", false;
   if (!ref.build(h.mb.columnSource(), dc::ManifestSceneBinding::kIdBase + 16).ok())
@@ -204,6 +205,23 @@ bool equalsFullBuild(Host& h, std::string* why) {
   return true;
 }
 
+// Runs the comparison and returns its verdict as a (bool, reason) pair packed so
+// the reason exists before check() builds its message (argument evaluation order
+// is unspecified, so `check(equalsFullBuild(h, &why), msg + why)` printed an
+// empty reason).
+struct Verdict {
+  bool ok;
+  std::string why;
+};
+Verdict fullBuildDiff(Host& h, std::string*) {
+  std::string why;
+  const bool ok = equalsFullBuild(h, &why);
+  return {ok, why};
+}
+void check(const Verdict& v, const std::string& msg) {
+  check(v.ok, msg + (v.why.empty() ? "" : " [" + v.why + "]"));
+}
+
 const dc::CompiledMark* markOf(Host& h, const std::string& id) {
   return h.mb.manifest()->compiledMark(id);
 }
@@ -225,7 +243,7 @@ int main() {
     n = 1000;
     check(r.ok() && h.mb.rowCount("s") == 1000, "first ingest: 1000 rows");
     std::string why;
-    check(equalsFullBuild(h, &why), "first ingest: store == full build " + why);
+    check(fullBuildDiff(h, &why), "first ingest: store == full build ");
     bool allRepacked = true;
     for (const auto& cm : h.mb.manifest()->compiledMarks()) allRepacked &= cm.repacked;
     check(allRepacked, "first ingest: every mark is packed whole (nothing was packed yet)");
@@ -265,7 +283,7 @@ int main() {
                   "B at +" + std::to_string(h.store.firstDirty(vb)) + " (want " +
                   std::to_string(want) + "B at +" + std::to_string(wantAt) + ")");
       }
-      check(equalsFullBuild(h, &why), tag + "store + scene == full build " + why);
+      check(fullBuildDiff(h, &why), tag + "store + scene == full build ");
       bool same = h.mb.drawItemIds() == idsBefore;
       for (const auto& cm : h.mb.manifest()->compiledMarks()) {
         same &= h.scene.getDrawItem(cm.result.drawItem.id) == items[cm.id];
@@ -287,7 +305,7 @@ int main() {
               h.store.touched(vb) == static_cast<std::uint64_t>(n) * 24u,
           "negative control: after resetIncremental the append touches the whole "
           "candle buffer (" + std::to_string(h.store.touched(vb)) + "B)");
-    check(equalsFullBuild(h, &why), "negative control: still == full build " + why);
+    check(fullBuildDiff(h, &why), "negative control: still == full build ");
   }
 
   // ---------------------------------------------------------------------- (4)
@@ -303,7 +321,7 @@ int main() {
           "auto-y: an append inside the domain keeps both marks incremental");
     check(h.store.touched(markOf(h, "auto")->result.geometry.vertexBufferId) == 3u * 8u,
           "auto-y: ... touching 3 points");
-    check(equalsFullBuild(h, &why), "auto-y: == full build " + why);
+    check(fullBuildDiff(h, &why), "auto-y: == full build ");
 
     h.store.settle();
     check(h.mb.ingestColumns("s", rowsXYZ(7, {75})).ok(), "auto-y: 1 row widening to 75");
@@ -313,12 +331,12 @@ int main() {
           "auto-y: a widened domain repacks the mark that reads it (8 points)");
     check(!f->repacked && h.store.touched(f->result.geometry.vertexBufferId) == 8u,
           "auto-y: ... and only that one: the literal-domain mark appends 1 point");
-    check(equalsFullBuild(h, &why), "auto-y: after the repack == full build " + why);
+    check(fullBuildDiff(h, &why), "auto-y: after the repack == full build ");
 
     h.store.settle();
     check(h.mb.ingestColumns("s", rowsXYZ(8, {60})).ok(), "auto-y: 1 row back inside");
     check(!markOf(h, "auto")->repacked, "auto-y: incremental again once the domain holds");
-    check(equalsFullBuild(h, &why), "auto-y: == full build " + why);
+    check(fullBuildDiff(h, &why), "auto-y: == full build ");
   }
 
   // ---------------------------------------------------------------------- (7)
@@ -370,8 +388,7 @@ int main() {
         if (!r.ok()) std::printf("    %s\n", r.message.c_str());
         check(r.ok() && h.mb.drawItemIds().size() == 5,
               tag + "append " + std::to_string(step + 1) + " ok, 5 draw items wired");
-        check(equalsFullBuild(h, &why),
-              tag + "append " + std::to_string(step + 1) + ": store == full build " + why);
+        check(fullBuildDiff(h, &why), tag + "append " + std::to_string(step + 1) + ": store == full build ");
       }
       // ... and once recovered it is incremental again.
       h.store.settle();
@@ -404,7 +421,7 @@ int main() {
       check(live && live->geometryId == candle->result.geometry.id &&
                 live->pipeline == "instancedCandle@1",
             "rebind: the candle draw item is the manifest's again");
-      check(equalsFullBuild(h, &why), "rebind: store == full build " + why);
+      check(fullBuildDiff(h, &why), "rebind: store == full build ");
     }
 
     // A control-path object squatting on a reserved id: the ingest is refused

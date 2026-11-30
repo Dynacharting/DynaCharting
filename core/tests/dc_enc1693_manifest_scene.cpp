@@ -22,6 +22,7 @@
 //      control-path object is refused by name; control-path objects survive a
 //      reload and clear() (D7: the recipe/control path is never touched).
 #include "dc/commands/CommandProcessor.hpp"
+#include "dc/ingest/IngestProcessor.hpp"
 #include "dc/manifest/ManifestSceneBinding.hpp"
 #include "dc/render/CpuBufferStore.hpp"
 #include "dc/scene/ResourceRegistry.hpp"
@@ -103,12 +104,27 @@ Cols ohlc(int n, double t0) {
   return c;
 }
 
+// ENC-1710: wired like dc_engine_host (an IngestProcessor and the ENC-1680
+// buffer-deleted hook that empties the render store), so the control-path
+// cases below run against the browser's real wiring.
 struct Host {
   dc::Scene scene;
   dc::ResourceRegistry reg;
   dc::CommandProcessor cp{scene, reg};
+  dc::IngestProcessor ingest;
   dc::CpuBufferStore store;
   dc::ManifestSceneBinding mb{cp, scene, store};
+  Host() {
+    cp.setIngestProcessor(&ingest);
+    cp.setBufferBytesChangedHook([this](dc::Id id) {
+      const auto* data = ingest.getBufferData(id);
+      const auto size = ingest.getBufferSize(id);
+      if (data && size > 0)
+        store.setCpuData(id, data, size);
+      else
+        store.setCpuData(id, nullptr, 0);
+    });
+  }
 };
 
 // The scene must hold exactly what the manifest compiled, byte for byte.
