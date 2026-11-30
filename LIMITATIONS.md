@@ -1990,9 +1990,10 @@ discovered-and-EMPTY. What it does not do:
    `[min(new x, previous live end), max(new x)]`, so a reconnect after an outage marks the outage
    discovered. The engine has no signal for an outage; a later region over it replaces nothing
    (the region is authoritative only for the x values it carries) and so cannot clear it.
-5. **A region needs sorted rows.** `ingestRegion` refuses a source whose held rows are not in x
-   order (a live append arrived behind the head): the insertion point would be a guess. Evicting
-   the out-of-order rows makes it accept again.
+5. **A late live append costs a merge, not a tail write.** A stream source's rows are always
+   sorted by x, so a live frame behind the held tail (after a region past the head, or a late
+   frame) is merged by x, re-encoding from the first moved row — and, like a region, it refolds
+   the streaming state from row 0 (7). An in-order live frame is still a pure tail write.
 6. **Eviction repacks; only an insert is incremental.** Dropping rows shrinks the table, and a
    tail write cannot truncate the store, so the source's marks repack (eviction is not the live
    hot path). An insert before the head re-encodes rows `[k, n)` — `[k-1, n)` for a line — unless
@@ -2012,7 +2013,7 @@ stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                     # 64770
 ```
 
 **Working around it.** (2) none until ENC-1718. (4) evict the outage span and re-ingest it as a
-region once there is a source for it. (5) evict back to the sorted part.
+region once there is a source for it.
 
 **Ticket.** ENC-1718 for (1) and (2). None for (3)–(7).
 
