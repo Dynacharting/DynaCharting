@@ -255,7 +255,7 @@ bool Manifest::refit(const BufferByteSource& src) {
   }
   updateViewTransform();
   const bool fitStale = runFits(src);
-  return true || stale || fitStale;  // MUTATION
+  return stale || fitStale;
 }
 
 // ===========================================================================
