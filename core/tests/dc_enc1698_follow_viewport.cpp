@@ -204,8 +204,6 @@ int main() {
     check(h.view().active && h.view().following && near(h.view().x1, 20) &&
               near(h.view().x0, 10),
           "C: the window is pinned to the newest row: [10, 20]");
-    const dc::Transform* t0 = h.itemTransform();
-    const float tx0 = t0 ? t0->params.tx : 0.f;
     const auto v0 = h.version();
     r = h.append(1);  // x = 21
     const dc::Transform* t1 = h.itemTransform();
@@ -226,7 +224,6 @@ int main() {
           "C: a pan does not re-encode (vertex buffer version + bytes unchanged)");
     check(t2 && t2->params.tx != tx1 && near(t2->params.sx, sx1, 1e-6),
           "C: ...it rewrites the transform's x offset only");
-    (void)tx0;
     r = h.append(1);  // x = 22
     check(r.ok() && h.view().following && near(h.view().x1, 22) && near(h.view().x0, 12),
           "C: follow.live@1: the next append re-pins to the newest row [12, 22]");
@@ -320,7 +317,7 @@ int main() {
   // ===== H. fit.visibleX@1 fits the view window ==========================
   {
     Harness h;
-    h.mb.load(manifest(kXAuto, kHold));
+    h.mb.load(manifest(kXAuto, ""));
     h.append(50);  // y = 100 + x
     auto r = h.mb.setViewportInput(R"({"op":"zoom","factor":5,"anchor":0})");
     const dc::FitState* f = h.mb.manifest()->fit("sy");
@@ -361,8 +358,16 @@ int main() {
     }
     r = h.mb.setViewportInput(R"({"op":"reset"})");
     check(r.ok() && !h.view().active, "I: reset: the view is the X domain again");
-    dc::Harness* none = nullptr;
-    (void)none;
+    const dc::Transform* after = h.scene.getTransform(h.mb.transformId());
+    check(after && near(after->params.sx, 1, 1e-6) && near(after->params.tx, 0, 1e-6),
+          "I: ...and the base transform is back to the identity");
+    dc::Scene s2;
+    dc::ResourceRegistry r2;
+    dc::CommandProcessor cp2{s2, r2};
+    dc::CpuBufferStore st2;
+    dc::ManifestSceneBinding empty{cp2, s2, st2};
+    r = empty.setViewportInput(R"({"op":"reset"})");
+    check(!r.ok() && has(r.message, "no manifest"), "I: no manifest loaded is refused");
   }
 
   // ===== J. a view needs one continuous X scale on every mark =============
@@ -389,9 +394,17 @@ int main() {
     r = h.mb.setViewportInput(R"({"op":"pan","dx":0.1})");
     check(!r.ok() && has(r.message, "sx2"),
           "J: ...and a pan is refused naming why [" + r.message + "]");
-    r = m.load(manifest(kX10, kLive, R"({"type":"fit.visibleX@1","scale":"sy"})")
-                   .replace(std::string(R"("x":{"scale":"sx","field":"x"})").size() ? 0 : 0, 0, ""));
-    check(r.ok(), "J: the single-scale manifest loads with follow");
+    const std::string constantX = R"({"version":"dc-manifest/1","id":"t",
+"data":{"sources":[{"id":"d","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}}]},
+"scales":[{"id":"sy","type":"linear","range":"height"}],
+"marks":[{"id":"p","type":"point","from":"d",
+  "encoding":{"x":{"value":0.5},"y":{"scale":"sy","field":"y"}}}],
+"fit":[{"type":"fit.visibleX@1","scale":"sy"}])";
+    r = m.load(constantX + kLive + "}");
+    check(!r.ok() && has(r.message, "constant x"),
+          "J: follow over a constant-x mark is refused by name [" + r.message + "]");
+    r = m.load(manifest(kX10, kLive));
+    check(r.ok(), "J: the single-scale manifest loads with follow [" + r.message + "]");
   }
 
   // ===== K. composition with layout.pane@1 =================================
