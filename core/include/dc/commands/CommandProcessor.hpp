@@ -5,6 +5,7 @@
 #include "dc/pipelines/PipelineCatalog.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,15 @@ public:
 
   // D42: wire up EventBus for event emission.
   void setEventBus(EventBus* bus);
+
+  // ENC-1680: called with a buffer id whenever a command changes that buffer's
+  // ingest bytes OUTSIDE processBatch — a committed delete of the buffer, or
+  // bufferKeepLast / bufferEvictFront / bufferSetMaxBytes. A host that mirrors
+  // ingest bytes into a render-side CpuBufferStore uses it to re-mirror the id
+  // (an emptied or deleted buffer becomes 0 bytes there too), because its usual
+  // sync copies only non-empty ingest buffers and would otherwise leave the old
+  // bytes drawable. Fired after the ingest store has been updated.
+  void setBufferBytesChangedHook(std::function<void(Id)> hook);
 
   // Apply a single JSON command object.
   CmdResult applyJson(const rapidjson::Value& obj);
@@ -116,6 +126,14 @@ private:
   GlyphAtlas* atlas_{nullptr};
   AnnotationStore* annotationStore_{nullptr};
   EventBus* eventBus_{nullptr};
+  std::function<void(Id)> bufferBytesChanged_;
+
+  // ENC-1680: buffers deleted inside the open frame. Their ingest bytes are
+  // dropped only when the frame commits, so a rejected frame (whose scene
+  // snapshot still holds the buffer) does not lose its data.
+  std::vector<Id> pendingDeletedBuffers_;
+  void dropDeletedBuffer(Id id);
+  void notifyBufferBytesChanged(Id id);
 
   // helpers
   static const rapidjson::Value* getMember(const rapidjson::Value& obj, const char* key);

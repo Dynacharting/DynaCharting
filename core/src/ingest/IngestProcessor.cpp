@@ -137,6 +137,14 @@ void IngestProcessor::keepLast(Id id, std::uint32_t bytes) {
   d.erase(d.begin(), d.end() - bytes);
 }
 
+void IngestProcessor::removeBuffer(Id id) {
+  buffers_.erase(id);
+}
+
+bool IngestProcessor::hasBuffer(Id id) const {
+  return buffers_.find(id) != buffers_.end();
+}
+
 void IngestProcessor::enforceCap(CpuBuffer& buf) {
   if (buf.data.size() > buf.maxBytes) {
     std::uint32_t excess = static_cast<std::uint32_t>(buf.data.size()) - buf.maxBytes;

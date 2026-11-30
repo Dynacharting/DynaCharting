@@ -153,6 +153,21 @@ public:
     // commands (createBuffer/byteLength) and inline buffer data land in ingest_
     // (the same wiring JsonHost does), keeping the render store in sync.
     cp_.setIngestProcessor(&ingest_);
+    // ENC-1680 — re-mirror a buffer into the render store whenever a command
+    // (not a data batch) changes its ingest bytes: a deleted buffer, or one cut
+    // by bufferKeepLast/EvictFront/SetMaxBytes. syncAllBuffers() copies only
+    // NON-empty ingest buffers, so without this an emptied or deleted buffer's
+    // old bytes stayed in store_ and a recreated scene drew the previous one's
+    // data. setCpuData (never an erase) bumps the store version, which is what
+    // invalidates the backends' per-geometry GPU caches.
+    cp_.setBufferBytesChangedHook([this](dc::Id id) {
+      const auto* data = ingest_.getBufferData(id);
+      auto size = ingest_.getBufferSize(id);
+      if (data && size > 0)
+        store_.setCpuData(id, data, size);
+      else
+        store_.setCpuData(id, nullptr, 0);
+    });
     // ENC-589 (P0.1) — attach the glyph atlas so the control-plane `ensureGlyphs`
     // command (CommandProcessor::cmdEnsureGlyphs) can rasterize glyphs into it,
     // mirroring JsonHost/AnnotationRenderer. The atlas size + glyph pixel height
