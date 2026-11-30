@@ -461,16 +461,17 @@ void testRefusals() {
   check(!ev.result.ok() && has(ev.result.message, "'nope'") && unchanged(),
         "eviction on an unknown source is refused");
 
-  // A live append out of x order leaves the rows unsorted: a region then has no
-  // well-defined place, so it is refused rather than guessed.
-  check(live(h, bars(40, 45)), "a live append behind the head (40..44) is still appended");
-  r = region(h, 0, 10, bars(0, 10));
-  check(!r.result.ok() && has(r.result.message, "not sorted by x") &&
-            h.mb.rowCount("bars") == 15,
-        "a region into an unsorted source is refused: " + r.result.message);
-  // Evicting the rows that broke the order makes regions possible again.
-  check(h.mb.evictOutside("bars", 50, 60).result.ok(), "evict back to [50,60)");
-  check(region(h, 0, 10, bars(0, 10)).result.ok(), "and a region is accepted again");
+  // A live append behind the head is merged by x, not tail-appended, so the
+  // rows stay sorted and a later region still has a place to go.
+  check(live(h, bars(40, 45)), "a live append behind the head (40..44) is accepted");
+  check(heldX(h) == [] {
+    auto v = xs(40, 45);
+    auto t = xs(50, 60);
+    v.insert(v.end(), t.begin(), t.end());
+    return v;
+  }(), "it is merged by x: 40..44, 50..59");
+  check(region(h, 0, 10, bars(0, 10)).result.ok() && h.mb.rowCount("bars") == 25,
+        "and a region is still accepted");
 
   // No manifest: refused, naming loadManifest.
   Host none;
@@ -517,6 +518,62 @@ void testIdempotent() {
         "a corrected bar at x=15 replaces row 15 only");
   const std::string f = sameAsFullBuild(h);
   check(f.empty(), "store == full build" + (f.empty() ? "" : ": " + f));
+}
+
+// Review regressions (ENC-1717): a region PAST the head, then live frames that
+// land behind it; and a region refused by reconcile() leaving the view as it was.
+void testReviewRegressions() {
+  std::printf("G. a region past the head, then live behind it\n");
+  const std::string m = manifest(kLiteralX, kFixedY);
+  Host h, ref;
+  check(h.setup(m) && ref.setup(m), "loads");
+  check(live(h, bars(0, 10)), "live 0..9");
+  check(region(h, 50, 60, bars(50, 60)).result.ok(), "region [50,60) past the head");
+  h.store.settle();
+  check(live(h, bars(10, 12)), "live 10..11 (behind the region)");
+  check(heldX(h) == [] {
+    auto v = xs(0, 12);
+    auto t = xs(50, 60);
+    v.insert(v.end(), t.begin(), t.end());
+    return v;
+  }(), "rows stay sorted: 0..11, 50..59");
+  check(!h.store.fullPending(vb(0)) && h.store.firstDirty(vb(0)) == 10u * 24u,
+        "the merge re-encodes candles only from row 10 (first dirty " +
+            std::to_string(h.store.firstDirty(vb(0))) + ")");
+  check(live(ref, bars(0, 12)) && live(ref, bars(50, 60)), "reference in x order");
+  std::string d = sameDrawItems(ref, h);
+  check(d.empty(), "draw items == in x order" + (d.empty() ? "" : ": " + d));
+  check(region(h, 20, 30, bars(20, 30)).result.ok(), "a later region is still accepted");
+  // A frame whose own records are out of order is merged too.
+  Host o, oref;
+  check(o.setup(m) && oref.setup(m), "loads");
+  auto shuffled = bars(0, 10);
+  std::swap(shuffled[2], shuffled[7]);
+  check(live(o, shuffled) && live(oref, bars(0, 10)), "a frame with records 7 and 2 swapped");
+  check(heldX(o) == xs(0, 10), "is held sorted");
+  d = sameDrawItems(oref, o);
+  check(d.empty(), "and draws as in order" + (d.empty() ? "" : ": " + d));
+
+  std::printf("G2. a refused region changes nothing (reconcile before rowsChanged)\n");
+  Host q;
+  check(q.setup(manifest(kAutoX, kFixedY)), "loads");
+  check(live(q, bars(50, 51)), "one row: the line marks have no segment, so are unwired");
+  const std::string view0 = q.mb.viewportJson();
+  const auto dom0 = q.mb.manifest()->scale("sx")->domain();
+  // Squat the lineAA mark's vertex buffer id with a control-path buffer.
+  check(q.cp.applyJsonText(R"({"cmd":"createBuffer","id":)" + std::to_string(vb(1)) +
+                           R"(,"byteLength":0})")
+            .ok,
+        "a control-path buffer squats the lineAA mark's reserved id");
+  auto r = region(q, 0, 10, bars(0, 10));
+  check(!r.result.ok() && has(r.result.message, "reserved manifest range"),
+        "the region is refused by name: " + r.result.message);
+  const auto dom1 = q.mb.manifest()->scale("sx")->domain();
+  check(q.mb.viewportJson() == view0, "the view is unchanged: " + q.mb.viewportJson());
+  check(dom1.empty == dom0.empty && dom1.min == dom0.min && dom1.max == dom0.max,
+        "the X auto-domain is unchanged");
+  check(heldX(q) == xs(50, 51) && q.mb.discoveredExtents("bars").size() == 1,
+        "rows and extents are unchanged");
 }
 
 void testStreamingStateRefolds() {
@@ -578,6 +635,7 @@ int main() {
   testRefusals();
   testIdempotent();
   testStreamingStateRefolds();
+  testReviewRegressions();
   std::printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }

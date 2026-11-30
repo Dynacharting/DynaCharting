@@ -355,9 +355,6 @@ class ManifestSceneBinding {
   static void addExtent(std::vector<XInterval>& ext, XInterval iv);
   // Record a live append of `n` rows whose x values are `xs` (after it is in).
   void noteLiveAppend(Rows& rows, const float* xs, std::size_t n);
-  // An append that is not a tail write (rows behind the held tail, or out of
-  // order among themselves): merged by x through replaceRows.
-  ManifestResult mergeAppend(std::vector<StagedRows>& staged);
   // Replace whole columns of the given sources, tell the manifest which rows
   // moved, and rebuild; roll every column back and repair the view on failure.
   struct Replacement {
@@ -389,6 +386,9 @@ class ManifestSceneBinding {
     std::vector<std::pair<Id, std::vector<std::uint8_t>>> columns;
   };
   ManifestResult appendRows(std::vector<StagedRows>& staged);
+  // ENC-1717 — an append that is not a tail write (rows behind the held tail,
+  // or out of order among themselves): merged by x through replaceRows.
+  ManifestResult mergeAppend(std::vector<StagedRows>& staged);
   ManifestResult checkStreamBinding(const Manifest& m, const StreamSchema& s) const;
 
   ManifestResult rebuild();
