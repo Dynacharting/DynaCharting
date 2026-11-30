@@ -163,9 +163,12 @@ int main() {
     m.erase(np, std::string(",\"nice\":true").size());
     auto r = V.validate(m);
     check(!r.valid(), "band scale over f32 invalidates");
+    // ENC-1697: yp no longer has a domainFrom (a fit owns a Y scale's domain), so
+    // the f32 column reaches the band scale through the candle's channel binding,
+    // and the refusal is localized to that mark.
     check(hasIssue(r, dc::ValidationCheck::ColumnSet, dc::Severity::Error,
-                   "rejects field", "yp"),
-          "band-on-f32 localized to scale 'yp'");
+                   "rejects field", "candles"),
+          "band-on-f32 localized to the mark binding it ('candles')");
     auto rn = V.validate(withNice);
     check(!rn.valid() && hasIssue(rn, dc::ValidationCheck::Structure,
                                   dc::Severity::Error, "unknown param 'nice'", "yp"),
