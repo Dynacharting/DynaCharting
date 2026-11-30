@@ -1890,6 +1890,39 @@ None yet.
 
 ---
 
+## DC-L-1725 — The browser wasm has a 70 MB size budget, and `pnpm test` fails past it 🟢
+
+**Claim.** The committed browser module `packages/dc-wasm/wasm/dc_engine_host.wasm` must not
+exceed **70,000,000 bytes** (70 MB, decimal). The budget was set by Nick on 2026-11-30, when the
+module was **5,483,691 B** (after ENC-1711; 7.8% of the budget). It is a deliberate ceiling, not
+a target: this is heavy software and its current size is acceptable. Three things to know:
+
+1. **The budget is one constant** — `WASM_SIZE_BUDGET_BYTES` in `scripts/check-wasm-size.sh`.
+   Raising it is a deliberate decision on its own ticket (restamp this entry and CLAUDE.md's
+   WASM section with it), never the way to turn a red test green.
+2. **It measures the committed bytes, not a build.** The wasm is committed and rebuilt by hand
+   (CLAUDE.md, *WASM / browser build*), so a source change that would grow it does not trip the
+   budget until someone rebuilds and commits the artifact.
+3. **It covers the `.wasm` only.** `dc_engine_host.js` (~275 KB) and the transfer
+   (compressed) size are not budgeted.
+
+**Re-check.**
+```bash
+bash scripts/check-wasm-size.sh
+#  -> ok   wasm size 5483691 B (5.48 MB) of budget 70000000 B (70.00 MB) — 7.8% used, headroom 64516309 B (64.52 MB)
+bash scripts/check-wasm-size.sh --budget 5483690; echo $?
+#  -> FAIL … EXCEEDS budget 5483690 B … by 1 B … / 1   (the negative control; wasm-size.test.ts runs it too)
+```
+
+**Working around it.** Over budget: shrink the module (`wasm-census.sh` says what is in it,
+DC-L-1112), or raise the constant as a decision on its own ticket.
+
+**Ticket.** None — this records a decision, not a defect.
+
+**Verified at** the ENC-1725 branch (base `cc5c2d6`), 2026-11-30 — both re-checks above as shown.
+
+---
+
 ## DC-L-1112 — The browser wasm contains 66 of the core's 178 translation units, and 16 whole subsystems are not in it at all 🔴
 
 > **Restamped by ENC-1693 (2026-11-30): the manifest layer is now IN the module.**
