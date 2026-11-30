@@ -377,6 +377,11 @@ int main(int argc, char* argv[]) {
   dc::CommandProcessor cp(scene, reg);
   dc::IngestProcessor ingest;
   cp.setIngestProcessor(&ingest);
+  // ENC-1680: a deleted / keepLast-emptied buffer must leave the render store
+  // too, or its old bytes stay drawable (syncAllGpuBuffers skips empty ones).
+  cp.setBufferBytesChangedHook([&ingest, &backend](dc::Id id) {
+    syncTouchedBuffersToGpu({id}, ingest, backend->store());
+  });
 
   // ---- 5. Reconcile scene from document ----
   dc::SceneReconciler reconciler(cp);

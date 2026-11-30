@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **197** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **198** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "197/197 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "198/198 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,15 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 249  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 197  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 250  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 198  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:1986-2636` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 197 outside, 249 total. (It was `1916-2489` at ENC-1249's stamp and `1899-…` before
+`core/CMakeLists.txt:1994-2644` — verified by counting, not assumed: 52 `add_test(` inside that
+one block, 198 outside, 250 total. (It was `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
-374, 391 and 1986, and the first three contain **no** `add_test` at all, so the "fourth hit"
+374, 391 and 1994, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
 
 **Target-level gap: 51 executables**, and the breakdown matters because two of the things people
@@ -145,6 +145,11 @@ every one of those five is inside the 52, so the default build proves none of th
 corrections carried by this stamp: the left-hand number was already **197**, not the 196 stated
 since ENC-1265, so Q6's `declared - registered = gap` identity was red on `main` by one; and the
 `if (DC_HAS_DAWN)` range moved from `1916-2489` to `1986-2636` — **re-derive it, never quote it**.
+**Verified at** `6d03295` + the ENC-1680 branch, 2026-11-30 — ENC-1680 added one default-build
+test (`dc_enc1680_buffer_delete`), taking the pair to **198/250** with the gap UNCHANGED at **52**
+(`grep` counts above, measured in the ENC-1680 worktree; default `ctest` 198/198 green). The
+`DC_HAS_DAWN` block moved to `1994-2644` and still holds exactly 52 `add_test(`. No Dawn build
+was made, so the executable counts are carried forward from ENC-1432.
 
 ---
 
@@ -171,7 +176,7 @@ So even a chart that authored real `textSDF@1` geometry renders textless here.
 
 **Re-check.**
 ```bash
-sed -n '402,430p' core/src/host/JsonHost.cpp                  # --png returns before writeTextOverlay
+sed -n '436,465p' core/src/host/JsonHost.cpp                  # --png returns before writeTextOverlay
 sed -n '146,147p'  core/src/host/JsonHost.cpp                 # DawnHostBackend(atlas = nullptr, ...)
 sed -n '154,155p'  core/src/gpu/DawnSceneRenderer.cpp         # textSDF@1 registered only if textSdf_
 sed -n '391,398p'  core/src/gpu/DawnSceneRenderer.cpp         # unregistered pipeline => silently skipped
@@ -197,6 +202,11 @@ intended behaviour. See also `CHART_AUTHORING.md` §"Text and static captures (E
 **Verified at** `6684a00`, 2026-09-14 — both mechanisms traced in source; `6684a00` itself is
 documentation-only (`git show --stat 6684a00` → 4 files, all docs/comments), so nothing about
 the behaviour changed when it was written down.
+**Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which edits `JsonHost.cpp`
+(+5 lines, a buffer-delete hook after `cp.setIngestProcessor`). The first `sed` range was
+**already stale before it** — at `6d03295` `402-430` landed on `syncAllGpuBuffers`, not the
+`--png` return — and now reads `436-465`: the ENC-992 comment at 441, `writeTextOverlay` at 465.
+`146-147` (`atlas = nullptr`) is above the insertion and unmoved. Re-derive, do not quote.
 
 ---
 
@@ -261,8 +271,8 @@ merged main, independently of the implementing agent.
 effect on any rendered pixel**. The item draws in its flat base colour. This is true of the
 native Dawn renderer, not merely of the WASM build.
 
-**Where it dies.** The command parses (`core/src/commands/CommandProcessor.cpp:171` →
-`:1275`) and the state is stored on the DrawItem (`core/include/dc/scene/Types.hpp:130-136`:
+**Where it dies.** The command parses (`core/src/commands/CommandProcessor.cpp:199` →
+`:1345`; they were `:171`/`:1275` before ENC-1680 inserted a buffer-delete hook above both) and the state is stored on the DrawItem (`core/include/dc/scene/Types.hpp:130-136`:
 `gradientType`, `gradientAngle`, `gradientColor0/1`, `gradientCenter`, `gradientRadius`). It is
 then faithfully round-tripped by the serializer, the reconciler and the scene document — and
 read by **no renderer backend at all**. All 13 Dawn backends live under `core/src/gpu/`
@@ -293,6 +303,11 @@ keep returning `ok:true` for a no-op.
 
 **Verified at** `6684a00`, 2026-09-14 — command traced parse → storage → consumers; zero reads
 under `core/src/gpu/`; zero `gradientType` strings in the committed wasm.
+**Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch — the `core/src/gpu/` grep
+still returns **0**. Correction: `strings packages/dc-wasm/wasm/dc_engine_host.wasm | grep -c
+gradientType` is **1**, not 0, and was already 1 in the artifact at `6d03295` — it is the JSON
+key literal the command parser reads, which is §C7's point (`strings` is an Embind/literal test,
+not a code-presence test). Nothing reads it in a renderer.
 
 ---
 
@@ -426,8 +441,8 @@ and are always recorded on `getLastErrors()`. Regression test:
    calls `target.applyControl(step.command)` and discards the result.
 2. **`console.warn` is the default**, which is invisible in a headless runner, in CI, and in the
    corpus runner unless console is explicitly captured.
-3. **The raw Embind surface is unchanged.** `core/wasm/dc_engine_host.cpp:565` returns a plain
-   `DcControlResult`. Driving the module directly — as `validate-node.mjs` does — gets no
+3. **The raw Embind surface is unchanged.** `core/wasm/dc_engine_host.cpp:186` returns a plain
+   `DcControlResult` (re-derived under ENC-1680; the `:565` that stood here had already drifted). Driving the module directly — as `validate-node.mjs` does — gets no
    warning at all.
 4. **Before the module is ready, rejections are reported as success.** Buffered commands
    `return { ok: true }` unconditionally (`EngineHost.ts:533-536`) and only surface on drain. So
@@ -471,13 +486,13 @@ single authoritative hit test — use `pickAsync` there.
 
 **Re-check.**
 ```bash
-sed -n '429,435p' core/wasm/dc_engine_host.cpp                            # double pick(int w, int h, int x, int y)
+sed -n '553,559p' core/wasm/dc_engine_host.cpp                            # double pick(int w, int h, int x, int y)
 grep -n 'function("pick"' core/wasm/dc_engine_host.cpp                    # the only pick export
 strings packages/dc-wasm/wasm/dc_engine_host.wasm | grep -c renderPick    # 0
 ```
 
 **Not reproducible under node**, and this matters: `pick` returns 0 there because there is no
-WebGPU device (`ensureRenderer()` fails, `core/wasm/dc_engine_host.cpp:431`), not because the
+WebGPU device (`ensureRenderer()` fails, `core/wasm/dc_engine_host.cpp:555`), not because the
 pick path is unwired. `packages/dc-wasm/scripts/validate-node.mjs:6-7` says so; the browser
 harness is `examples/engine_host_demo.html`. **A zero from node is not evidence about picking.**
 See §C3 — this exact confusion produced a wrong diagnosis once already.
@@ -489,6 +504,10 @@ meant to be used directly.
 `dc_engine_host.cpp` (+1 line above `pick`, bindings block now `584-624`) **and rebuilds the
 committed wasm**. `renderPick` is still absent from the rebuilt artifact: adding an export does
 not drag in neighbouring symbols.
+**Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which edits
+`dc_engine_host.cpp` (+15 lines in the constructor) and rebuilds the committed wasm: `pick` is now
+at `553`, its `ensureRenderer()` guard at `555` (both already past the old `429`/`431` before this
+branch); the `function("pick"` grep still finds the one export; `renderPick` strings: **0**.
 
 ---
 
@@ -1829,6 +1848,10 @@ functions and 0 matching `EncodePass`, `markSpecOf`, `Recipe`, `Manifest`, `Tabl
 `node packages/dc-wasm/scripts/validate-node.mjs` PASS; default `ctest --test-dir build`
 197/197 with `dc_gpu`, `dc_json_host` and the headless servers excluded at configure time
 (DC-L01).
+**Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact
+with a buffer-delete hook in `DcEngineHost` (2,986,694 → 3,034,126 bytes; a `std::function`, its lambda and
+the in-frame snapshot/rollback): `wasm-census.sh` still reports **148 total, 16 extracted**, the probe relink equals the new
+artifact after stripping `name`, and 8,935 defined functions. The TU set is unchanged.
 
 ---
 
