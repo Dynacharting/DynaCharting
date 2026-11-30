@@ -10,6 +10,7 @@
 #include <rapidjson/writer.h>
 
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <sstream>
 
@@ -53,7 +54,8 @@ Value typesOf(unsigned t, Alloc& a) {
 // A number as JSON: an integer when it is one (so `0` is not written `0.0`).
 Value num(double d) {
   Value v;
-  if (d == static_cast<double>(static_cast<std::int64_t>(d)))
+  // Range-check before the cast: casting an out-of-range double is UB.
+  if (std::isfinite(d) && std::floor(d) == d && d >= -9.0e18 && d <= 9.0e18)
     v.SetInt64(static_cast<std::int64_t>(d));
   else
     v.SetDouble(d);
@@ -68,7 +70,11 @@ Value paramJson(const ParamSpec& p, Alloc& a) {
   o.AddMember("types", typesOf(p.types, a), a);
   o.AddMember("required", p.required, a);
   if (p.nonEmpty) o.AddMember("nonEmpty", true, a);
-  if (!p.allowed.empty()) o.AddMember("allowed", strArray(p.allowed, a), a);
+  if (!p.allowed.empty()) {
+    o.AddMember("allowed", strArray(p.allowed, a), a);
+    if (p.disallowedStatus != ManifestStatus::BadParam)
+      o.AddMember("disallowedStatus", Value(toString(p.disallowedStatus), a), a);
+  }
   if (p.integer) o.AddMember("integer", true, a);
   if (p.ranged) {
     o.AddMember("min", num(p.minValue), a);
@@ -128,6 +134,7 @@ bool buildCatalogue(const InstructionRegistry& reg, Document& doc, std::string& 
     Value o(rapidjson::kObjectType);
     o.AddMember("key", str(s->key, a), a);
     o.AddMember("path", str(s->path(), a), a);
+    if (!s->wrapperKey.empty()) o.AddMember("wrapperKey", str(s->wrapperKey, a), a);
     o.AddMember("shape", Value(shapeName(s->shape), a), a);
     o.AddMember("category", Value(toString(s->category), a), a);
     o.AddMember("prefix", str(s->prefix, a), a);
@@ -136,6 +143,7 @@ bool buildCatalogue(const InstructionRegistry& reg, Document& doc, std::string& 
     o.AddMember("required", s->required, a);
     o.AddMember("nonEmpty", s->nonEmpty, a);
     o.AddMember("order", s->order, a);
+    o.AddMember("unknownStatus", Value(toString(s->unknownStatus), a), a);
     o.AddMember("doc", str(s->doc, a), a);
     sections.PushBack(o, a);
   }
@@ -189,6 +197,18 @@ bool buildCatalogue(const InstructionRegistry& reg, Document& doc, std::string& 
                       "scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
                       a),
                 a);
+  doc.AddMember(
+      "scope",
+      Value("The params schemas are exactly what the engine's generic param check "
+            "enforces. Not expressed here: rules a unit checks in its own apply "
+            "step (e.g. scale domain/range consistency, column dtypes against a "
+            "mark's pipeline), and the front-end's walk rules (id/version are "
+            "strings, version equals `language`, ids unique within a list "
+            "section, `@major` syntax, a dotted type must carry its section's "
+            "prefix). A manifest that passes this schema can still fail "
+            "Manifest::load / ManifestValidator; their verdict is authoritative.",
+            a),
+      a);
   doc.AddMember("sections", sections, a);
   doc.AddMember("instructions", units, a);
   return true;
@@ -273,6 +293,7 @@ std::string renderMarkdown(const Document& doc) {
        "(manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` "
        "both dispatch every node through it: an instruction, a major or a param "
        "that is not listed here is an error, never ignored.\n\n"
+    << "**Scope.** " << get(doc, "scope") << "\n\n"
     << "A node names its instruction with its section's type key. Inside a "
        "section a bare type is prefixed with the section's prefix "
        "(`\"linear\"` in `scales` is `scale.linear`), and a type with no `@major` "
@@ -327,6 +348,8 @@ std::string renderMarkdown(const Document& doc) {
 void cardParams(std::ostringstream& o, const Value& p, const std::string& path) {
   o << "- `" << path << "`: " << joinStrings(p["types"], "|", false);
   if (flag(p, "required")) o << ", REQUIRED";
+  if (flag(p, "nonEmpty")) o << ", non-empty";
+  if (flag(p, "integer")) o << ", integer";
   if (p.HasMember("allowed")) o << ", one of " << joinStrings(p["allowed"], ", ", true);
   if (p.HasMember("entryKeys")) o << ", keys " << joinStrings(p["entryKeys"], ", ", true);
   if (p.HasMember("min")) o << ", in [" << compact(p["min"]) << ", " << compact(p["max"]) << "]";

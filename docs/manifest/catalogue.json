@@ -1,12 +1,14 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:d419de9bf5a93402",
+  "fingerprint": "fnv1a64:50864ec77ac86d3f",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
+  "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
     {
       "key": "data",
       "path": "data.sources",
+      "wrapperKey": "sources",
       "shape": "list",
       "category": "data",
       "prefix": "source",
@@ -15,6 +17,7 @@
       "required": true,
       "nonEmpty": true,
       "order": 10,
+      "unknownStatus": "UnknownInstruction",
       "doc": "Data sources: each declares a table of typed columns."
     },
     {
@@ -27,6 +30,7 @@
       "required": false,
       "nonEmpty": false,
       "order": 15,
+      "unknownStatus": "UnknownInstruction",
       "doc": "Transforms (optional): each derives a dataset from a source or another transform; marks and scales name it like a source."
     },
     {
@@ -40,6 +44,7 @@
       "required": false,
       "nonEmpty": false,
       "order": 20,
+      "unknownStatus": "UnknownCoords",
       "doc": "The coordinate system (optional)."
     },
     {
@@ -52,6 +57,7 @@
       "required": true,
       "nonEmpty": true,
       "order": 30,
+      "unknownStatus": "UnknownScaleType",
       "doc": "Scales: each maps a data domain onto a range."
     },
     {
@@ -64,6 +70,7 @@
       "required": true,
       "nonEmpty": true,
       "order": 40,
+      "unknownStatus": "UnknownMarkType",
       "doc": "Marks: each encodes a source's rows onto a pipeline."
     }
   ],
@@ -1527,6 +1534,7 @@
                       "timestamp",
                       "list"
                     ],
+                    "disallowedStatus": "UnknownDType",
                     "doc": "Column dtype. Optional; f32 when omitted."
                   },
                   {
@@ -1579,6 +1587,7 @@
                   "timestamp",
                   "list"
                 ],
+                "disallowedStatus": "UnknownDType",
                 "doc": "Column dtype. Optional; f32 when omitted."
               },
               {

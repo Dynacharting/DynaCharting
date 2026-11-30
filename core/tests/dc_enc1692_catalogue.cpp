@@ -165,7 +165,14 @@ int main(int argc, char** argv) {
 
   if (argc > 1) {
     // Negative controls: run A against a mutated registry. ctest passes them only
-    // when the DRIFT DETECTED line for catalogue.json is printed.
+    // when the DRIFT DETECTED line for catalogue.json is printed. Precondition: the
+    // committed files match the UNMUTATED registry, so the drift line can only
+    // come from the mutation (a missing or already-stale file would print it too).
+    if (!driftCheck(reg, false, false)) {
+      std::printf("PRECONDITION FAILED: the committed catalogue already differs from "
+                  "the registry; this control proves nothing until it is regenerated\n");
+      return 2;
+    }
     if (std::strcmp(argv[1], "--negctl-mutate-doc") == 0)
       return driftCheck(mutated(reg, candle, mutateDoc), false) ? 0 : 1;
     if (std::strcmp(argv[1], "--negctl-mutate-schema") == 0)

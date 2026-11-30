@@ -11,11 +11,13 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-build="${1:-build}"
-case "$build" in
-  /*) ;;
-  *) build="$repo/$build" ;;
-esac
+# The tool is defined with the tests, so the build dir needs DC_BUILD_TESTS=ON
+# (the default). A relative build-dir is resolved against the current directory.
+if [ "$#" -ge 1 ]; then
+  build="$(cd "$1" 2>/dev/null && pwd || echo "$PWD/$1")"
+else
+  build="$repo/build"
+fi
 
 if [ ! -f "$build/CMakeCache.txt" ]; then
   cmake -S "$repo" -B "$build"

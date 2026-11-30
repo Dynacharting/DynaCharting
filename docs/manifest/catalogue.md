@@ -6,10 +6,12 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:d419de9bf5a93402`
+- Fingerprint: `fnv1a64:50864ec77ac86d3f`
 - 21 instructions in 5 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
+
+**Scope.** The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.
 
 A node names its instruction with its section's type key. Inside a section a bare type is prefixed with the section's prefix (`"linear"` in `scales` is `scale.linear`), and a type with no `@major` means major 1. A node with no type uses the section's default type.
 
