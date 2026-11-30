@@ -6,7 +6,9 @@
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Scene.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <unordered_set>
@@ -181,6 +183,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   json_ = jsonText;
   columns_.clear();
   rows_.clear();
+  hasXWindow_ = false;
   return wire(*manifest_);
 }
 
@@ -316,7 +319,10 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     // a null column). Re-load the same manifest so every scale starts clean,
     // then fold the restored columns from row 0.
     auto fresh = std::make_unique<Manifest>();
-    if (fresh->load(json_).ok()) manifest_ = std::move(fresh);
+    if (fresh->load(json_).ok()) {
+      if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
+      manifest_ = std::move(fresh);
+    }
     if (!rebuild().ok()) unwireMarks();
     return r;
   }
@@ -331,8 +337,8 @@ std::size_t ManifestSceneBinding::rowCount(const std::string& sourceId) const {
 // ===========================================================================
 // rebuild + wire
 // ===========================================================================
-ManifestResult ManifestSceneBinding::rebuild() {
-  const BufferByteSource src{
+BufferByteSource ManifestSceneBinding::byteSource() const {
+  return BufferByteSource{
       [this](Id id) -> const std::uint8_t* {
         auto it = columns_.find(id);
         return (it == columns_.end() || it->second.empty()) ? nullptr
@@ -343,7 +349,10 @@ ManifestResult ManifestSceneBinding::rebuild() {
         return it == columns_.end() ? 0u
                                     : static_cast<std::uint32_t>(it->second.size());
       }};
-  ManifestResult r = manifest_->build(src, idBase_ + 16);
+}
+
+ManifestResult ManifestSceneBinding::rebuild() {
+  ManifestResult r = manifest_->build(byteSource(), idBase_ + 16);
   if (!r.ok()) return r;
   unwireMarks();
   return wire(*manifest_);
@@ -413,7 +422,98 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
       *live = styled;
     }
   }
+  return applyFitTransforms();
+}
+
+// ===========================================================================
+// fit transforms (ENC-1697)
+// ===========================================================================
+namespace {
+std::string num(double v) {
+  char buf[40];
+  std::snprintf(buf, sizeof buf, "%.9g", v);
+  return buf;
+}
+}  // namespace
+
+ManifestResult ManifestSceneBinding::applyFitTransforms() {
+  const auto& fits = manifest_->fits();
+  for (std::size_t i = 0; i < fits.size(); ++i) {
+    const FitState& s = fits[i];
+    if (!s.fitted) continue;
+    std::vector<Id> items;
+    for (const CompiledMark& cm : manifest_->compiledMarks()) {
+      if (std::find(s.markIds.begin(), s.markIds.end(), cm.id) == s.markIds.end())
+        continue;
+      if (scene_.getDrawItem(cm.result.drawItem.id)) items.push_back(cm.result.drawItem.id);
+    }
+    if (items.empty()) continue;
+    const Id tid = idBase_ + kTransformOffset + static_cast<Id>(i);
+    std::string err;
+    if (!scene_.hasTransform(tid)) {
+      if (!command(R"({"cmd":"createTransform","id":)" + std::to_string(tid) + "}",
+                   &err)) {
+        return fail(ManifestStatus::DuplicateId,
+                    "fit on scale '" + s.scaleId + "': cannot create its transform: " + err);
+      }
+    }
+    if (std::find_if(transforms_.begin(), transforms_.end(),
+                     [&](const auto& p) { return p.second == tid; }) == transforms_.end())
+      transforms_.emplace_back(s.scaleId, tid);
+    const bool ok = command(R"({"cmd":"setTransform","id":)" + std::to_string(tid) +
+                                R"(,"sx":)" + num(s.transform.sx) + R"(,"sy":)" +
+                                num(s.transform.sy) + R"(,"tx":)" + num(s.transform.tx) +
+                                R"(,"ty":)" + num(s.transform.ty) + "}",
+                            &err);
+    if (!ok) {
+      return fail(ManifestStatus::DuplicateId,
+                  "fit on scale '" + s.scaleId + "': cannot set its transform: " + err);
+    }
+    for (Id di : items) {
+      if (!command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(di) +
+                       R"(,"transformId":)" + std::to_string(tid) + "}",
+                   &err)) {
+        return fail(ManifestStatus::DuplicateId,
+                    "fit on scale '" + s.scaleId + "': cannot attach its transform: " + err);
+      }
+    }
+  }
   return {};
+}
+
+ManifestResult ManifestSceneBinding::refitOnly() {
+  if (manifest_->refit(byteSource())) return rebuild();  // a reference re-anchored
+  return applyFitTransforms();
+}
+
+ManifestResult ManifestSceneBinding::setVisibleXWindow(double x0, double x1) {
+  if (auto f = refuseInFrame("setVisibleXWindow"); !f.ok()) return f;
+  if (!manifest_) {
+    return fail(ManifestStatus::MissingSection,
+                "setVisibleXWindow: no manifest is loaded (call loadManifest first)");
+  }
+  if (!std::isfinite(x0) || !std::isfinite(x1)) {
+    return fail(ManifestStatus::BadParam, "setVisibleXWindow: the window must be finite");
+  }
+  hasXWindow_ = true;
+  xWindow0_ = x0;
+  xWindow1_ = x1;
+  manifest_->setVisibleXWindow(x0, x1);
+  return refitOnly();
+}
+
+ManifestResult ManifestSceneBinding::clearVisibleXWindow() {
+  if (auto f = refuseInFrame("clearVisibleXWindow"); !f.ok()) return f;
+  if (!manifest_) return {};
+  hasXWindow_ = false;
+  manifest_->clearVisibleXWindow();
+  return refitOnly();
+}
+
+Id ManifestSceneBinding::fitTransformId(const std::string& scaleId) const {
+  for (const auto& [sid, tid] : transforms_)
+    if (sid == scaleId && scene_.hasTransform(tid)) return tid;
+  return 0;
 }
 
 void ManifestSceneBinding::unwireMarks() {
@@ -426,9 +526,12 @@ void ManifestSceneBinding::unwireMarks() {
     command(R"({"cmd":"delete","id":)" + std::to_string(id) + "}", nullptr);
     store_.setCpuData(id, nullptr, 0);
   }
+  for (const auto& [sid, tid] : transforms_)
+    command(R"({"cmd":"delete","id":)" + std::to_string(tid) + "}", nullptr);
   drawItems_.clear();
   geometries_.clear();
   buffers_.clear();
+  transforms_.clear();
 }
 
 void ManifestSceneBinding::clear() {
