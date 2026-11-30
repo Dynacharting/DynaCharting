@@ -163,6 +163,10 @@ default-build tests (`dc_enc1692_catalogue` and its two negative controls
 `dc_enc1692_negctl_mutate_{doc,schema}`), taking the pair to **203/255** with the gap UNCHANGED
 at **52**; default `ctest` 203/203 green. The `DC_HAS_DAWN` block moved to `2049-2699` and still
 holds exactly 52 `add_test(`. No Dawn build was made.
+**Restamped** on the ENC-1693 branch (base `2316a52`), 2026-11-30 — ENC-1693 added one
+default-build test (`dc_enc1693_manifest_scene`), taking the pair to **204/256** with the gap
+UNCHANGED at **52**; default `ctest` 204/204 green. The `DC_HAS_DAWN` block moved to `2059-2709`
+and still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
@@ -1759,9 +1763,24 @@ the port: both anchor PASS lines print, two `TransformNotExecuted` returns in `b
 
 ---
 
-## DC-L-1112 — The browser wasm contains 16 of the core's 148 translation units, and 22 whole subsystems are not in it at all 🔴
+## DC-L-1112 — The browser wasm contains 64 of the core's 176 translation units, and 16 whole subsystems are not in it at all 🔴
 
-**Claim.** `packages/dc-wasm/wasm/dc_engine_host.wasm` — the artifact `customer-layer` ships —
+> **Restamped by ENC-1693 (2026-11-30): the manifest layer is now IN the module.**
+> `manifestCatalogue` / `loadManifest` / `ingestColumns` (29 methods now, the 26 below plus those
+> three) reach `manifest/`, `manifest/instructions/`, `encode/`, `data/`, `scale/` and
+> `transform/transforms/`, so the census is now **64 of 176** `libdc.a` members extracted and
+> **16** zero-code subsystems: `anim/`, `binding/`, `debug/`, `drawing/`, `export/`, `geo/`,
+> `geometry/`, `interaction/`, `layout/`, `measure/`, `minimap/`, `recipe/` (20 TUs — every recipe
+> is still absent), `selection/`, `session/`, `style/`, `viewport/`. `dc::EncodePass`,
+> `dc::markSpecOf`, `dc::LinearScale` and `dc::TableStore` are now **PRESENT**; `Recipe`,
+> `serializeScene`, `serializeChartState` and `DChartFileIO` are still **ABSENT**. So the render-
+> correctness SPEC §5 **Q1** consequence below ("D2/D4 hold on nothing a browser user sees") no
+> longer holds for a manifest-path view — it still holds for every recipe. The cost was
+> **+2,372,349 B** of `.wasm` (3,034,126 → 5,406,475), nineteen times this entry's EncodePass floor;
+> **DC-L-1693** says why. Everything below the re-check stamp is the ENC-1112 measurement at
+> `d66e500` and is kept as history (§H device 4); the re-check's expected output is updated.
+
+**Claim (ENC-1112, at `d66e500`).** `packages/dc-wasm/wasm/dc_engine_host.wasm` — the artifact `customer-layer` ships —
 contains **16 of `libdc.a`'s 148 translation units**. **Twenty-two of the 32**
 `core/src/` subsystem directories that hold archive members contribute **zero functions**:
 `recipe/` (20 TUs), `transform/transforms/` (17), `data/` (16), `interaction/` (13),
@@ -1870,8 +1889,10 @@ bash packages/dc-wasm/scripts/wasm-census.sh \
      dc::EncodePass dc::markSpecOf Recipe dc::LinearScale dc::TableStore \
      dc::serializeScene dc::serializeChartState dc::DChartFileIO \
      dc::serializeSceneDocument dc::sceneToDocument
-#  -> 148 total, 16 extracted; 22 zero-code subsystems;
-#     the first eight ABSENT, the last two PRESENT; exit 1 (an ABSENT answer, not a failure)
+#  -> since ENC-1693: 176 total, 64 extracted; 16 zero-code subsystems; EncodePass, markSpecOf,
+#     LinearScale, TableStore, serializeSceneDocument, sceneToDocument PRESENT; Recipe,
+#     serializeScene, serializeChartState, DChartFileIO ABSENT; exit 1 (an ABSENT answer, not a failure)
+#  (at d66e500, ENC-1112: 148 total, 16 extracted; 22 zero-code subsystems; first eight ABSENT)
 ```
 `wasm-census.sh` relinks the **same** link command (read out of `build-wasm/build.ninja`, so it cannot drift
 from `core/CMakeLists.txt`) with `--profiling-funcs`, and then **proves that is all it did**: it
