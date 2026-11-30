@@ -107,13 +107,24 @@ describe("the committed dc_engine_host.wasm — what is measurable from it (ENC-
     expect(text).not.toMatch(/EncodePass/);
   });
 
-  // ENC-1693: EncodePass, markSpecOf and LinearScale are now PRESENT as code
-  // (DC-L-1112 restamp) and still absent as literals — which is the point: this
-  // pins "no literal", and only wasm-census.sh answers "is the code there".
+  // ENC-1693: EncodePass and markSpecOf are now PRESENT as code (DC-L-1112
+  // restamp) and still absent as literals — which is the point: this pins "no
+  // literal", and only wasm-census.sh answers "is the code there".
   it("leaves no literal for these C++ names, whether or not their code is in the module", () => {
-    for (const absent of ["EncodePass", "markSpecOf", "treemap", "LinearScale", "DChartFileIO"]) {
+    for (const absent of ["EncodePass", "markSpecOf", "treemap", "DChartFileIO"]) {
       expect(text, `${absent} appeared as a literal — re-run wasm-census.sh and restamp DC-L-1112`)
         .not.toContain(absent);
     }
+  });
+
+  // ENC-1693 — a THIRD way `strings` misleads. dc::LinearScale is polymorphic
+  // (it derives from dc::Scale), so once ENC-1693 linked it its RTTI type name
+  // is a literal in the data section: `N2dc11LinearScaleE`, the Itanium mangling.
+  // A `strings | grep LinearScale` hit therefore now means "a vtable/typeinfo for
+  // it is linked", not "the name was bound", and it appears with no Embind
+  // binding at all. Pin that it is ONLY the mangled typeinfo form.
+  it("names a linked polymorphic class only through its mangled RTTI name", () => {
+    const hits = text.split("\n").filter((l) => l.includes("LinearScale"));
+    expect(hits).toEqual(["N2dc11LinearScaleE"]);
   });
 });
