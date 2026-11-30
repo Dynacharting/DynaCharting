@@ -85,7 +85,8 @@ std::string candleManifest(const std::string& sourceNode) {
     "yHigh":{"scale":"sy","field":"h"},"yLow":{"scale":"sy","field":"l"},
     "width":{"value":0.4},
     "color":{"condition":{"value":"#26a69a"},"value":"#ef5350"}}}],
-"fit":[{"type":"fit.visibleX@1","scale":"sy"}]})";
+"fit":[{"type":"fit.visibleX@1","scale":"sy"}],
+"follow":{"type":"follow.live@1"}})";
 }
 
 // Fields deliberately NOT in the schema's lane order (o,h,l,c): de-interleaving
@@ -300,7 +301,8 @@ void testEquivalence() {
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"close","type":"line","from":"bars","pipeline":"line2d@1",
   "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"c"}}}],
-"fit":[{"type":"fit.lifetime@1","scale":"sy"}]})";
+"fit":[{"type":"fit.lifetime@1","scale":"sy"}],
+"follow":{"type":"follow.live@1"}})";
   check(sub.mb.load(subJson).ok(), "A: a subset manifest loads before its schema");
   check(sub.mb.registerStreamSchema(kOhlcBarsSchema).ok(),
         "A: the schema registers after the manifest");
@@ -332,7 +334,8 @@ void testFieldAbsent() {
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"vol","type":"line","from":"bars","pipeline":"line2d@1",
   "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"v"}}}],
-"fit":[{"type":"fit.lifetime@1","scale":"sy"}]})";
+"fit":[{"type":"fit.lifetime@1","scale":"sy"}],
+"follow":{"type":"follow.live@1"}})";
 
   {  // schema first, then the manifest
     Host h;

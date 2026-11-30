@@ -182,10 +182,17 @@ The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No 
 **Restamped** on the ENC-1695 branch (base `44bb322`), 2026-11-30 — ENC-1695 added one
 default-build test (`dc_enc1695_source_stream`), taking the pair to **210/262** with the gap
 UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
+<<<<<<< HEAD
 **Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — ENC-1696
 added one default-build test (`dc_enc1696_axes`), taking the pair to **211/263** with the gap
 UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block (guard at line 2130)
 still holds exactly 52 `add_test(`. No Dawn build was made.
+=======
+**Restamped** on the ENC-1698 branch (merged with `main` at `95b6213`), 2026-11-30 — ENC-1698
+added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **211/263** with
+the gap UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block holds exactly
+52 `add_test(` (block at `2127-2777`). No Dawn build was made.
+>>>>>>> origin/main
 
 ---
 
@@ -1910,7 +1917,8 @@ domain and the fit is a y scale+offset on a transform (`dc::FitState`,
    transform, so with a `layout.pane@1` (ENC-1711) a fitted mark carries the plot-box transform
    COMPOSED with its fit (L.x; L.sy·F.y), re-composed on every fit or surface-size change, and
    not the bare plot-box one. `follow.*`/pan (ENC-1698) must compose into the same transform,
-   not replace it.
+   not replace it. *(ENC-1698 did: the view window is the x half of both the base and the
+   fit transforms, L.sx·V — DC-L-1698.)*
 3. **A re-anchor is a full re-encode.** When the fit and the reference differ by more than
    `kFitMaxRatio` (8) in span or position, the reference moves to the fit. Measured
    (`dc_enc1697_fit_precision`, H = 4096 px): the transform's worst f32 error grows as R²
@@ -1926,8 +1934,10 @@ domain and the fit is a y scale+offset on a transform (`dc::FitState`,
    review fixes included; +268,342 B on ENC-1693's base before them); 71 of 183 `libdc.a` members are now extracted (66 of 178
    before) — the five new ones are the fit files.
 6. `fit.visibleX@1` is **O(rows)** per refit (the window is not assumed sorted), and its window is
-   the x scale's domain until a host calls `setVisibleXWindow`. **No wasm export sets the window
-   yet** — that is ENC-1698's `setViewportInput`.
+   the x scale's domain until a host calls `setVisibleXWindow`. ~~**No wasm export sets the window
+   yet** — that is ENC-1698's `setViewportInput`.~~ *(Struck 2026-11-30, ENC-1698: the view
+   window that `follow.*` and `setViewportInput` move is now the window `fit.visibleX@1` reads,
+   in the browser too — DC-L-1698; `dc_enc1698_follow_viewport` section H.)*
 7. A fitted scale may not also declare `domain`/`domainFrom` (the fit owns the domain), and a
    band/point/time scale on y takes no fit and needs none.
 
@@ -1946,10 +1956,77 @@ the volume in its own pane with `fit.fixed@1`/`fit.lifetime@1` + `fit.includeZer
 the scale. (4) for a price above 2^17 whose cent matters, ingest it offset by a session
 anchor (`price - anchor`); no instruction does this yet.
 
-**Ticket.** ENC-1698 for (2) and (6). None for (1), (3), (4), (5), (7).
+**Ticket.** ENC-1698 for (2) and (6) — both done (2026-11-30). None for (1), (3), (4), (5), (7).
 
 **Verified at** the ENC-1697 branch merged with `cc5c2d6` (ENC-1711), 2026-11-30 — the
 re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
+
+---
+
+## DC-L-1698 — The view window pans only over discovered space, needs ONE X scale, and liveness is known only once a schema arrives 🟡
+
+**Claim.** ENC-1698 added the `follow` section — `follow.live@1` and `follow.holdOnPan@1`
+(SPEC `specs/2026-11-30-manifest-view-plan` D5, D10, §5 Q8) — and a view X window on
+`dc::Manifest` (`ViewState`, `core/include/dc/manifest/Manifest.hpp`) that a follow policy pins
+to the newest row and `setViewportInput` pans / zooms / resets. Over discovered space a view
+change writes the x half of the manifest's transforms and no vertex byte (the marks encode against
+a sticky X reference, as a fit does). What it does not do:
+
+1. **Liveness is the stream SCHEMA's, so "a live stream needs follow.*" is checked when schema
+   and manifest meet, not by `ManifestValidator`.** A `source.stream@1` source is live when the
+   `StreamSchema` bound to its stream says `live` (ENC-1695). `ManifestSceneBinding` refuses the
+   pair, naming `follow.*`, whichever arrives second (`loadManifest` or `registerStreamSchema`,
+   test section M and validate-node §3e). A data-free validation cannot know it: a manifest that
+   will draw a live stream validates without a follow policy until its schema is registered. The
+   load-time rule over `ManifestModel::Source::live` (which a transform inherits from its input)
+   is the seam for a source unit that knows liveness at load; no shipped unit sets it today, so it
+   is proven with a test-only unit (sections B and L4). `source.columns@1` makes no liveness claim.
+2. **Every mark must place x through ONE continuous X scale.** One transform moves a whole mark,
+   so a constant x or a second X scale would be moved to the wrong place. With a follow policy
+   that is a load error; without one, the manifest loads and `setViewportInput` is refused —
+   both by name, citing this entry. A band/point X scale has no window to pan.
+3. **No rediscovery.** The window is clamped to discovered space (the x range of the loaded
+   rows); panning past it stops there. Requesting the space beyond is D10's `discover.*` units
+   (ENC-1717, ENC-1718).
+4. **A re-anchor is a full re-encode,** exactly as for a fit (DC-L-1697 (3)): a zoom or pan that
+   takes the window past `kFitMaxRatio` (8) of the X reference re-encodes once and the view
+   transform returns to identity. Within it a pan, zoom or reset touches no byte, and an append
+   under `follow.*` stays an O(Δ) tail write (ENC-1710), because the reference holds. The
+   price: while the view is in force, the encoded x BYTES depend on the view's history (which
+   reference is held), so they can differ from a fresh load + build over the same rows; only the
+   SHOWN position (bytes through the transform) is identical. The same holds for a fit's y
+   (DC-L-1697). A reset with no follow policy whose reference had moved re-encodes once, back
+   onto the X scale's own domain.
+5. **The pin is the newest row's x exactly,** so a bar centred on it has its right half past the
+   plot box's right edge (scissored). There is no right padding instruction.
+6. **The camera is not persisted** (D5: it stays client-side). It survives an ingest (including a
+   rolled-back one) and is reset by `loadManifest`. Y is the fit's: `setViewportInput` moves X only.
+7. **Size: +90,655 B of `.wasm`** (6,062,962 → 6,153,617, measured on the merge with ENC-1695), four
+   new Embind methods (35 in all: `setViewportInput`, `viewportState`, and the render-store
+   readers `getRenderBufferBytes` / `renderBufferVersion`, without which "a pan does not
+   re-encode" could not be checked against the shipped module, since `getBufferBytes` reads the
+   ingest store — validate-node §3d's stream-vs-columnar byte comparison had been comparing two
+   empty arrays through it, and now reads the render store). 76 of 188 `libdc.a` members are
+   extracted; the three new ones are the follow files.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1698_follow_viewport
+./build/core/dc_enc1698_follow_viewport | tail -1            # -> 69 passed, 0 failed
+./build/core/dc_enc1698_follow_viewport | grep 'DC-L-1698'   # (2): both refusals
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A40 'ENC-1698' | grep -c PASS   # -> 37
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm         # 6153617 at ENC-1698
+```
+
+**Working around it.** (1) register a stream's schema before validating a manifest that draws
+it, or give every manifest that draws a `source.stream@1` a follow policy. (2) one X scale per
+pane: split marks on another X scale into their own manifest. (5) declare the X domain a bar
+wider than the window you want.
+
+**Ticket.** ENC-1717/ENC-1718 for (3). None for (1), (2), (4), (5), (6), (7).
+
+**Verified at** the ENC-1698 branch merged with `95b6213` (ENC-1695), 2026-11-30 — the re-check
+above: 69/69, the Node section PASS, 6,153,617 B.
 
 ---
 
@@ -2036,8 +2113,8 @@ four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
 PASS, the node block PASS, the four symbols PRESENT; the module is now **5,855,478 B**
 (+95,363 B over `main`'s 5,760,115 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
 **Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — native test
-PASS, the node block PASS, the four symbols PRESENT; the module is now **6,073,917 B** (+218,439 B
-over `main`'s 5,855,478 for the axis units, the guide drawing, `computeNiceTicks64` and the three
+PASS, the node block PASS, the four symbols PRESENT; the module is now **6,332,114 B** (+269,152 B
+over `main`'s 6,062,962 for the axis units, the guide drawing, `computeNiceTicks64` and the three
 new exports, **DC-L-1696**). Limits (2)–(5) unchanged.
 
 ---
@@ -2388,10 +2465,10 @@ split, 17,049 functions, **66 of 178** extracted, the same 16 zero-code subsyste
 is the unrelated legacy layout subsystem, still zero); `validate-node.mjs` PASS.
 **Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — the axis
 units (`AxisV1.cpp`, `AxisX.cpp`, `AxisY.cpp`) and `Guide.cpp` are new archive members and all
-are extracted: the artifact is `sha256 a27d024c…`, 6,073,917 B; **75 of 187** extracted, 18,869
+are extracted: the artifact is `sha256 63a1c4ac…`, 6,332,114 B; **77 of 189** extracted, 19,600
 defined functions, the same 16 zero-code subsystems (`recipe/` still 20 TUs, zero: `AxisRecipe`
-is **not** what draws a manifest axis); the host now has **32** methods (`setPixelRatio`,
-`guideWarnings`, `getRenderBufferBytes` added). `dc::detail::registerAxisXV1`/`registerAxisYV1`,
+is **not** what draws a manifest axis); the host now has **34** methods (ENC-1695's two plus these three:
+`setPixelRatio`, `guideWarnings`, `getRenderBufferBytes`). `dc::detail::registerAxisXV1`/`registerAxisYV1`,
 `ManifestSceneBinding::refreshGuides`, `computeNiceTicks64`, `computeNiceTimeTicks` and
 `TimeScale::ticks` PRESENT; `validate-node.mjs` PASS.
 **Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact

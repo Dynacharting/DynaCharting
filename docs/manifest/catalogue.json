@@ -1,7 +1,11 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
+<<<<<<< HEAD
   "fingerprint": "fnv1a64:f1864144a0df3337",
+=======
+  "fingerprint": "fnv1a64:159b3fbfd7cee21a",
+>>>>>>> origin/main
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -100,6 +104,7 @@
       "doc": "Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default."
     },
     {
+<<<<<<< HEAD
       "key": "axes",
       "path": "axes",
       "shape": "list",
@@ -111,6 +116,19 @@
       "order": 60,
       "unknownStatus": "UnknownInstruction",
       "doc": "Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane."
+=======
+      "key": "follow",
+      "path": "follow",
+      "shape": "single",
+      "category": "follow",
+      "prefix": "follow",
+      "typeKey": "type",
+      "required": false,
+      "nonEmpty": false,
+      "order": 55,
+      "unknownStatus": "UnknownInstruction",
+      "doc": "Follow (required when a source is live): how the view's X window tracks a growing stream. One policy; no default."
+>>>>>>> origin/main
     }
   ],
   "instructions": [
@@ -876,6 +894,148 @@
             "scale": "sy"
           }
         ]
+      }
+    },
+    {
+      "key": "follow.holdOnPan@1",
+      "name": "follow.holdOnPan",
+      "major": 1,
+      "category": "follow",
+      "modifier": false,
+      "doc": "Follow the newest row like follow.live@1 until the user pans. A pan stops following: the window is held where the pan left it, and appends do not move it, until an explicit viewport reset resumes following. A zoom does not stop following. Moving the window writes a transform, never a vertex byte.",
+      "params": [],
+      "references": [],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-follow-holdonpan",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domain": [
+              0,
+              100
+            ],
+            "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.visibleX@1",
+            "scale": "sy"
+          }
+        ],
+        "follow": {
+          "type": "follow.holdOnPan@1"
+        }
+      }
+    },
+    {
+      "key": "follow.live@1",
+      "name": "follow.live",
+      "major": 1,
+      "category": "follow",
+      "modifier": false,
+      "doc": "Keep the view's X window pinned to the newest row: its right edge is the largest x discovered, and its width is the X scale's domain span until a zoom changes it. A pan moves the view over discovered space; the next append re-pins it to the newest row. A reset re-pins it at the domain span. Moving the window writes a transform, never a vertex byte.",
+      "params": [],
+      "references": [],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-follow-live",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domain": [
+              0,
+              100
+            ],
+            "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.visibleX@1",
+            "scale": "sy"
+          }
+        ],
+        "follow": {
+          "type": "follow.live@1"
+        }
       }
     },
     {

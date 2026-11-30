@@ -128,6 +128,12 @@ struct ManifestModel {
     // render every frame (§6.1 #4 streaming-class coherence). A mark reading it
     // records a Note (a warning; it does not fail the load).
     std::string cadenceNote;
+    // ENC-1698 — the source is a LIVE stream: rows keep arriving after load. A
+    // manifest drawing from one must state a follow policy (`follow.*`, SPEC D5,
+    // §5 Q8). The stream schema says whether a stream is live (D9); the unit that
+    // binds a source to a schema sets this (source.stream@1, ENC-1695).
+    // source.columns@1 never does: a v0 source makes no claim about liveness.
+    bool live{false};
     // ENC-1695 — a STREAM source (`source.stream@1`, SPEC D9): the logical stream
     // name a StreamSchema binds by bufferId ("" for any other source). Its
     // columns are `x` (the record's x lane) followed by `streamFields`, every one
@@ -257,6 +263,27 @@ struct ManifestModel {
     std::vector<FitSeries> series;       // filled by the fit section's finalize
   };
 
+  // -------------------------------------------------------------------------
+  // ENC-1698 — FOLLOW (SPEC D5, D10). The `follow` section holds at most one
+  // policy unit; it says how the X window tracks a growing stream. The unit sets
+  // the behaviour as data (`resumeOnAppend`), so Manifest knows no policy name.
+  //   follow.live@1       — pinned to the newest row; a pan moves the view until
+  //                         the next append, which re-pins it.
+  //   follow.holdOnPan@1  — pinned until a pan; then held (appends do not move
+  //                         it) until an explicit viewport reset.
+  // -------------------------------------------------------------------------
+  struct FollowEntry {
+    bool declared{false};
+    std::string policy;  // unit key, e.g. "follow.live@1"
+    std::string path;    // "follow"
+    bool resumeOnAppend{false};
+  };
+  FollowEntry follow;
+  // The one continuous X scale every mark places x through (resolved by the
+  // follow section's finalize when `follow` is declared; "" otherwise). The view
+  // window is in this scale's data units.
+  std::string viewXScale;
+
   // The registry the dispatcher is walking (set by dispatchManifest), so a
   // section's finalize can name a category's units without hard-coding them.
   const InstructionRegistry* registry{nullptr};
@@ -331,5 +358,13 @@ struct ManifestModel {
     marks.push_back(std::move(m));
   }
 };
+
+// ENC-1698 — the X scale a view window (follow, pan/zoom) moves: the one
+// continuous (scale.linear / scale.time) scale that EVERY mark binds on every
+// x-group channel (x, x2) it places by a field. A view change moves each mark
+// through one X transform, so a mark placed in another scale's space, or at a
+// constant x, would be moved to the wrong place — refused by name instead
+// (LIMITATIONS.md DC-L-1698). Ok + `*scaleId` set, or a failure naming why.
+ManifestResult resolveViewXScale(const ManifestModel& m, std::string* scaleId);
 
 }  // namespace dc
