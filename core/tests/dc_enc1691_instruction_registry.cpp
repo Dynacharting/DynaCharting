@@ -250,10 +250,11 @@ int main() {
              base("", "\"point\"", R"(,"size":{"value":3,"units":"px"})"),
              dc::ManifestStatus::UnknownParam, {"'encoding.size.units'"});
 
-  // unrecognised top-level key
-  expectFail("B: unknown top-level key 'axes'",
-             base("", "\"point\"", "", R"("axes":[],)"),
-             dc::ManifestStatus::UnknownTopLevelKey, {"'axes'"});
+  // unrecognised top-level key. (ENC-1696 registered `axes`, which this case
+  // used to name; `legends` is the next guide section nothing registers.)
+  expectFail("B: unknown top-level key 'legends'",
+             base("", "\"point\"", "", R"("legends":[],)"),
+             dc::ManifestStatus::UnknownTopLevelKey, {"'legends'"});
   // ENC-1709: `transforms` was validator-only vocabulary and refused here; it is
   // a registered section now, so an empty one loads like any optional section.
   {
@@ -334,9 +335,9 @@ int main() {
   // aggregate, sort, stack, sample, join, lookup, customCompute). ENC-1711 added
   // layout.pane@1; ENC-1697 the 4 fit units (visibleX, lifetime, fixed,
   // includeZero). ENC-1695 added source.stream@1. ENC-1698 the 2 follow units
-  // (live, holdOnPan).
-  check(reg.all().size() == 30u,
-        "C: 29 built-in units + the test unit are registered (got " +
+  // (live, holdOnPan); ENC-1696 axis.x@1 and axis.y@1.
+  check(reg.all().size() == 32u,
+        "C: 31 built-in units + the test unit are registered (got " +
             std::to_string(reg.all().size()) + ")");
 
   // Registration refuses a duplicate key, a bad major and a unit with no apply.

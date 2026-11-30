@@ -760,6 +760,20 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1697_fit_precision PRIVATE dc)
   add_test(NAME dc_enc1697_fit_precision COMMAND dc_enc1697_fit_precision)
 
+  # ENC-1696 — axis.x@1 / axis.y@1 (manifest-view-plan SPEC D6, D3): optional
+  # axes that reserve their gutter in layout.pane@1's box and draw lineAA@1
+  # ticks + textSDF@1 labels there. Needs the committed test font for labels; a
+  # missing font FAILS the test rather than skipping it (DC-L01: a skip that
+  # looks like a pass is how a green run comes to mean nothing).
+  add_executable(dc_enc1696_axes
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1696_axes.cpp"
+  )
+  target_link_libraries(dc_enc1696_axes PRIVATE dc)
+  target_compile_definitions(dc_enc1696_axes PRIVATE
+    FONT_PATH="${THIRD_PARTY_ROOT}/test_font.ttf"
+  )
+  add_test(NAME dc_enc1696_axes COMMAND dc_enc1696_axes)
+
   # ENC-1698 — follow.live@1 / follow.holdOnPan@1 + local pan/zoom/reset
   # (manifest-view-plan SPEC D5, D10, §5 Q8): follow moves the X window on an
   # append, a pan moves the view with no re-encode, holdOnPan holds until reset,
