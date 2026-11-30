@@ -184,7 +184,11 @@ ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
   const LayoutPane& layout = m.model().layout;
   if (!layout.declared) {
     box_ = PlotBox{};
-    if (transformCreated_) {
+    // ENC-1698: the view window moves the marks through the same base transform
+    // (applyFitTransforms writes it), so keep it while a view needs it.
+    if (viewBase_) {
+      if (ManifestResult r = ensureTransform(); !r.ok()) return r;
+    } else if (transformCreated_) {
       if (scene_.getTransform(transformId()))
         command(R"({"cmd":"delete","id":)" + std::to_string(transformId()) + "}", nullptr);
       transformCreated_ = false;
@@ -232,7 +236,9 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   if (!hasLayout()) {
     surfaceW_ = widthPx;
     surfaceH_ = heightPx;
-    if (!fitsHealthy && manifest_) {
+    // ENC-1698: the same repair for a deleted view (base) transform.
+    const bool baseHealthy = !viewBase_ || scene_.getTransform(transformId());
+    if ((!fitsHealthy || !baseHealthy) && manifest_) {
       if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
       return applyFitTransforms();
     }
@@ -538,7 +544,7 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
                     R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
                     std::to_string(geoId) + "}",
                 &err) &&
-        (!layout ||
+        (!(layout || viewBase_) ||
          command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(diId) +
                      R"(,"transformId":)" + std::to_string(transformId()) + "}",
                  &err));
@@ -578,9 +584,43 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
 // pane-local clip (F), then pane-local -> plot box (L) — never F alone:
 //   sx = L.sx, tx = L.tx, sy = L.sy * F.sy, ty = L.sy * F.ty + L.ty.
 // (F's x half is the identity.) Re-run whenever either half moves.
+//
+// ENC-1698 — the view window V (Manifest::view()) is an x scale + offset over the
+// encoded x, so it composes into the x half of BOTH transforms:
+//   base (every mark):  sx = L.sx * V.sx, tx = L.sx * V.tx + L.tx, y = L's;
+//   fit  (fitted marks): the same x half, the y half above.
+// The base transform (transformId()) exists while a layout box or a view needs
+// it; a pan or zoom over discovered space rewrites only these transforms.
 ManifestResult ManifestSceneBinding::applyFitTransforms() {
   TransformParams L{};  // identity unless a layout box is in force
   if (hasLayout() && box_.fits) L = plotBoxTransform(box_);
+  const ViewState& view = manifest_->view();
+  if (view.active) viewBase_ = true;
+  TransformParams V{};
+  if (view.active) V = view.transform;
+  const double vsx = static_cast<double>(L.sx) * V.sx;
+  const double vtx = static_cast<double>(L.sx) * V.tx + L.tx;
+  if (viewBase_ && (!hasLayout() || box_.fits)) {
+    if (ManifestResult r = ensureTransform(); !r.ok()) return r;
+    std::string err;
+    const Id base = transformId();
+    bool ok = command(R"({"cmd":"setTransform","id":)" + std::to_string(base) +
+                          R"(,"sx":)" + num(vsx) + R"(,"sy":)" + num(L.sy) +
+                          R"(,"tx":)" + num(vtx) + R"(,"ty":)" + num(L.ty) + "}",
+                      &err);
+    // Every wired mark carries the base; the fit loop below re-points fitted ones.
+    for (Id di : drawItems_) {
+      if (!ok) break;
+      if (!scene_.getDrawItem(di)) continue;
+      ok = command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(di) +
+                       R"(,"transformId":)" + std::to_string(base) + "}",
+                   &err);
+    }
+    if (!ok) {
+      return fail(ManifestStatus::DuplicateId,
+                  "view window: cannot set the manifest base transform: " + err);
+    }
+  }
   const auto& fits = manifest_->fits();
   for (std::size_t i = 0; i < fits.size(); ++i) {
     const FitState& s = fits[i];
@@ -604,8 +644,8 @@ ManifestResult ManifestSceneBinding::applyFitTransforms() {
     if (std::find_if(transforms_.begin(), transforms_.end(),
                      [&](const auto& p) { return p.second == tid; }) == transforms_.end())
       transforms_.emplace_back(s.scaleId, tid);
-    const double sx = L.sx;
-    const double tx = L.tx;
+    const double sx = vsx;
+    const double tx = vtx;
     const double sy = static_cast<double>(L.sy) * s.transform.sy;
     const double ty = static_cast<double>(L.sy) * s.transform.ty + L.ty;
     const bool ok = command(R"({"cmd":"setTransform","id":)" + std::to_string(tid) +
