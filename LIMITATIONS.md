@@ -2107,6 +2107,11 @@ DC-L-1112), or raise the constant as a decision on its own ticket.
 
 ## DC-L-1112 — The browser wasm contains 66 of the core's 178 translation units, and 16 whole subsystems are not in it at all 🔴
 
+> **Restamped by ENC-1695 (2026-11-30):** `registerStreamSchema` and `ingestFrame` bring the
+> surface to **31 methods**, and the census to **73 of 185** members extracted
+> (`wasm-census.sh dc::parseStreamSchema ManifestSceneBinding::ingestFrame` gives PRESENT / PRESENT).
+> The zero-code subsystem list is unchanged.
+>
 > **Restamped by ENC-1693 (2026-11-30): the manifest layer is now IN the module.**
 > `manifestCatalogue` / `loadManifest` / `ingestColumns` (29 methods now, the 26 below plus those
 > three) reach `manifest/`, `manifest/instructions/`, `encode/`, `data/`, `scale/` and
