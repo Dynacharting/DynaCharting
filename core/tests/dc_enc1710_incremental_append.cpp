@@ -561,6 +561,54 @@ int main() {
     check(fullBuildDiff(h, nullptr), "reclaim: store == full build");
   }
 
+  // ---------------------------------------------------------------------- (8)
+  // With ENC-1711's layout box: appends stay incremental across a resize, every
+  // draw item stays attached to the plot-box transform, and a control-path
+  // delete of that transform is repaired by setSurfaceSize with a full repack.
+  {
+    std::string withLayout = kAllMarks;
+    const std::string anchor = R"("scales": [)";
+    withLayout.replace(withLayout.find(anchor), 0, R"("layout": {"type":"pane"},
+  )");
+    Host h;
+    std::string why;
+    check(h.mb.load(withLayout).ok(), "layout: load with layout.pane@1");
+    check(h.mb.setSurfaceSize(800, 600).ok() && h.mb.ingestColumns("s", rowsAll(0, 100)).ok(),
+          "layout: 800x600, 100 rows");
+    auto attached = [&]() {
+      if (h.mb.drawItemIds().size() != 5) return false;
+      for (dc::Id id : h.mb.drawItemIds()) {
+        const dc::DrawItem* d = h.scene.getDrawItem(id);
+        if (!d || d->transformId != h.mb.transformId()) return false;
+      }
+      return true;
+    };
+    check(attached(), "layout: all 5 draw items attached to the plot-box transform");
+    check(fullBuildDiff(h, &why), "layout: == full build");
+
+    check(h.mb.setSurfaceSize(400, 300).ok(), "layout: resize to 400x300");
+    h.store.settle();
+    check(h.mb.ingestColumns("s", rowsAll(100, 5)).ok(), "layout: append 5");
+    const auto* c = markOf(h, "candles");
+    check(!c->repacked && h.store.touched(c->result.geometry.vertexBufferId) == 5u * 24u,
+          "layout: the append after a resize is a 120B tail");
+    check(attached() && fullBuildDiff(h, &why).ok, "layout: still attached, == full build");
+
+    check(h.cp.applyJsonText(R"({"cmd":"delete","id":)" + std::to_string(h.mb.transformId()) +
+                             "}")
+              .ok,
+          "layout: control path deletes the plot-box transform");
+    check(h.mb.setSurfaceSize(400, 300).ok() && attached(),
+          "layout: setSurfaceSize repairs it, marks re-wired and attached");
+    check(fullBuildDiff(h, &why), "layout: after the repair == full build");
+    h.store.settle();
+    check(h.mb.ingestColumns("s", rowsAll(105, 1)).ok() &&
+              !markOf(h, "candles")->repacked &&
+              h.store.touched(markOf(h, "candles")->result.geometry.vertexBufferId) == 24u,
+          "layout: and the next append is a 24B tail again");
+    check(fullBuildDiff(h, &why), "layout: == full build");
+  }
+
   // ---------------------------------------------------------------------- (6)
   {
     auto keyOf = [](const dc::Scale& s) {

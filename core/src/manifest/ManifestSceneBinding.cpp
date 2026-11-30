@@ -201,7 +201,7 @@ ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
   box_ = computePlotBox(layout, surfaceW_, surfaceH_);
   if (ManifestResult r = ensurePaneLayer(); !r.ok()) return r;
   if (ManifestResult r = ensureTransform(); !r.ok()) return r;
-  // When the plot box does not fit, the marks are not wired (wire()), and the
+  // When the plot box does not fit, the marks are not wired (sync()), and the
   // pane keeps its full region so nothing claims space it does not have.
   const ClipRect& rc = box_.fits ? box_.plot : box_.pane;
   const TransformParams t = plotBoxTransform(box_);
