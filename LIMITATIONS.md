@@ -555,7 +555,7 @@ otherwise unused.
 ```bash
 grep -rn '"treemap"' core packages --include='*.cpp' --include='*.hpp' --include='*.ts' \
   | grep -v node_modules            # 2 hits: its own op() + an absence assertion in a wasm test
-reg_ops() { ls core/src/manifest/instructions/ | grep '^Transform' ; }; reg_ops   # no hierarchy op
+ls core/src/manifest/instructions/ | grep '^Transform'   # the registered ops; no hierarchy op
 strings packages/dc-wasm/wasm/dc_engine_host.wasm | grep -ci treemap       # 0
 # non-test, non-self includers of each layout header:
 for h in CollisionSolver LayoutGrid Anchor LayoutInteraction PaneLayout LayoutManager; do
@@ -1715,6 +1715,44 @@ directory has to follow; it is not this repo's to edit (ENC-1384).
 
 ---
 
+
+## DC-L-1709 — A manifest's `transforms` load and validate, and `Manifest::build` refuses to draw them 🟡
+
+**Claim.** Since ENC-1709 the eleven transform ops (`transform.{filter, formula, window, bin,
+aggregate, sort, stack, sample, join, lookup, customCompute}@1`) are registered instruction units,
+so `Manifest::load` and `ManifestValidator` both ACCEPT a manifest whose marks draw `from` a
+transform, or whose scale auto-domains over one (`domainFrom.data`). They are typed data-free —
+each unit runs the real ENC-616 node's `inferSchema` (or the customCompute sandbox) — but
+**nothing on the manifest path executes them**: `Manifest::build` never builds a `TransformDag`,
+so a transform's output dataset has no bytes. `build()` therefore refuses, naming the mark or
+scale and the transform (`TransformNotExecuted`), instead of drawing an empty frame.
+
+**Why it bites.** "The validator says it is valid" is no longer "it renders" for exactly this one
+case. Two of the three ContextKit few-shot anchors (candle + SMA, bin → aggregate → rect) are in
+it. Before ENC-1709 those same manifests were refused at **load** (`UnknownTopLevelKey`
+'transforms'), so nothing that used to render stopped rendering.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1691_instruction_registry dc_uce_manifest_validate
+./build/core/dc_enc1691_instruction_registry 2>&1 | grep 'refused at build'
+# -> two PASS lines: the transform anchors load, and build() refuses them naming the transform
+grep -n 'TransformNotExecuted' core/src/manifest/Manifest.cpp   # the two refusals in build()
+grep -rn 'TransformDag' core/src/manifest/                      # -> (no output)
+```
+
+**Working around it.** Run the transform yourself (`TransformDag`, `StreamingScheduler`) and feed
+its output into a manifest SOURCE, or point the mark at the transform's input source.
+
+**Ticket.** None. Executing transforms in `Manifest::build` (a `TransformDag` per manifest, its
+outputs ingested as the derived tables `finalizeTransforms` already defines) is new capability,
+outside SPEC `specs/2026-11-30-manifest-view-plan` §6.
+
+**Verified at** the ENC-1709 branch (base `d113b65`), 2026-11-30 — the re-check above run after
+the port: both anchor PASS lines print, two `TransformNotExecuted` returns in `build()`, no
+`TransformDag` under `core/src/manifest/`.
+
+---
 
 ## DC-L-1112 — The browser wasm contains 16 of the core's 148 translation units, and 22 whole subsystems are not in it at all 🔴
 
