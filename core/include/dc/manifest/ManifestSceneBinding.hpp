@@ -21,7 +21,11 @@
 //     can tear them down without touching anything the recipe/control path made
 //     (D7: this is a new path built alongside, never through, the old one).
 //
-<<<<<<< HEAD
+// FIT (ENC-1697, SPEC D5/D10): each fitted Y scale gets one transform in the
+// reserved range (kIdBase + kTransformOffset + i), attached to every draw item
+// of the marks that scale places, and written from Manifest::fits(). A view
+// change over discovered data (setVisibleXWindow) rewrites only those.
+//
 // APPEND MODEL (ENC-1710): every successful ingest runs Manifest::update, which
 // encodes ONLY the appended rows through EncodePass::compileInto, straight into
 // the render store at the buffer's tail, and the scene objects are patched in
@@ -30,17 +34,6 @@
 // only when a scale it reads changed its mapping (an auto-domain that widened —
 // LIMITATIONS.md DC-L-1710). Either way the store holds exactly what one full
 // Manifest::build over the same columns produces.
-=======
-// FIT (ENC-1697, SPEC D5/D10): each fitted Y scale gets one transform in the
-// reserved range (kIdBase + kTransformOffset + i), attached to every draw item
-// of the marks that scale places, and written from Manifest::fits(). A view
-// change over discovered data (setVisibleXWindow) rewrites only those.
-//
-// REBUILD MODEL (deliberately the simple one): every successful ingest re-runs
-// Manifest::build over the whole table and REPLACES the manifest's draw items,
-// geometries and vertex buffers. That is O(rows) per ingest; O(Δ) append through
-// EncodePass::compileInto is ENC-1710.
->>>>>>> origin/main
 //
 // FAILURE MODEL: a call that fails changes nothing that was visible. A rejected
 // load keeps the previous view; a rejected ingest appends no bytes. Every error
@@ -185,15 +178,10 @@ class ManifestSceneBinding {
   MarkIds markIds(std::size_t markIndex) const;
 
   ManifestResult rebuild();
-<<<<<<< HEAD
   ManifestResult reconcile();
   ManifestResult sync(const Manifest& m);
-=======
   ManifestResult refitOnly();
   ManifestResult applyFitTransforms();
-  BufferByteSource byteSource() const;
-  ManifestResult wire(const Manifest& m);
->>>>>>> origin/main
   ManifestResult ensurePaneLayer();
   ManifestResult ensureTransform();
   ManifestResult applyLayout(const Manifest& m);
@@ -223,19 +211,16 @@ class ManifestSceneBinding {
   std::vector<Id> drawItems_;
   std::vector<Id> geometries_;
   std::vector<Id> buffers_;
-<<<<<<< HEAD
   std::unordered_set<std::string> wired_;  // mark ids with scene objects
   // ENC-1710: each wired vertex buffer's render-store version as sync() left it.
   // A different version at the next ingest means someone else edited the bytes
   // an incremental append would build on (reconcile()).
   std::unordered_map<Id, std::uint64_t> storeVersion_;
   bool refusedBeforeWrite_{false};  // the last rebuild() stopped in reconcile()
-=======
   std::vector<std::pair<std::string, Id>> transforms_;  // ENC-1697: scale -> id
   bool hasXWindow_{false};
   double xWindow0_{0.0};
   double xWindow1_{0.0};
->>>>>>> origin/main
 };
 
 }  // namespace dc

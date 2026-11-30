@@ -318,12 +318,8 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   json_ = jsonText;
   columns_.clear();
   rows_.clear();
-<<<<<<< HEAD
-  return sync(*manifest_);
-=======
   hasXWindow_ = false;
-  return wire(*manifest_);
->>>>>>> origin/main
+  return sync(*manifest_);
 }
 
 // ===========================================================================
@@ -462,17 +458,13 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     // a null column). Re-load the same manifest so every scale starts clean,
     // then fold the restored columns from row 0.
     auto fresh = std::make_unique<Manifest>();
-<<<<<<< HEAD
-    if (fresh->load(json_).ok()) manifest_ = std::move(fresh);
-    // The failed update may have written some marks' tails into the store;
-    // repack every mark from the restored columns (ENC-1710).
-    manifest_->resetIncremental();
-=======
     if (fresh->load(json_).ok()) {
       if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
       manifest_ = std::move(fresh);
     }
->>>>>>> origin/main
+    // The failed update may have written some marks' tails into the store;
+    // repack every mark from the restored columns (ENC-1710).
+    manifest_->resetIncremental();
     if (!rebuild().ok()) unwireMarks();
     return r;
   }
@@ -487,11 +479,7 @@ std::size_t ManifestSceneBinding::rowCount(const std::string& sourceId) const {
 // ===========================================================================
 // rebuild + sync
 // ===========================================================================
-<<<<<<< HEAD
 BufferByteSource ManifestSceneBinding::columnSource() const {
-=======
-BufferByteSource ManifestSceneBinding::byteSource() const {
->>>>>>> origin/main
   return BufferByteSource{
       [this](Id id) -> const std::uint8_t* {
         auto it = columns_.find(id);
@@ -503,16 +491,6 @@ BufferByteSource ManifestSceneBinding::byteSource() const {
         return it == columns_.end() ? 0u
                                     : static_cast<std::uint32_t>(it->second.size());
       }};
-<<<<<<< HEAD
-=======
-}
-
-ManifestResult ManifestSceneBinding::rebuild() {
-  ManifestResult r = manifest_->build(byteSource(), idBase_ + 16);
-  if (!r.ok()) return r;
-  unwireMarks();
-  return wire(*manifest_);
->>>>>>> origin/main
 }
 
 // ENC-1710: Manifest::update() encodes only the appended rows straight into the
@@ -781,7 +759,7 @@ ManifestResult ManifestSceneBinding::applyFitTransforms() {
 }
 
 ManifestResult ManifestSceneBinding::refitOnly() {
-  if (manifest_->refit(byteSource())) return rebuild();  // a reference re-anchored
+  if (manifest_->refit(columnSource())) return rebuild();  // a reference re-anchored
   return applyFitTransforms();
 }
 
@@ -830,12 +808,9 @@ void ManifestSceneBinding::unwireMarks() {
   drawItems_.clear();
   geometries_.clear();
   buffers_.clear();
-<<<<<<< HEAD
   wired_.clear();
   storeVersion_.clear();
-=======
   transforms_.clear();
->>>>>>> origin/main
 }
 
 void ManifestSceneBinding::clear() {
