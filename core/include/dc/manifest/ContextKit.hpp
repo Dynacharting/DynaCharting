@@ -105,6 +105,9 @@ class ContextKit {
 
   // The individual card sections (each catalog-derived), exposed for tests that
   // assert specific entries are present (proving the card is derived, not stale).
+  // ENC-1692: every registered instruction + its params, GENERATED from the
+  // instruction registry (Catalogue.hpp catalogueCardMarkdown) — first in the card.
+  static std::string instructionsSection();
   static std::string marksSection();       // marks + required channels
   static std::string scalesSection();      // scales + accepted dtypes
   static std::string transformsSection();  // transforms + output rule + class

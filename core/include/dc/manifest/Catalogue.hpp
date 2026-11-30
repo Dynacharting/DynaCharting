@@ -62,6 +62,13 @@ CatalogueResult catalogueJson(const InstructionRegistry& registry);
 // The Markdown catalogue for `registry`, rendered from the same content.
 CatalogueResult catalogueMarkdown(const InstructionRegistry& registry);
 
+// The compact vocabulary section of the AI grammar card (ContextKit), rendered
+// from the same content: every unit's key, doc and flattened params, no
+// examples (the card's worked manifests are its examples). Before ENC-1692 the
+// card's vocabulary was hand-written tables FILTERED against the registry; this
+// makes the card's statement of what the engine accepts generated from it.
+CatalogueResult catalogueCardMarkdown(const InstructionRegistry& registry);
+
 // The `fingerprint` value catalogueJson() writes for `registry` ("" on failure).
 std::string catalogueFingerprint(const InstructionRegistry& registry);
 

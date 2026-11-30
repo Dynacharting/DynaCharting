@@ -323,7 +323,59 @@ std::string renderMarkdown(const Document& doc) {
   return o.str();
 }
 
+// The grammar-card form: one bullet per param path, no tables, no examples.
+void cardParams(std::ostringstream& o, const Value& p, const std::string& path) {
+  o << "- `" << path << "`: " << joinStrings(p["types"], "|", false);
+  if (flag(p, "required")) o << ", REQUIRED";
+  if (p.HasMember("allowed")) o << ", one of " << joinStrings(p["allowed"], ", ", true);
+  if (p.HasMember("entryKeys")) o << ", keys " << joinStrings(p["entryKeys"], ", ", true);
+  if (p.HasMember("min")) o << ", in [" << compact(p["min"]) << ", " << compact(p["max"]) << "]";
+  if (p.HasMember("size")) o << ", exactly " << compact(p["size"]) << " elements";
+  const std::string d = get(p, "doc");
+  if (!d.empty()) o << " — " << d;
+  o << "\n";
+  if (p.HasMember("fields"))
+    for (const auto& f : p["fields"].GetArray())
+      cardParams(o, f, path + "." + get(f, "name"));
+  if (p.HasMember("entry")) cardParams(o, p["entry"], path + ".*");
+  if (p.HasMember("items")) cardParams(o, p["items"], path + "[]");
+}
+
+std::string renderCard(const Document& doc) {
+  std::ostringstream o;
+  o << "## INSTRUCTIONS (generated from the instruction registry, catalogue "
+    << get(doc, "fingerprint") << ")\n\n"
+    << "Every node of a manifest is one of these instructions; anything else, "
+       "any other major and any param not listed is REJECTED. Sections:\n\n";
+  for (const auto& s : doc["sections"].GetArray()) {
+    o << "- `" << get(s, "path") << "` (" << get(s, "shape") << ", "
+      << (flag(s, "required") ? "required" : "optional") << "): nodes name a `"
+      << get(s, "prefix") << ".*` instruction with `" << get(s, "typeKey") << "`";
+    const std::string dt = get(s, "defaultType");
+    if (!dt.empty()) o << " (default `" << dt << "`)";
+    o << "\n";
+  }
+  for (const auto& u : doc["instructions"].GetArray()) {
+    o << "\n### `" << get(u, "key") << "` (" << get(u, "category") << ")\n"
+      << get(u, "doc") << "\n";
+    for (const auto& p : u["params"].GetArray()) cardParams(o, p, get(p, "name"));
+    for (const auto& r : u["references"].GetArray())
+      o << "- refers: `" << get(r, "path") << "` names a " << get(r, "target")
+        << " entry\n";
+  }
+  return o.str();
+}
+
 }  // namespace
+
+CatalogueResult catalogueCardMarkdown(const InstructionRegistry& registry) {
+  CatalogueResult r;
+  Document doc;
+  if (!buildCatalogue(registry, doc, r.error)) return r;
+  r.text = renderCard(doc);
+  r.ok = true;
+  return r;
+}
 
 CatalogueResult catalogueJson(const InstructionRegistry& registry) {
   CatalogueResult r;
