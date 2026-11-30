@@ -48,8 +48,9 @@ void check(bool cond, const std::string& msg) {
   if (!cond) ++g_fail;
 }
 
-// Every v0 mark, all on LITERAL domains: the mapping never moves, so every
-// append after the first must be a pure tail encode.
+// Every v0 mark, X on literal domains and Y on fit.fixed@1 (ENC-1697: a fit is
+// mandatory on a continuous y scale; fixed never moves its reference): the
+// mapping never moves, so every append after the first must be a pure tail encode.
 const char* kAllMarks = R"JSON(
 {
   "version": "dc-manifest/1", "id": "enc1710-all-marks",
@@ -60,9 +61,10 @@ const char* kAllMarks = R"JSON(
       "x0": {"dtype":"f32"},   "x1": {"dtype":"f32"} } }] },
   "scales": [
     { "id":"xt","type":"time","domain":[1700000000000, 1700600000000],"range":"width" },
-    { "id":"yp","type":"linear","domain":[0, 200],"range":"height" },
+    { "id":"yp","type":"linear","range":"height" },
     { "id":"xs","type":"linear","domain":[0, 100000],"range":"width" }
   ],
+  "fit": [ {"type":"fit.fixed@1","scale":"yp","min":0,"max":200} ],
   "marks": [
     { "id":"candles","type":"candle","from":"s","pipeline":"instancedCandle@1",
       "encoding":{ "x":{"scale":"xt","field":"t"},
@@ -94,23 +96,45 @@ std::uint32_t recordsFor(const std::string& mark, std::size_t n) {
   return static_cast<std::uint32_t>(n);
 }
 
-// One auto-domained Y next to a literal-domain X: (4).
+// (4): an auto-domained X ("auto" plots column y on x, so the y values below
+// drive the X domain) next to a literal-domain X; both Y on fit.fixed@1.
 const char* kAutoY = R"JSON(
 {
-  "version": "dc-manifest/1", "id": "enc1710-auto-y",
+  "version": "dc-manifest/1", "id": "enc1710-auto-x",
   "data": { "sources": [{ "id": "s", "columns": {
       "x": {"dtype":"f32"}, "y": {"dtype":"f32"}, "z": {"dtype":"f32"} } }] },
   "scales": [
     { "id":"sx","type":"linear","domain":[0, 100000],"range":"width" },
-    { "id":"sy","type":"linear","domainFrom":{"data":"s","field":"y"},"range":"height" },
-    { "id":"sz","type":"linear","domain":[0, 10],"range":"height" }
+    { "id":"sa","type":"linear","domainFrom":{"data":"s","field":"y"},"range":"width" },
+    { "id":"sz","type":"linear","range":"height" }
   ],
   "marks": [
     { "id":"auto","type":"point","from":"s","pipeline":"points@1",
-      "encoding":{ "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"} } },
+      "encoding":{ "x":{"scale":"sa","field":"y"},"y":{"scale":"sz","field":"z"} } },
     { "id":"fixed","type":"point","from":"s","pipeline":"points@1",
       "encoding":{ "x":{"scale":"sx","field":"x"},"y":{"scale":"sz","field":"z"} } }
-  ]
+  ],
+  "fit": [ {"type":"fit.fixed@1","scale":"sz","min":0,"max":10} ]
+}
+)JSON";
+
+// ENC-1697 interaction: a fit.lifetime@1 Y. Its scale encodes against a sticky
+// reference, so a fit that drifts stays an O(delta) append (the fit is a
+// transform); only a re-anchor past kFitMaxRatio repacks.
+const char* kLifetimeY = R"JSON(
+{
+  "version": "dc-manifest/1", "id": "enc1710-lifetime",
+  "data": { "sources": [{ "id": "s", "columns": {
+      "x": {"dtype":"f32"}, "y": {"dtype":"f32"}, "z": {"dtype":"f32"} } }] },
+  "scales": [
+    { "id":"sx","type":"linear","domain":[0, 100000],"range":"width" },
+    { "id":"sy","type":"linear","range":"height" }
+  ],
+  "marks": [
+    { "id":"life","type":"point","from":"s","pipeline":"points@1",
+      "encoding":{ "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"} } }
+  ],
+  "fit": [ {"type":"fit.lifetime@1","scale":"sy"} ]
 }
 )JSON";
 
@@ -317,32 +341,32 @@ int main() {
   // ---------------------------------------------------------------------- (4)
   {
     Host h;
-    check(h.mb.load(kAutoY).ok(), "auto-y: load");
-    check(h.mb.ingestColumns("s", rowsXYZ(0, {10, 50, 20, 40})).ok(), "auto-y: 4 rows");
+    check(h.mb.load(kAutoY).ok(), "auto-x: load");
+    check(h.mb.ingestColumns("s", rowsXYZ(0, {10, 50, 20, 40})).ok(), "auto-x: 4 rows");
     std::string why;
 
     h.store.settle();
-    check(h.mb.ingestColumns("s", rowsXYZ(4, {30, 11, 49})).ok(), "auto-y: 3 rows inside [10,50]");
+    check(h.mb.ingestColumns("s", rowsXYZ(4, {30, 11, 49})).ok(), "auto-x: 3 rows inside [10,50]");
     check(!markOf(h, "auto")->repacked && !markOf(h, "fixed")->repacked,
-          "auto-y: an append inside the domain keeps both marks incremental");
+          "auto-x: an append inside the domain keeps both marks incremental");
     check(h.store.touched(markOf(h, "auto")->result.geometry.vertexBufferId) == 3u * 8u,
-          "auto-y: ... touching 3 points");
-    check(fullBuildDiff(h, &why), "auto-y: == full build ");
+          "auto-x: ... touching 3 points");
+    check(fullBuildDiff(h, &why), "auto-x: == full build ");
 
     h.store.settle();
-    check(h.mb.ingestColumns("s", rowsXYZ(7, {75})).ok(), "auto-y: 1 row widening to 75");
+    check(h.mb.ingestColumns("s", rowsXYZ(7, {75})).ok(), "auto-x: 1 row widening to 75");
     const auto* a = markOf(h, "auto");
     const auto* f = markOf(h, "fixed");
     check(a->repacked && h.store.touched(a->result.geometry.vertexBufferId) == 8u * 8u,
-          "auto-y: a widened domain repacks the mark that reads it (8 points)");
+          "auto-x: a widened domain repacks the mark that reads it (8 points)");
     check(!f->repacked && h.store.touched(f->result.geometry.vertexBufferId) == 8u,
-          "auto-y: ... and only that one: the literal-domain mark appends 1 point");
-    check(fullBuildDiff(h, &why), "auto-y: after the repack == full build ");
+          "auto-x: ... and only that one: the literal-domain mark appends 1 point");
+    check(fullBuildDiff(h, &why), "auto-x: after the repack == full build ");
 
     h.store.settle();
-    check(h.mb.ingestColumns("s", rowsXYZ(8, {60})).ok(), "auto-y: 1 row back inside");
-    check(!markOf(h, "auto")->repacked, "auto-y: incremental again once the domain holds");
-    check(fullBuildDiff(h, &why), "auto-y: == full build ");
+    check(h.mb.ingestColumns("s", rowsXYZ(8, {60})).ok(), "auto-x: 1 row back inside");
+    check(!markOf(h, "auto")->repacked, "auto-x: incremental again once the domain holds");
+    check(fullBuildDiff(h, &why), "auto-x: == full build ");
   }
 
   // ---------------------------------------------------------------------- (7)
