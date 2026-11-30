@@ -263,7 +263,6 @@ class Manifest {
   bool refit(const BufferByteSource& src);
 
  private:
-<<<<<<< HEAD
   // ENC-1710: what update() last left in the store for one mark.
   struct PackState {
     Id vertexBufferId{0};
@@ -275,26 +274,23 @@ class Manifest {
   void refoldScales(const BufferByteSource& src);
   Encoding encodingOf(const ManifestModel::MarkEntry& md) const;
   std::vector<double> mappingKeyOf(const ManifestModel::MarkEntry& md) const;
-=======
+
   // Run every fit policy + modifier; re-anchor where needed (returns true if any
   // reference moved). Called by build() and refit().
   bool runFits(const BufferByteSource& src);
->>>>>>> origin/main
 
   // The parsed schema (control plane), filled by the instruction units.
   ManifestModel model_;
 
   EncodePass encodePass_;
   std::vector<CompiledMark> compiled_;
-<<<<<<< HEAD
   std::unordered_map<std::string, PackState> packed_;  // by mark id
-=======
+
 
   std::vector<FitState> fitStates_;  // parallel to model_.fits
   bool hasXWindow_{false};
   double xWindow0_{0.0};
   double xWindow1_{0.0};
->>>>>>> origin/main
 };
 
 }  // namespace dc

@@ -233,7 +233,6 @@ void Manifest::refoldScales(const BufferByteSource& src) {
   }
 }
 
-<<<<<<< HEAD
 Encoding Manifest::encodingOf(const ManifestModel::MarkEntry& md) const {
   Encoding enc;
   for (const auto& cd : md.channels) {
@@ -266,15 +265,11 @@ std::vector<double> Manifest::mappingKeyOf(const ManifestModel::MarkEntry& md) c
 ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
   if (ManifestResult c = checkBuildable(); !c.ok()) return c;
   refoldScales(src);
-
-  // Run the encode pass per mark, allocating ids densely off firstId.
-=======
-  // 1b) ENC-1697: run the fits (after the x scales folded — their domains are the
-  //     default visible window). A fitted scale encodes against its reference.
+  // ENC-1697: run the fits (after the x scales folded — their domains are the
+  // default visible window). A fitted scale encodes against its reference.
   runFits(src);
 
-  // 2) Run the encode pass per mark, allocating ids densely off firstId.
->>>>>>> origin/main
+  // Run the encode pass per mark, allocating ids densely off firstId.
   compiled_.clear();
   Id nextId = firstId;
   for (auto& md : model_.marks) {
@@ -313,6 +308,10 @@ ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& sto
                                 Id firstId) {
   if (ManifestResult c = checkBuildable(); !c.ok()) return c;
   refoldScales(src);
+  // ENC-1697: exactly as build(). A fitted scale's domain is its sticky
+  // reference, so its mappingKey moves — and its marks repack — only when the
+  // fit re-anchors (kFitMaxRatio); an ordinary fit change is a transform.
+  runFits(src);
 
   compiled_.clear();
   Id nextId = firstId;
