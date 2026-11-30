@@ -9,6 +9,7 @@
 
 #include "dc/encode/EncodePass.hpp"
 #include "dc/encode/Encoding.hpp"
+#include "dc/manifest/Instruction.hpp"
 #include "dc/pipelines/PipelineCatalog.hpp"
 #include "dc/scene/Geometry.hpp"
 
@@ -104,6 +105,16 @@ std::vector<TxRow> buildTransformRows() {
 
 std::string indentBlock(const std::string& s) { return s; }
 
+// ENC-1709: the card lists only what the instruction registry holds, i.e. what
+// Manifest::load and ManifestValidator accept. The tables above are the
+// vocabulary the engine has DOCUMENTATION for; a row whose `<prefix>.<name>@1` is
+// not registered (log, sqrt, arc, ...) is something both front-ends refuse, so
+// advertising it would steer a model straight into an unknown-instruction error.
+bool registered(const char* prefix, const std::string& name) {
+  return InstructionRegistry::global().find(std::string(prefix) + "." + name, 1) !=
+         nullptr;
+}
+
 }  // namespace
 
 // ===========================================================================
@@ -154,6 +165,7 @@ std::string ContextKit::marksSection() {
   o << "## MARKS (mark -> pipeline + required channels)\n\n";
   o << "| mark | pipeline | required channels |\n|---|---|---|\n";
   for (Mark m : kAllMarks) {
+    if (!registered("mark", toString(m))) continue;  // ENC-1709
     // ENC-993: a line resolves to the ANTIALIASED lineAA@1 by default; surface the
     // 1px line2d@1 opt-out as the second row so the grammar card names both.
     MarkSpec spec = markSpecOf(m);
@@ -180,9 +192,10 @@ std::string ContextKit::scalesSection() {
   o << "## SCALES (scale type -> accepted dtypes)\n\n";
   o << "| scale type | accepts | note |\n|---|---|---|\n";
   for (const auto& s : kScales)
-    o << "| `" << s.manifestType << "` | " << s.accepts << " | " << s.note << " |\n";
+    if (registered("scale", s.manifestType))  // ENC-1709
+      o << "| `" << s.manifestType << "` | " << s.accepts << " | " << s.note << " |\n";
   o << "\n> A channel binds `scale(field)` ONLY if the field's dtype is in the scale's\n"
-       "> accepted set. A `log` scale additionally REQUIRES a strictly-positive field.\n";
+       "> accepted set. A scale type not listed here is an unknown instruction.\n";
   return o.str();
 }
 

@@ -6,7 +6,7 @@
 // any byte streams. It is the core of the AI-authoring harness (RESEARCH §6.1 +
 // §6.5): a manifest is a program in a strongly-typed total DSL, and the validator
 // is its type checker. Every check runs WITHOUT data, so a synthesizing model gets
-// LOCALIZED errors ("scale `yp` type `log` rejects field `close` which can be ≤0")
+// LOCALIZED errors ("scale 'yp' (scale.band@1) rejects field 'low' of dtype 'f32'")
 // keyed to the offending node id / path — exactly the signal an execution-guided
 // repair loop needs.
 //
@@ -96,8 +96,10 @@ const char* toString(Severity s);
 // ---------------------------------------------------------------------------
 // ValidationIssue — ONE localized finding. `nodeId` is the manifest id of the
 // offending node (a source / transform / scale / mark, "" for a top-level issue);
-// `path` is the JSON path to the offending member (e.g.
-// "marks['candles'].encoding.y.scale"); `message` is the human-readable, localized
+// `path` is the JSON path to the offending NODE (e.g. "marks['candles']"; a
+// member-level path such as "transforms['t'].in" where the unit supplies one —
+// since ENC-1709 the member itself is named in `message`, e.g. "channel 'y':
+// scale 'NOPE' does not resolve"); `message` is the human-readable, localized
 // reason — the exact form a model consumes for a repair loop.
 // ---------------------------------------------------------------------------
 struct ValidationIssue {

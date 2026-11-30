@@ -146,8 +146,8 @@ struct RepairAttempt {
 // ---------------------------------------------------------------------------
 // repairSignalFor — turn a (failed) ValidationReport into the LOCALIZED repair
 // prompt a model consumes for the next author turn (RESEARCH §6.5). It surfaces the
-// node-keyed, path-keyed Error issues — the exact "scale `yp` type `log` rejects
-// field `close`"-style signal — plus a one-line instruction. Empty if the report is
+// node-keyed, path-keyed Error issues — the exact "scale 'yp' (scale.band@1) rejects
+// field 'low' of dtype 'f32'"-style signal — plus a one-line instruction. Empty if the report is
 // valid (nothing to repair).
 // ---------------------------------------------------------------------------
 std::string repairSignalFor(const ValidationReport& report);
