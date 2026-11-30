@@ -257,7 +257,6 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
   surfaceW_ = widthPx;
   surfaceH_ = heightPx;
-<<<<<<< HEAD
   return relayout(!healthy);
 }
 
@@ -280,10 +279,7 @@ ManifestResult ManifestSceneBinding::setPixelRatio(double ratio) {
 // `force` (the reserved pane/transform went missing) — then they are re-wired.
 ManifestResult ManifestSceneBinding::relayout(bool force) {
   if (force) {
-=======
-  if (!healthy) {
     // ENC-1710: unwiring drops the marks' store bytes, so repack on re-wire.
->>>>>>> origin/main
     unwireMarks();
     manifest_->resetIncremental();
     return rebuild();
@@ -653,14 +649,9 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
   const bool layout = m.model().layout.declared;
   // Gutters that leave no plot area: draw nothing rather than draw over them.
   // The refusal is visible (layoutRefusal()), and the next setSurfaceSize that
-<<<<<<< HEAD
-  // fits wires the marks.
-  if (layout && !box_.fits) return refreshGuides();  // ENC-1696: guides go too
-=======
   // fits wires the marks (it unwires and repacks, so update() having written
   // bytes for marks that are not wired meanwhile is harmless).
-  if (layout && !box_.fits) return {};
->>>>>>> origin/main
+  if (layout && !box_.fits) return refreshGuides();  // ENC-1696: guides go too
   for (const CompiledMark& cm : m.compiledMarks()) {
     // A mark with nothing to draw yet (no rows, or one row of a line) gets no
     // scene objects: bindDrawItem refuses a 0-vertex geometry, and an empty
@@ -804,14 +795,9 @@ ManifestResult ManifestSceneBinding::applyFitTransforms() {
 }
 
 ManifestResult ManifestSceneBinding::refitOnly() {
-<<<<<<< HEAD
-  if (manifest_->refit(byteSource())) return rebuild();  // a reference re-anchored
+  if (manifest_->refit(columnSource())) return rebuild();  // a reference re-anchored
   if (ManifestResult r = applyFitTransforms(); !r.ok()) return r;
   return refreshGuides();  // ENC-1696: a y axis follows its fit
-=======
-  if (manifest_->refit(columnSource())) return rebuild();  // a reference re-anchored
-  return applyFitTransforms();
->>>>>>> origin/main
 }
 
 ManifestResult ManifestSceneBinding::setVisibleXWindow(double x0, double x1) {
