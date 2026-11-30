@@ -203,7 +203,7 @@ ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
   box_ = computePlotBox(layout, surfaceW_, surfaceH_, pixelRatio_);
   if (ManifestResult r = ensurePaneLayer(); !r.ok()) return r;
   if (ManifestResult r = ensureTransform(); !r.ok()) return r;
-  // When the plot box does not fit, the marks are not wired (wire()), and the
+  // When the plot box does not fit, the marks are not wired (sync()), and the
   // pane keeps its full region so nothing claims space it does not have.
   const ClipRect& rc = box_.fits ? box_.plot : box_.pane;
   const TransformParams t = plotBoxTransform(box_);
@@ -257,6 +257,7 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
   surfaceW_ = widthPx;
   surfaceH_ = heightPx;
+<<<<<<< HEAD
   return relayout(!healthy);
 }
 
@@ -279,8 +280,13 @@ ManifestResult ManifestSceneBinding::setPixelRatio(double ratio) {
 // `force` (the reserved pane/transform went missing) — then they are re-wired.
 ManifestResult ManifestSceneBinding::relayout(bool force) {
   if (force) {
+=======
+  if (!healthy) {
+    // ENC-1710: unwiring drops the marks' store bytes, so repack on re-wire.
+>>>>>>> origin/main
     unwireMarks();
-    return wire(*manifest_);
+    manifest_->resetIncremental();
+    return rebuild();
   }
   const bool fitted = box_.fits;
   const PlotBox next =
@@ -292,7 +298,8 @@ ManifestResult ManifestSceneBinding::relayout(bool force) {
   }
   // The plot box started or stopped fitting: the marks appear or disappear.
   unwireMarks();
-  return wire(*manifest_);
+  manifest_->resetIncremental();
+  return rebuild();
 }
 
 ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
@@ -338,18 +345,17 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   }
 
   // Accepted: the new manifest replaces the old one, with no rows yet. Over
-  // empty columns every mark has 0 vertices, so wire() creates no mark objects;
-  // the marks appear on the first ingest that gives them rows. ENC-1711: wire()
-  // also applies the layout box, whose pane and transform were both created
-  // above, so its only remaining failure is a setPaneRegion / setTransform on
-  // ids this binding has just verified it owns.
+  // empty columns every mark has 0 vertices, so sync() creates nothing and
+  // cannot fail; the marks appear on the first ingest that gives them rows.
+  // The new manifest has packed nothing (ENC-1710), so that first ingest
+  // repacks every mark into the store.
   unwireMarks();
   manifest_ = std::move(next);
   json_ = jsonText;
   columns_.clear();
   rows_.clear();
   hasXWindow_ = false;
-  return wire(*manifest_);
+  return sync(*manifest_);
 }
 
 // ===========================================================================
@@ -479,6 +485,10 @@ ManifestResult ManifestSceneBinding::ingestColumns(
   if (!r.ok()) {
     for (auto& [id, size] : before) columns_[id].resize(size);
     rows_[sourceId].count -= n;
+    // ENC-1710: refused by reconcile() before any scale folded or any byte was
+    // written — the view is still the previous one, so leave it be (a re-load
+    // and rebuild would meet the same refusal and unwire everything).
+    if (refusedBeforeWrite_) return r;
     // The scales' running domains have already folded the rejected rows, and a
     // domain over a column restored to 0 rows is never reset (the reducer skips
     // a null column). Re-load the same manifest so every scale starts clean,
@@ -488,6 +498,9 @@ ManifestResult ManifestSceneBinding::ingestColumns(
       if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
       manifest_ = std::move(fresh);
     }
+    // The failed update may have written some marks' tails into the store;
+    // repack every mark from the restored columns (ENC-1710).
+    manifest_->resetIncremental();
     if (!rebuild().ok()) unwireMarks();
     return r;
   }
@@ -500,9 +513,9 @@ std::size_t ManifestSceneBinding::rowCount(const std::string& sourceId) const {
 }
 
 // ===========================================================================
-// rebuild + wire
+// rebuild + sync
 // ===========================================================================
-BufferByteSource ManifestSceneBinding::byteSource() const {
+BufferByteSource ManifestSceneBinding::columnSource() const {
   return BufferByteSource{
       [this](Id id) -> const std::uint8_t* {
         auto it = columns_.find(id);
@@ -516,32 +529,142 @@ BufferByteSource ManifestSceneBinding::byteSource() const {
       }};
 }
 
+// ENC-1710: Manifest::update() encodes only the appended rows straight into the
+// render store (or repacks a mark whose scale mapping moved); sync() then only
+// patches the scene's vertex counts. Ids are stable, so no scene object is
+// deleted and re-created on an append.
 ManifestResult ManifestSceneBinding::rebuild() {
-  ManifestResult r = manifest_->build(byteSource(), idBase_ + 16);
+  // Nothing may reach the store until the scene is known to be ours and intact.
+  refusedBeforeWrite_ = false;
+  if (ManifestResult r = reconcile(); !r.ok()) {
+    refusedBeforeWrite_ = true;
+    return r;
+  }
+  ManifestResult r = manifest_->update(columnSource(), store_, idBase_ + 16);
   if (!r.ok()) return r;
-  unwireMarks();
-  return wire(*manifest_);
+  return sync(*manifest_);
 }
 
-ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
+// Mark i's ids, exactly as Manifest::build/update allocate them off idBase+16.
+ManifestSceneBinding::MarkIds ManifestSceneBinding::markIds(std::size_t i) const {
+  const Id first = idBase_ + 16 + 3 * static_cast<Id>(i);
+  return MarkIds{first, first + 1, first + 2};
+}
+
+// ENC-1710 — runs BEFORE update() writes to the store. An incremental update
+// appends onto bytes it packed earlier, so those bytes and the scene objects
+// around them must still be ours and unedited.
+//
+//   * A wired mark is INTACT when its draw item is still on our layer, bound to
+//     its geometry on its pipeline; its geometry still reads its buffer,
+//     unindexed; and its buffer's store bytes are at the version sync() left
+//     (nobody else wrote them: a host's buffer-deleted hook, a control-path
+//     applyDataBatch / bufferKeepLast on our id …). A mark that is not intact is
+//     dropped and every mark repacked. Its draw item and geometry are deleted
+//     whatever state the control path left them in (they hold no data, and the
+//     ids are the manifest's reserved range); its BUFFER is deleted only while
+//     the store bytes under it are still the ones we wrote. A buffer whose bytes
+//     someone else wrote — the control path deleted ours and created its own on
+//     the id, or sent a data batch to it — is left alone and is then a squatter
+//     (below): the ingest is refused by name rather than destroy those bytes.
+//     Deletion happens NOW, so a hook that empties the store fires before the
+//     repack, not after it.
+//   * A mark that is not wired, and that THIS update will give vertices, must
+//     find all three of its ids free; a control-path object on one is refused
+//     by name before a byte is written. A mark that will still be empty is not
+//     checked: it creates nothing and writes nothing (Manifest::update leaves
+//     the store alone for a mark it never packed and that has no bytes), so a
+//     squatter on it must not fail an ingest into some other source.
+ManifestResult ManifestSceneBinding::reconcile() {
+  const auto& marks = manifest_->model().marks;
+  const BufferByteSource src = columnSource();
+  bool lost = false;
+  for (std::size_t i = 0; i < marks.size(); ++i) {
+    const auto& md = marks[i];
+    const MarkIds ids = markIds(i);
+    if (wired_.count(md.id)) {
+      const DrawItem* di = scene_.getDrawItem(ids.drawItem);
+      const Geometry* g = scene_.getGeometry(ids.geometry);
+      auto ver = storeVersion_.find(ids.buffer);
+      const bool bytesOurs = ver != storeVersion_.end() &&
+                             ver->second == store_.getCpuDataVersion(ids.buffer);
+      const bool intact =
+          di && di->geometryId == ids.geometry && di->layerId == layerId() &&
+          di->pipeline == md.pipeline && scene_.getLayer(layerId()) && g &&
+          g->vertexBufferId == ids.buffer && g->indexBufferId == 0 &&
+          scene_.getBuffer(ids.buffer) && bytesOurs;
+      if (intact) continue;
+      if (di)
+        command(R"({"cmd":"delete","id":)" + std::to_string(ids.drawItem) + "}", nullptr);
+      if (g)
+        command(R"({"cmd":"delete","id":)" + std::to_string(ids.geometry) + "}", nullptr);
+      if (scene_.getBuffer(ids.buffer) && bytesOurs) {
+        command(R"({"cmd":"delete","id":)" + std::to_string(ids.buffer) + "}", nullptr);
+        store_.setCpuData(ids.buffer, nullptr, 0);
+      }
+      auto drop = [](std::vector<Id>& v, Id id) {
+        v.erase(std::remove(v.begin(), v.end(), id), v.end());
+      };
+      drop(drawItems_, ids.drawItem);
+      drop(geometries_, ids.geometry);
+      drop(buffers_, ids.buffer);
+      storeVersion_.erase(ids.buffer);
+      wired_.erase(md.id);
+      lost = true;
+    }
+  }
+  if (lost) manifest_->resetIncremental();
+
+  // Squatters, checked after the drops (a dropped mark may meet one now).
+  for (std::size_t i = 0; i < marks.size(); ++i) {
+    const auto& md = marks[i];
+    if (wired_.count(md.id)) continue;
+    const std::size_t rows = manifest_->model().tables.rowCount(md.tableId, src);
+    if (rows < (md.mark == Mark::Line ? 2u : 1u)) continue;  // stays empty
+    const MarkIds ids = markIds(i);
+    for (Id id : {ids.drawItem, ids.geometry, ids.buffer}) {
+      if (scene_.getDrawItem(id) || scene_.getGeometry(id) || scene_.getBuffer(id) ||
+          scene_.getPane(id) || scene_.getLayer(id)) {
+        return fail(ManifestStatus::DuplicateId,
+                    "manifest mark '" + md.id + "': id " + std::to_string(id) +
+                        " in the reserved manifest range is held by a control-path "
+                        "object; nothing was written");
+      }
+    }
+  }
+  return {};
+}
+
+ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
+  // A wired mark that has gone back to 0 vertices (only a rolled-back first
+  // ingest does that) cannot stay bound: start from a clean slate. The store
+  // bytes are dropped with it, so the manifest must repack whatever it re-wires.
+  for (const CompiledMark& cm : m.compiledMarks()) {
+    if (cm.result.geometry.vertexCount == 0 && wired_.count(cm.id)) {
+      unwireMarks();
+      manifest_->resetIncremental();
+      return rebuild();  // repacks every mark; the empty one is not re-wired
+    }
+  }
+
   std::string err;
-  bool haveLayer = false;
   // ENC-1711 — the layout box first: every wired mark is mapped into it.
   if (ManifestResult lr = applyLayout(m); !lr.ok()) return lr;
   const bool layout = m.model().layout.declared;
   // Gutters that leave no plot area: draw nothing rather than draw over them.
   // The refusal is visible (layoutRefusal()), and the next setSurfaceSize that
+<<<<<<< HEAD
   // fits wires the marks.
   if (layout && !box_.fits) return refreshGuides();  // ENC-1696: guides go too
+=======
+  // fits wires the marks (it unwires and repacks, so update() having written
+  // bytes for marks that are not wired meanwhile is harmless).
+  if (layout && !box_.fits) return {};
+>>>>>>> origin/main
   for (const CompiledMark& cm : m.compiledMarks()) {
-    if (cm.result.geometry.vertexCount > 0 && !haveLayer) {
-      // The pane/layer may have been deleted by the control path since load.
-      if (ManifestResult pl = ensurePaneLayer(); !pl.ok()) return pl;
-      haveLayer = true;
-    }
     // A mark with nothing to draw yet (no rows, or one row of a line) gets no
     // scene objects: bindDrawItem refuses a 0-vertex geometry, and an empty
-    // draw item would draw nothing anyway. It appears on the rebuild that gives
+    // draw item would draw nothing anyway. It appears on the update that gives
     // it vertices.
     if (cm.result.geometry.vertexCount == 0) continue;
     const Geometry& g = cm.result.geometry;
@@ -549,44 +672,58 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
     const Id bufId = g.vertexBufferId;
     const Id geoId = g.id;
     const Id diId = d.id;
-    const auto bytes = static_cast<std::uint32_t>(cm.result.bytes.size());
-
-    const bool ok =
-        command(R"({"cmd":"createBuffer","id":)" + std::to_string(bufId) +
-                    R"(,"byteLength":)" + std::to_string(bytes) + "}",
-                &err) &&
-        (buffers_.push_back(bufId), true) &&
-        command(R"({"cmd":"createGeometry","id":)" + std::to_string(geoId) +
-                    R"(,"vertexBufferId":)" + std::to_string(bufId) +
-                    R"(,"vertexCount":)" + std::to_string(g.vertexCount) +
-                    R"(,"format":")" + toString(g.format) + R"("})",
-                &err) &&
-        (geometries_.push_back(geoId), true) &&
-        command(R"({"cmd":"createDrawItem","id":)" + std::to_string(diId) +
-                    R"(,"layerId":)" + std::to_string(layerId()) + "}",
-                &err) &&
-        (drawItems_.push_back(diId), true) &&
-        command(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(diId) +
-                    R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
-                    std::to_string(geoId) + "}",
-                &err) &&
-        (!layout ||
-         command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(diId) +
-                     R"(,"transformId":)" + std::to_string(transformId()) + "}",
-                 &err));
-    if (!ok) {
-      unwireMarks();
-      return fail(ManifestStatus::DuplicateId,
-                  "manifest mark '" + cm.id + "': cannot wire into the scene: " + err);
-    }
-
-    // Bytes go straight to the render store: they are compiled output, not
-    // ingest data, so the host's syncAllBuffers() (an ingest mirror) never
+    // The bytes are already in the render store: update() wrote them (a tail
+    // via writeRange, or a repack via setCpuData). They are compiled output,
+    // not ingest data, so the host's syncAllBuffers() (an ingest mirror) never
     // overwrites them — the same rule setTextGeometry's glyph bytes follow.
-    store_.setCpuData(bufId, bytes ? cm.result.bytes.data() : nullptr, bytes);
+    // reconcile() already dropped any mark of ours that was not intact, so a
+    // mark is either wired and whole, or not wired with its ids free.
+    const std::uint32_t bytes = store_.getCpuDataSize(bufId);
+
+    if (!wired_.count(cm.id)) {
+      if (ManifestResult pl = ensurePaneLayer(); !pl.ok()) return pl;
+      const bool ok =
+          command(R"({"cmd":"createBuffer","id":)" + std::to_string(bufId) +
+                      R"(,"byteLength":)" + std::to_string(bytes) + "}",
+                  &err) &&
+          (buffers_.push_back(bufId), true) &&
+          command(R"({"cmd":"createGeometry","id":)" + std::to_string(geoId) +
+                      R"(,"vertexBufferId":)" + std::to_string(bufId) +
+                      R"(,"vertexCount":)" + std::to_string(g.vertexCount) +
+                      R"(,"format":")" + toString(g.format) + R"("})",
+                  &err) &&
+          (geometries_.push_back(geoId), true) &&
+          command(R"({"cmd":"createDrawItem","id":)" + std::to_string(diId) +
+                      R"(,"layerId":)" + std::to_string(layerId()) + "}",
+                  &err) &&
+          (drawItems_.push_back(diId), true) &&
+          command(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(diId) +
+                      R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
+                      std::to_string(geoId) + "}",
+                  &err) &&
+          (!layout ||
+           command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(diId) +
+                       R"(,"transformId":)" + std::to_string(transformId()) + "}",
+                   &err));
+      if (!ok) {
+        unwireMarks();
+        manifest_->resetIncremental();
+        return fail(ManifestStatus::DuplicateId,
+                    "manifest mark '" + cm.id + "': cannot wire into the scene: " + err);
+      }
+      wired_.insert(cm.id);
+    } else {
+      // Already wired: an append changes only how much of the buffer is drawn.
+      if (Geometry* live = scene_.getGeometryMutable(geoId)) live->vertexCount = g.vertexCount;
+      if (Buffer* b = scene_.getBufferMutable(bufId)) b->byteLength = bytes;
+    }
+    // What reconcile() compares on the next ingest: anyone else touching these
+    // bytes moves the version.
+    storeVersion_[bufId] = store_.getCpuDataVersion(bufId);
 
     // The compiled style (color / colorUp / colorDown, and whatever else the
-    // encode resolved) — keep the scene's own binding fields.
+    // encode resolved) — keep the scene's own binding fields. Re-applied on
+    // every ingest, so the manifest owns its draw items' style.
     if (DrawItem* live = scene_.getDrawItemMutable(diId)) {
       DrawItem styled = d;
       styled.id = live->id;
@@ -594,7 +731,12 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
       styled.name = live->name;
       styled.pipeline = live->pipeline;
       styled.geometryId = live->geometryId;
-      styled.transformId = live->transformId;
+      // The transform is re-asserted every ingest, not trusted: the plot-box
+      // transform under a layout (ENC-1711), else none; applyFitTransforms()
+      // below then moves a fitted mark onto its fit transform (ENC-1697). So a
+      // control-path attachTransform on a manifest draw item does not persist,
+      // and reconcile() need not treat one as damage (it moves no byte).
+      styled.transformId = layout ? transformId() : 0;
       *live = styled;
     }
   }
@@ -662,9 +804,14 @@ ManifestResult ManifestSceneBinding::applyFitTransforms() {
 }
 
 ManifestResult ManifestSceneBinding::refitOnly() {
+<<<<<<< HEAD
   if (manifest_->refit(byteSource())) return rebuild();  // a reference re-anchored
   if (ManifestResult r = applyFitTransforms(); !r.ok()) return r;
   return refreshGuides();  // ENC-1696: a y axis follows its fit
+=======
+  if (manifest_->refit(columnSource())) return rebuild();  // a reference re-anchored
+  return applyFitTransforms();
+>>>>>>> origin/main
 }
 
 ManifestResult ManifestSceneBinding::setVisibleXWindow(double x0, double x1) {
@@ -900,6 +1047,8 @@ void ManifestSceneBinding::unwireMarks() {
   drawItems_.clear();
   geometries_.clear();
   buffers_.clear();
+  wired_.clear();
+  storeVersion_.clear();
   transforms_.clear();
 }
 
