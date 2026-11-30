@@ -110,7 +110,7 @@ static const char* kCandleSma = R"JSON(
       } } }] },
   "scales": [
     { "id":"xt","type":"time","domainFrom":{"data":"ohlc","field":"t"},"range":"width" },
-    { "id":"yp","type":"linear","domainFrom":{"data":"ohlc","fields":["low","high"]},"range":"height" }
+    { "id":"yp","type":"linear","range":"height" }
   ],
   "coords": { "type":"cartesian" },
   "marks": [
@@ -123,7 +123,8 @@ static const char* kCandleSma = R"JSON(
     { "id":"smaLine","type":"line","from":"ohlc","pipeline":"line2d@1",
       "encoding":{ "x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"sma20"},
         "color":{"value":"#ffb300"} } }
-  ]
+  ],
+  "fit": [ { "type":"fit.lifetime@1","scale":"yp" } ]
 }
 )JSON";
 
@@ -146,7 +147,7 @@ static const char* kBars = R"JSON(
       } } }] },
   "scales": [
     { "id":"xp","type":"linear","domainFrom":{"data":"ohlc","fields":["low","high"]},"range":"width" },
-    { "id":"yp","type":"linear","domainFrom":{"data":"ohlc","fields":["low","high"]},"range":"height" }
+    { "id":"yp","type":"linear","range":"height" }
   ],
   "coords": { "type":"cartesian" },
   "marks": [
@@ -154,12 +155,13 @@ static const char* kBars = R"JSON(
       "encoding":{ "x":{"scale":"xp","field":"low"},"y":{"scale":"yp","field":"low"},
         "x2":{"scale":"xp","field":"high"},"y2":{"scale":"yp","field":"high"},
         "color":{"value":"#42a5f5"} } }
-  ]
+  ],
+  "fit": [ { "type":"fit.lifetime@1","scale":"yp" } ]
 }
 )JSON";
 
 // ---------------------------------------------------------------------------
-// MANIFEST C — a deliberately MIS-SET manifest: a LITERAL y-domain [100,100.5]
+// MANIFEST C — a deliberately MIS-SET manifest: a fit.fixed@1 y-domain [100,100.5]
 // that is far too narrow for the data (~98..122), so the linear y-scale maps the
 // data WAY past the [0,1] range -> positions land off the pane. A sound oracle
 // catches this with InPane on plain finite data (no NaN required).
@@ -179,14 +181,15 @@ static const char* kBrokenDomain = R"JSON(
       } } }] },
   "scales": [
     { "id":"xp","type":"linear","domainFrom":{"data":"ohlc","field":"low"},"range":"width" },
-    { "id":"yp","type":"linear","domain":[100.0,100.5],"range":[0.0,1.0] }
+    { "id":"yp","type":"linear","range":[0.0,1.0] }
   ],
   "coords": { "type":"cartesian" },
   "marks": [
     { "id":"line","type":"line","from":"ohlc","pipeline":"line2d@1",
       "encoding":{ "x":{"scale":"xp","field":"low"},"y":{"scale":"yp","field":"close"},
         "color":{"value":"#ffffff"} } }
-  ]
+  ],
+  "fit": [ { "type":"fit.fixed@1","scale":"yp","min":100.0,"max":100.5 } ]
 }
 )JSON";
 
@@ -220,7 +223,9 @@ int main() {
                  {"close", "close"}, {"volume", "volume"}});
     h.setDerivedHook(smaDerivedHook);
     h.addDomainCheck("xt", {"t"}, /*timestampColumn=*/true);
-    // yp auto-domains over domainFrom:{fields:[low,high]} and folds BOTH (ENC-622),
+    // yp is fit.lifetime@1 over the candle's y fields (ENC-1697; it was a
+    // domainFrom over [low,high] — ENC-622) and, after one build, the scale's
+    // domain is that fit (the encode reference). It folds BOTH low and high,
     // so DomainContains is asserted over the WHOLE candle range — the folded domain
     // must bracket high as well as low. (Pre-ENC-622 only `low` was folded, so
     // high's max sat just outside the domain; this check now guards the fix.)

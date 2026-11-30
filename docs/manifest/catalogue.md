@@ -6,8 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:216aea67b5a40671`
-- 22 instructions in 6 sections
+- Fingerprint: `fnv1a64:63740c82df5d38f4`
+- 26 instructions in 7 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -27,12 +27,17 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | `layout` | single | layout | `layout` | `type` |  |  | The pane layout box (optional): the pane's rect, its plot box and the gutters other instructions reserve. Absent: marks fill the whole canvas. |
 | `scales` | list | scale | `scale` | `type` |  | yes, non-empty | Scales: each maps a data domain onto a range. |
 | `marks` | list | mark | `mark` | `type` |  | yes, non-empty | Marks: each encodes a source's rows onto a pipeline. |
+| `fit` | list | fit | `fit` | `type` |  |  | Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default. |
 
 ## Instructions
 
 | instruction | category |
 |---|---|
 | [`coords.cartesian@1`](#coords.cartesian@1) | layout |
+| [`fit.fixed@1`](#fit.fixed@1) | fit |
+| [`fit.includeZero@1`](#fit.includeZero@1) | fit |
+| [`fit.lifetime@1`](#fit.lifetime@1) | fit |
+| [`fit.visibleX@1`](#fit.visibleX@1) | fit |
 | [`layout.pane@1`](#layout.pane@1) | layout |
 | [`mark.candle@1`](#mark.candle@1) | mark |
 | [`mark.line@1`](#mark.line@1) | mark |
@@ -108,6 +113,286 @@ Example:
 }
 ```
 
+<a id="fit.fixed@1"></a>
+### `fit.fixed@1`
+
+Category: **fit**
+
+Fix a Y scale's domain to explicit [min, max] bounds. The data is never read: values outside the bounds draw outside the plot.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `scale` | string | yes | non-empty | The continuous (scale.linear) Y scale this fit applies to. |
+| `min` | number | yes |  | The lower bound of the Y domain. |
+| `max` | number | yes |  | The upper bound of the Y domain; must be greater than `min`. |
+
+References:
+
+- `scale` names a **scale** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-fit-fixed",
+  "data": {
+    "sources": [{
+        "id": "d",
+        "columns": {
+          "x": {
+            "dtype": "f32"
+          },
+          "y": {
+            "dtype": "f32"
+          }
+        }
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domainFrom": {
+        "data": "d",
+        "field": "x"
+      },
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "p",
+      "type": "point",
+      "from": "d",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "y": {
+          "scale": "sy",
+          "field": "y"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.fixed@1",
+      "scale": "sy",
+      "min": 0,
+      "max": 100
+    }]
+}
+```
+
+<a id="fit.includeZero@1"></a>
+### `fit.includeZero@1`
+
+Category: **fit** (modifier: composes with a policy, never satisfies the requirement alone)
+
+Modifier: widen the Y domain the scale's fit policy produced so it contains 0 (e.g. volume bars measured from zero). It needs a policy on the same scale and never satisfies the fit requirement on its own.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `scale` | string | yes | non-empty | The continuous (scale.linear) Y scale this fit applies to. |
+
+References:
+
+- `scale` names a **scale** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-fit-includezero",
+  "data": {
+    "sources": [{
+        "id": "d",
+        "columns": {
+          "x": {
+            "dtype": "f32"
+          },
+          "v": {
+            "dtype": "f32"
+          }
+        }
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domainFrom": {
+        "data": "d",
+        "field": "x"
+      },
+      "range": "width"
+    }, {
+      "id": "sv",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "p",
+      "type": "point",
+      "from": "d",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "y": {
+          "scale": "sv",
+          "field": "v"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.lifetime@1",
+      "scale": "sv"
+    }, {
+      "type": "fit.includeZero@1",
+      "scale": "sv"
+    }]
+}
+```
+
+<a id="fit.lifetime@1"></a>
+### `fit.lifetime@1`
+
+Category: **fit**
+
+Fit a Y scale to every row seen so far: the running [min, max] of every y field the scale places, folded in O(new rows). Extremes stay in the domain after they scroll out of view. 'Lifetime' is the discovered extent: rows the engine no longer holds are not remembered.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `scale` | string | yes | non-empty | The continuous (scale.linear) Y scale this fit applies to. |
+
+References:
+
+- `scale` names a **scale** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-fit-lifetime",
+  "data": {
+    "sources": [{
+        "id": "d",
+        "columns": {
+          "x": {
+            "dtype": "f32"
+          },
+          "y": {
+            "dtype": "f32"
+          }
+        }
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domainFrom": {
+        "data": "d",
+        "field": "x"
+      },
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "l",
+      "type": "line",
+      "from": "d",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "y": {
+          "scale": "sy",
+          "field": "y"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.lifetime@1",
+      "scale": "sy"
+    }]
+}
+```
+
+<a id="fit.visibleX@1"></a>
+### `fit.visibleX@1`
+
+Category: **fit**
+
+Fit a Y scale to the data inside the visible X window: the [min, max] of every y field the scale places, over the rows whose x lies in the window. Extremes outside the window are ignored. The window is the view's (the x scale's domain until the view sets one); with an empty window the last fit is held.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `scale` | string | yes | non-empty | The continuous (scale.linear) Y scale this fit applies to. |
+
+References:
+
+- `scale` names a **scale** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-fit-visiblex",
+  "data": {
+    "sources": [{
+        "id": "d",
+        "columns": {
+          "x": {
+            "dtype": "f32"
+          },
+          "y": {
+            "dtype": "f32"
+          }
+        }
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [0, 100],
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "p",
+      "type": "point",
+      "from": "d",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "y": {
+          "scale": "sy",
+          "field": "y"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.visibleX@1",
+      "scale": "sy"
+    }]
+}
+```
+
 <a id="layout.pane@1"></a>
 ### `layout.pane@1`
 
@@ -159,7 +444,6 @@ Example:
     }, {
       "id": "sy",
       "type": "linear",
-      "domain": [0, 1],
       "range": [-1, 1]
     }],
   "marks": [{
@@ -176,6 +460,12 @@ Example:
           "field": "y"
         }
       }
+    }],
+  "fit": [{
+      "type": "fixed",
+      "scale": "sy",
+      "min": 0,
+      "max": 1
     }]
 }
 ```
@@ -236,10 +526,6 @@ Example:
   "scales": [{
       "id": "yp",
       "type": "linear",
-      "domainFrom": {
-        "data": "d",
-        "fields": ["l", "h"]
-      },
       "range": "height"
     }],
   "marks": [{
@@ -276,6 +562,10 @@ Example:
           "value": "#ef5350"
         }
       }
+    }],
+  "fit": [{
+      "type": "lifetime",
+      "scale": "yp"
     }]
 }
 ```
@@ -327,10 +617,6 @@ Example:
   "scales": [{
       "id": "s",
       "type": "linear",
-      "domainFrom": {
-        "data": "d",
-        "field": "y"
-      },
       "range": "height"
     }],
   "marks": [{
@@ -349,6 +635,10 @@ Example:
           "value": "#ffb300"
         }
       }
+    }],
+  "fit": [{
+      "type": "lifetime",
+      "scale": "s"
     }]
 }
 ```
@@ -615,14 +905,18 @@ Example:
       }]
   },
   "scales": [{
-      "id": "sy",
+      "id": "sx",
       "type": "linear",
       "domainFrom": {
         "data": "d",
-        "fields": ["y"]
+        "fields": ["x"]
       },
-      "range": "height",
+      "range": "width",
       "nice": true
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
     }],
   "marks": [{
       "id": "p",
@@ -630,6 +924,7 @@ Example:
       "from": "d",
       "encoding": {
         "x": {
+          "scale": "sx",
           "field": "x"
         },
         "y": {
@@ -637,6 +932,10 @@ Example:
           "field": "y"
         }
       }
+    }],
+  "fit": [{
+      "type": "lifetime",
+      "scale": "sy"
     }]
 }
 ```

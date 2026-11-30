@@ -181,10 +181,11 @@ int main() {
       "x": {"from":"rowKey","dtype":"f32"},
       "y": {"from":"field:y","dtype":"f32"} } } }] },
   "scales":[{"id":"sx","type":"linear","domainFrom":{"data":"s","field":"x"},"range":"width"},
-            {"id":"sy","type":"linear","domainFrom":{"data":"s","field":"y"},"range":"height"}],
+            {"id":"sy","type":"linear","range":"height"}],
   "coords":{"type":"cartesian"},
   "marks":[{"id":"l","type":"line","from":"s",
-      "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}]
+      "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}],
+  "fit":[{"type":"lifetime","scale":"sy"}]
 }
 )JSON";
 
@@ -216,10 +217,11 @@ int main() {
       "x": {"from":"rowKey","dtype":"f32"},
       "y": {"from":"field:y","dtype":"f32"} } } }] },
   "scales":[{"id":"sx","type":"linear","domainFrom":{"data":"s","field":"x"},"range":"width"},
-            {"id":"sy","type":"linear","domainFrom":{"data":"s","field":"y"},"range":"height"}],
+            {"id":"sy","type":"linear","range":"height"}],
   "coords":{"type":"cartesian"},
   "marks":[{"id":"l","type":"line","from":"s","pipeline":"line2d@1",
-      "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}]
+      "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}],
+  "fit":[{"type":"lifetime","scale":"sy"}]
 }
 )JSON";
 

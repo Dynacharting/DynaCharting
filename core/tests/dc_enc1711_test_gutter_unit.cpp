@@ -30,9 +30,11 @@ dc::InstructionDef makeTestGutter() {
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-test-gutter",
 "data":{"sources":[{"id":"d","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}}]},
 "layout":{"type":"pane"},
-"scales":[{"id":"s","type":"linear","domain":[0,1],"range":[-1,1]}],
+"scales":[{"id":"s","type":"linear","domain":[0,1],"range":[-1,1]},
+  {"id":"sy","type":"linear","range":[-1,1]}],
 "marks":[{"id":"p","type":"point","from":"d",
-  "encoding":{"x":{"scale":"s","field":"x"},"y":{"scale":"s","field":"y"}}}],
+  "encoding":{"x":{"scale":"s","field":"x"},"y":{"scale":"sy","field":"y"}}}],
+"fit":[{"type":"fixed","scale":"sy","min":0,"max":1}],
 "testGuides":[{"id":"g","type":"testGutter","side":"left","px":40}]})JSON";
   d.apply = [](const dc::InstructionNode& n, dc::ManifestModel& m) {
     const std::string side = n.json["side"].GetString();

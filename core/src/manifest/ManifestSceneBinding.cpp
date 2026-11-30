@@ -223,9 +223,19 @@ ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
 
 ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   const bool sameSize = widthPx == surfaceW_ && heightPx == surfaceH_;
+  // ENC-1697: a control-path delete of a fit transform leaves its marks with a
+  // dangling transformId (drawn as identity = the reference domain, not the
+  // fit). The host calls this every render, so repair it here too.
+  const bool fitsHealthy = std::all_of(
+      transforms_.begin(), transforms_.end(),
+      [&](const auto& p) { return scene_.hasTransform(p.second); });
   if (!hasLayout()) {
     surfaceW_ = widthPx;
     surfaceH_ = heightPx;
+    if (!fitsHealthy && manifest_) {
+      if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
+      return applyFitTransforms();
+    }
     return {};
   }
   // The control path may have deleted the reserved pane (taking the marks' draw
@@ -233,7 +243,7 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   // the plot-box scissor). The host calls this every render, so repair it here
   // rather than waiting for the next ingest.
   const bool healthy = scene_.getPane(paneId()) && scene_.getTransform(transformId());
-  if (sameSize && healthy) return {};
+  if (sameSize && healthy && fitsHealthy) return {};
   // Refused BEFORE the size is recorded, so the next call retries the change.
   if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
   surfaceW_ = widthPx;
@@ -246,7 +256,10 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   }
   const bool fitted = box_.fits;
   const PlotBox next = computePlotBox(manifest_->model().layout, surfaceW_, surfaceH_);
-  if (next.fits == fitted) return applyLayout(*manifest_);  // O(1): region + transform
+  if (next.fits == fitted) {  // O(1): region + transform
+    if (ManifestResult r = applyLayout(*manifest_); !r.ok()) return r;
+    return applyFitTransforms();  // ENC-1697: the fit transforms compose with it
+  }
   // The plot box started or stopped fitting: the marks appear or disappear.
   unwireMarks();
   manifest_->resetIncremental();
@@ -270,6 +283,24 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   r = checkReadableColumns(*next);
   if (!r.ok()) return r;
 
+  // ENC-1697: each fit's reserved transform id must be free (or already ours).
+  // Probe it by creating it — a control-path object of ANY kind there fails the
+  // create — so a squatter is refused here, by name, rather than adopted (and
+  // later deleted by clear()) or failing every ingest.
+  for (std::size_t i = 0; i < next->fits().size(); ++i) {
+    const Id tid = idBase_ + kTransformOffset + static_cast<Id>(i);
+    const bool ours = std::any_of(transforms_.begin(), transforms_.end(),
+                                  [&](const auto& p) { return p.second == tid; });
+    if (ours) continue;
+    std::string err;
+    if (!command(R"({"cmd":"createTransform","id":)" + std::to_string(tid) + "}", &err)) {
+      return fail(ManifestStatus::DuplicateId,
+                  "loadManifest: the fit transform id reserved for scale '" +
+                      next->fits()[i].scaleId + "' is taken: " + err);
+    }
+    command(R"({"cmd":"delete","id":)" + std::to_string(tid) + "}", nullptr);
+  }
+
   r = ensurePaneLayer();
   if (r.ok() && next->model().layout.declared) r = ensureTransform();  // ENC-1711
   if (!r.ok()) {
@@ -287,6 +318,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   json_ = jsonText;
   columns_.clear();
   rows_.clear();
+  hasXWindow_ = false;
   return sync(*manifest_);
 }
 
@@ -426,7 +458,10 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     // a null column). Re-load the same manifest so every scale starts clean,
     // then fold the restored columns from row 0.
     auto fresh = std::make_unique<Manifest>();
-    if (fresh->load(json_).ok()) manifest_ = std::move(fresh);
+    if (fresh->load(json_).ok()) {
+      if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
+      manifest_ = std::move(fresh);
+    }
     // The failed update may have written some marks' tails into the store;
     // repack every mark from the restored columns (ENC-1710).
     manifest_->resetIncremental();
@@ -519,9 +554,7 @@ ManifestResult ManifestSceneBinding::reconcile() {
                              ver->second == store_.getCpuDataVersion(ids.buffer);
       const bool intact =
           di && di->geometryId == ids.geometry && di->layerId == layerId() &&
-          di->pipeline == md.pipeline &&
-          di->transformId == (manifest_->model().layout.declared ? transformId() : 0) &&
-          scene_.getLayer(layerId()) && g &&
+          di->pipeline == md.pipeline && scene_.getLayer(layerId()) && g &&
           g->vertexBufferId == ids.buffer && g->indexBufferId == 0 &&
           scene_.getBuffer(ids.buffer) && bytesOurs;
       if (intact) continue;
@@ -657,11 +690,110 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
       styled.name = live->name;
       styled.pipeline = live->pipeline;
       styled.geometryId = live->geometryId;
-      styled.transformId = live->transformId;
+      // The transform is re-asserted every ingest, not trusted: the plot-box
+      // transform under a layout (ENC-1711), else none; applyFitTransforms()
+      // below then moves a fitted mark onto its fit transform (ENC-1697). So a
+      // control-path attachTransform on a manifest draw item does not persist,
+      // and reconcile() need not treat one as damage (it moves no byte).
+      styled.transformId = layout ? transformId() : 0;
       *live = styled;
     }
   }
+  return applyFitTransforms();
+}
+
+// ===========================================================================
+// fit transforms (ENC-1697)
+// ===========================================================================
+// A draw item carries ONE transform. With a `layout.pane@1` (ENC-1711) every
+// mark carries the plot-box transform L; a fitted mark carries its fit transform
+// F instead, so that one must be L composed with F — encoded y -> fitted
+// pane-local clip (F), then pane-local -> plot box (L) — never F alone:
+//   sx = L.sx, tx = L.tx, sy = L.sy * F.sy, ty = L.sy * F.ty + L.ty.
+// (F's x half is the identity.) Re-run whenever either half moves.
+ManifestResult ManifestSceneBinding::applyFitTransforms() {
+  TransformParams L{};  // identity unless a layout box is in force
+  if (hasLayout() && box_.fits) L = plotBoxTransform(box_);
+  const auto& fits = manifest_->fits();
+  for (std::size_t i = 0; i < fits.size(); ++i) {
+    const FitState& s = fits[i];
+    if (!s.fitted) continue;
+    std::vector<Id> items;
+    for (const CompiledMark& cm : manifest_->compiledMarks()) {
+      if (std::find(s.markIds.begin(), s.markIds.end(), cm.id) == s.markIds.end())
+        continue;
+      if (scene_.getDrawItem(cm.result.drawItem.id)) items.push_back(cm.result.drawItem.id);
+    }
+    if (items.empty()) continue;
+    const Id tid = idBase_ + kTransformOffset + static_cast<Id>(i);
+    std::string err;
+    if (!scene_.hasTransform(tid)) {
+      if (!command(R"({"cmd":"createTransform","id":)" + std::to_string(tid) + "}",
+                   &err)) {
+        return fail(ManifestStatus::DuplicateId,
+                    "fit on scale '" + s.scaleId + "': cannot create its transform: " + err);
+      }
+    }
+    if (std::find_if(transforms_.begin(), transforms_.end(),
+                     [&](const auto& p) { return p.second == tid; }) == transforms_.end())
+      transforms_.emplace_back(s.scaleId, tid);
+    const double sx = L.sx;
+    const double tx = L.tx;
+    const double sy = static_cast<double>(L.sy) * s.transform.sy;
+    const double ty = static_cast<double>(L.sy) * s.transform.ty + L.ty;
+    const bool ok = command(R"({"cmd":"setTransform","id":)" + std::to_string(tid) +
+                                R"(,"sx":)" + num(sx) + R"(,"sy":)" + num(sy) +
+                                R"(,"tx":)" + num(tx) + R"(,"ty":)" + num(ty) + "}",
+                            &err);
+    if (!ok) {
+      return fail(ManifestStatus::DuplicateId,
+                  "fit on scale '" + s.scaleId + "': cannot set its transform: " + err);
+    }
+    for (Id di : items) {
+      if (!command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(di) +
+                       R"(,"transformId":)" + std::to_string(tid) + "}",
+                   &err)) {
+        return fail(ManifestStatus::DuplicateId,
+                    "fit on scale '" + s.scaleId + "': cannot attach its transform: " + err);
+      }
+    }
+  }
   return {};
+}
+
+ManifestResult ManifestSceneBinding::refitOnly() {
+  if (manifest_->refit(columnSource())) return rebuild();  // a reference re-anchored
+  return applyFitTransforms();
+}
+
+ManifestResult ManifestSceneBinding::setVisibleXWindow(double x0, double x1) {
+  if (auto f = refuseInFrame("setVisibleXWindow"); !f.ok()) return f;
+  if (!manifest_) {
+    return fail(ManifestStatus::MissingSection,
+                "setVisibleXWindow: no manifest is loaded (call loadManifest first)");
+  }
+  if (!std::isfinite(x0) || !std::isfinite(x1)) {
+    return fail(ManifestStatus::BadParam, "setVisibleXWindow: the window must be finite");
+  }
+  hasXWindow_ = true;
+  xWindow0_ = x0;
+  xWindow1_ = x1;
+  manifest_->setVisibleXWindow(x0, x1);
+  return refitOnly();
+}
+
+ManifestResult ManifestSceneBinding::clearVisibleXWindow() {
+  if (auto f = refuseInFrame("clearVisibleXWindow"); !f.ok()) return f;
+  if (!manifest_) return {};
+  hasXWindow_ = false;
+  manifest_->clearVisibleXWindow();
+  return refitOnly();
+}
+
+Id ManifestSceneBinding::fitTransformId(const std::string& scaleId) const {
+  for (const auto& [sid, tid] : transforms_)
+    if (sid == scaleId && scene_.hasTransform(tid)) return tid;
+  return 0;
 }
 
 void ManifestSceneBinding::unwireMarks() {
@@ -674,11 +806,14 @@ void ManifestSceneBinding::unwireMarks() {
     command(R"({"cmd":"delete","id":)" + std::to_string(id) + "}", nullptr);
     store_.setCpuData(id, nullptr, 0);
   }
+  for (const auto& [sid, tid] : transforms_)
+    command(R"({"cmd":"delete","id":)" + std::to_string(tid) + "}", nullptr);
   drawItems_.clear();
   geometries_.clear();
   buffers_.clear();
   wired_.clear();
   storeVersion_.clear();
+  transforms_.clear();
 }
 
 void ManifestSceneBinding::clear() {

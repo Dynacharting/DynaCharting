@@ -21,6 +21,11 @@
 //     can tear them down without touching anything the recipe/control path made
 //     (D7: this is a new path built alongside, never through, the old one).
 //
+// FIT (ENC-1697, SPEC D5/D10): each fitted Y scale gets one transform in the
+// reserved range (kIdBase + kTransformOffset + i), attached to every draw item
+// of the marks that scale places, and written from Manifest::fits(). A view
+// change over discovered data (setVisibleXWindow) rewrites only those.
+//
 // APPEND MODEL (ENC-1710): every successful ingest runs Manifest::update, which
 // encodes ONLY the appended rows through EncodePass::compileInto, straight into
 // the render store at the buffer's tail, and the scene objects are patched in
@@ -60,6 +65,9 @@ class ManifestSceneBinding {
   // holding ids as numbers, or a u32 field, never truncates one. A control-path
   // object already holding one of these ids makes loadManifest fail by name.
   static constexpr Id kIdBase = 0x70000000ull;
+  // ENC-1697: fit transforms are kIdBase + kTransformOffset + i (i = fit index),
+  // far above the marks' dense range.
+  static constexpr Id kTransformOffset = 0x00800000ull;
 
   // One column of an ingestColumns call: the column name and its values as
   // doubles (what crosses the JS boundary). Converted to the column's dtype.
@@ -121,6 +129,18 @@ class ManifestSceneBinding {
   bool hasLayout() const { return manifest_ && manifest_->model().layout.declared; }
   std::string layoutRefusal() const { return hasLayout() && !box_.fits ? box_.reason : ""; }
 
+  // ENC-1697 — set / clear the visible X window fit.visibleX@1 reads (in the
+  // marks' x-field units) and refit. Over discovered data this only rewrites the
+  // fit transforms: no byte of any vertex buffer changes (D10). Only when a fit
+  // has to re-anchor its reference (Manifest.hpp, FitState) is the view
+  // re-encoded. The window survives an ingest; a new loadManifest clears it.
+  ManifestResult setVisibleXWindow(double x0, double x1);
+  ManifestResult clearVisibleXWindow();
+
+  // The transform carrying fitted scale `scaleId`'s fit (0 if none yet: the
+  // scale has not been fitted, or none of its marks has rows).
+  Id fitTransformId(const std::string& scaleId) const;
+
   // Remove every scene object this binding created and forget the manifest.
   void clear();
 
@@ -160,6 +180,8 @@ class ManifestSceneBinding {
   ManifestResult rebuild();
   ManifestResult reconcile();
   ManifestResult sync(const Manifest& m);
+  ManifestResult refitOnly();
+  ManifestResult applyFitTransforms();
   ManifestResult ensurePaneLayer();
   ManifestResult ensureTransform();
   ManifestResult applyLayout(const Manifest& m);
@@ -195,6 +217,10 @@ class ManifestSceneBinding {
   // an incremental append would build on (reconcile()).
   std::unordered_map<Id, std::uint64_t> storeVersion_;
   bool refusedBeforeWrite_{false};  // the last rebuild() stopped in reconcile()
+  std::vector<std::pair<std::string, Id>> transforms_;  // ENC-1697: scale -> id
+  bool hasXWindow_{false};
+  double xWindow0_{0.0};
+  double xWindow1_{0.0};
 };
 
 }  // namespace dc

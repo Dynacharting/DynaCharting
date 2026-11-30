@@ -50,6 +50,9 @@ bool near(double a, double b, double eps = 1e-6) { return std::fabs(a - b) <= ep
 // [-1, 1] for the points/line (so the data extremes land exactly on the plot
 // box edges), and [-0.9, 0.9] for the candles (so a body's half-width stays in
 // the pane). `layoutJson` / `guidesJson` are spliced in (empty => absent).
+// ENC-1697: y and yc are fit.lifetime@1 scales, so after the first ingest their
+// marks carry the FIT transform composed with the plot-box one — every extent
+// check below measures through that composition.
 std::string manifestWith(const std::string& layoutJson, const std::string& guidesJson) {
   std::string m = R"({"version":"dc-manifest/1","id":"layout-test",
   "data":{"sources":[{"id":"s","columns":{
@@ -58,9 +61,9 @@ std::string manifestWith(const std::string& layoutJson, const std::string& guide
   if (!layoutJson.empty()) m += R"("layout":)" + layoutJson + ",";
   m += R"("scales":[
     {"id":"x","type":"linear","domainFrom":{"data":"s","field":"t"},"range":[-1,1]},
-    {"id":"y","type":"linear","domainFrom":{"data":"s","field":"v"},"range":[-1,1]},
+    {"id":"y","type":"linear","range":[-1,1]},
     {"id":"xc","type":"linear","domainFrom":{"data":"s","field":"t"},"range":[-0.9,0.9]},
-    {"id":"yc","type":"linear","domainFrom":{"data":"s","fields":["l","h"]},"range":[-0.9,0.9]}],
+    {"id":"yc","type":"linear","range":[-0.9,0.9]}],
   "marks":[
     {"id":"pts","type":"point","from":"s","pipeline":"points@1",
      "encoding":{"x":{"scale":"x","field":"t"},"y":{"scale":"y","field":"v"}}},
@@ -70,7 +73,8 @@ std::string manifestWith(const std::string& layoutJson, const std::string& guide
      "encoding":{"x":{"scale":"xc","field":"t"},
        "yOpen":{"scale":"yc","field":"o"},"yClose":{"scale":"yc","field":"c"},
        "yHigh":{"scale":"yc","field":"h"},"yLow":{"scale":"yc","field":"l"},
-       "width":{"value":0.02}}}])";
+       "width":{"value":0.02}}}],
+  "fit":[{"type":"lifetime","scale":"y"},{"type":"lifetime","scale":"yc"}])";
   if (!guidesJson.empty()) m += R"(,"testGuides":)" + guidesJson;
   m += "}";
   return m;
@@ -106,6 +110,30 @@ void xform(const dc::Scene& scene, const dc::DrawItem& di, double& x, double& y)
   if (!t) return;
   x = t->params.sx * x + t->params.tx;
   y = t->params.sy * y + t->params.ty;
+}
+
+// ENC-1697 — every wired mark here binds a fitted y scale ('y' or 'yc'), so its
+// draw item carries that scale's FIT transform, which the binding composes with
+// the plot-box transform L (L.x, L.sy * F.y). With an identity L — no layout, or
+// a plot box equal to the pane — the scene transform is the fit's own.
+bool itemsCarryFit(Host& h, bool identityLayout) {
+  if (h.mb.drawItemIds().empty()) return false;
+  for (dc::Id id : h.mb.drawItemIds()) {
+    const dc::DrawItem* di = h.scene.getDrawItem(id);
+    if (!di || di->transformId == 0) return false;
+    const bool isFit = di->transformId == h.mb.fitTransformId("y") ||
+                       di->transformId == h.mb.fitTransformId("yc");
+    if (!isFit) return false;
+    if (!identityLayout) continue;
+    const dc::Transform* t = h.scene.getTransform(di->transformId);
+    const dc::FitState* f = h.mb.manifest()->fit(
+        di->transformId == h.mb.fitTransformId("y") ? "y" : "yc");
+    if (!t || !f || t->params.sx != 1.0f || t->params.tx != 0.0f ||
+        std::fabs(t->params.sy - f->transform.sy) > 1e-6f ||
+        std::fabs(t->params.ty - f->transform.ty) > 1e-6f)
+      return false;
+  }
+  return true;
 }
 
 struct Extent {
@@ -299,22 +327,16 @@ int main() {
     check(lay.mb.hasLayout() && lay.mb.plotBox().fits &&
               paneRegionIs(lay, {-1, 1, -1, 1}),
           "no reservation: plot box == pane, and the pane region is the full canvas");
-    bool allTransformed = !lay.mb.drawItemIds().empty();
-    for (dc::Id id : lay.mb.drawItemIds()) {
-      const dc::DrawItem* di = lay.scene.getDrawItem(id);
-      allTransformed = allTransformed && di && di->transformId == lay.mb.transformId();
-    }
     const dc::Transform* t = lay.scene.getTransform(lay.mb.transformId());
-    check(allTransformed && t && t->params.sx == 1.0f && t->params.sy == 1.0f &&
+    check(itemsCarryFit(lay, true) && t && t->params.sx == 1.0f && t->params.sy == 1.0f &&
               t->params.tx == 0.0f && t->params.ty == 0.0f,
-          "no reservation: every mark carries the plot-box transform, and it is the identity");
-    bool noneTransformed = !v0.mb.drawItemIds().empty();
-    for (dc::Id id : v0.mb.drawItemIds())
-      noneTransformed = noneTransformed && v0.scene.getDrawItem(id)->transformId == 0;
-    check(noneTransformed && !v0.scene.getTransform(v0.mb.transformId()) &&
-              v0.scene.transformIds().empty() && paneRegionIs(v0, {-1, 1, -1, 1}) &&
+          "no reservation: the plot-box transform is the identity, so every mark's "
+          "(fit-composed, ENC-1697) transform is its fit's own");
+    check(itemsCarryFit(v0, true) && !v0.scene.getTransform(v0.mb.transformId()) &&
+              v0.scene.transformIds().size() == 2 && paneRegionIs(v0, {-1, 1, -1, 1}) &&
               !v0.mb.hasLayout(),
-          "no layout section: v0 scene exactly (no transform anywhere, full pane region)");
+          "no layout section: no plot-box transform, full pane region; the only "
+          "transforms are the two fits' (ENC-1697)");
     Extent e;
     int n = 0;
     check(sceneExtent(lay, e, &n) && n == 3 && insideRect(e, {-1, 1, -1, 1}) &&
@@ -392,12 +414,10 @@ int main() {
     // ---- 9) replaced by a v0 manifest: the layout is undone -------------------
     check(h.mb.load(manifestWith("", "")).ok() && h.mb.ingestColumns("s", rows(4)).ok(),
           "replace: a no-layout manifest loads over the layout one");
-    bool v0Items = !h.mb.drawItemIds().empty();
-    for (dc::Id id : h.mb.drawItemIds())
-      v0Items = v0Items && h.scene.getDrawItem(id)->transformId == 0;
-    check(v0Items && !h.scene.getTransform(h.mb.transformId()) &&
+    check(itemsCarryFit(h, true) && !h.scene.getTransform(h.mb.transformId()) &&
               paneRegionIs(h, {-1, 1, -1, 1}) && h.mb.layoutRefusal().empty(),
-          "replace: transform deleted, pane region back to the full canvas, items untransformed");
+          "replace: plot-box transform deleted, pane region back to the full canvas, "
+          "items carry only their fit transforms");
 
     // ---- 10) clear(): no layout object survives --------------------------------
     h.mb.load(manifestWith(R"({"type":"pane"})", leftGuide(40)));
