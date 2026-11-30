@@ -145,6 +145,29 @@ bool IngestProcessor::hasBuffer(Id id) const {
   return buffers_.find(id) != buffers_.end();
 }
 
+IngestProcessor::BufferSnapshot IngestProcessor::takeBuffer(Id id) {
+  BufferSnapshot snap;
+  auto it = buffers_.find(id);
+  if (it == buffers_.end()) return snap;
+  snap.existed = true;
+  snap.data = std::move(it->second.data);
+  snap.maxBytes = it->second.maxBytes;
+  buffers_.erase(it);
+  return snap;
+}
+
+void IngestProcessor::restoreBuffer(Id id, BufferSnapshot&& snap) {
+  if (!snap.existed) {
+    buffers_.erase(id);
+    return;
+  }
+  CpuBuffer b;
+  b.id = id;
+  b.data = std::move(snap.data);
+  b.maxBytes = snap.maxBytes;
+  buffers_[id] = std::move(b);
+}
+
 void IngestProcessor::enforceCap(CpuBuffer& buf) {
   if (buf.data.size() > buf.maxBytes) {
     std::uint32_t excess = static_cast<std::uint32_t>(buf.data.size()) - buf.maxBytes;

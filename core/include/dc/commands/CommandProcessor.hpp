@@ -3,15 +3,17 @@
 #include "dc/scene/ResourceRegistry.hpp"
 #include "dc/ids/Id.hpp"
 #include "dc/pipelines/PipelineCatalog.hpp"
+#include "dc/ingest/IngestProcessor.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <rapidjson/document.h>
 
-namespace dc { class IngestProcessor; class GlyphAtlas; class AnnotationStore; class EventBus; }
+namespace dc { class GlyphAtlas; class AnnotationStore; class EventBus; }
 
 namespace dc {
 
@@ -132,6 +134,12 @@ private:
   // dropped only when the frame commits, so a rejected frame (whose scene
   // snapshot still holds the buffer) does not lose its data.
   std::vector<Id> pendingDeletedBuffers_;
+  // ENC-1680: a buffer deleted AND recreated inside the open frame has its old
+  // ingest state dropped at once (so the new buffer starts empty and keeps any
+  // bytes that arrive before commit); the old state is kept here and put back
+  // if the frame is rejected, because the rollback restores the old buffer.
+  std::vector<std::pair<Id, IngestProcessor::BufferSnapshot>> recreatedInFrame_;
+  void rollBackRecreatedBuffers();
   void dropDeletedBuffer(Id id);
   void notifyBufferBytesChanged(Id id);
 
