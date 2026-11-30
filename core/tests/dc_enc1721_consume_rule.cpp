@@ -169,26 +169,50 @@ std::uint32_t vertexCount(const Host& h) {
   return g ? g->vertexCount : 0;
 }
 
-bool sameView(const Host& a, const Host& b, std::string& why) {
-  if (a.mb.drawItemIds() != b.mb.drawItemIds()) return why = "draw item ids differ", false;
-  for (dc::Id di : a.mb.drawItemIds()) {
-    const dc::DrawItem* da = a.scene.getDrawItem(di);
-    const dc::DrawItem* db = b.scene.getDrawItem(di);
-    if (!da || !db) return why = "a draw item is missing", false;
-    const dc::Geometry* ga = a.scene.getGeometry(da->geometryId);
-    const dc::Geometry* gb = b.scene.getGeometry(db->geometryId);
-    if (!ga || !gb || ga->vertexCount != gb->vertexCount || ga->format != gb->format)
-      return why = "geometry differs", false;
-    if (storeBytes(a, ga->vertexBufferId) != storeBytes(b, gb->vertexBufferId))
-      return why = "vertex bytes differ", false;
-    if (storeBytes(a, ga->vertexBufferId).empty()) return why = "no vertex bytes", false;
+// What is ON SCREEN: every candle instance (Candle6: x, open, high, low, close,
+// halfWidth) mapped through its draw item's transform into clip space. The
+// encoded bytes alone depend on history (a fit keeps a sticky encode reference
+// and moves the transform instead, ENC-1697), so two hosts that reached the
+// same data by different ingest sequences may hold different bytes for the
+// same picture; this compares the picture.
+std::vector<double> shown(const Host& h, std::string& why) {
+  std::vector<double> out;
+  if (h.mb.drawItemIds().size() != 1) return why = "not exactly one draw item", out;
+  const dc::DrawItem* d = h.scene.getDrawItem(h.mb.drawItemIds()[0]);
+  const dc::Geometry* g = d ? h.scene.getGeometry(d->geometryId) : nullptr;
+  if (!g) return why = "no geometry", out;
+  dc::TransformParams t;
+  if (d->transformId) {
+    const dc::Transform* tr = h.scene.getTransform(d->transformId);
+    if (!tr) return why = "dangling transform", out;
+    t = tr->params;
   }
-  const dc::Id ta = a.mb.fitTransformId("sy"), tb = b.mb.fitTransformId("sy");
-  if (ta == 0 || ta != tb) return why = "fit transform missing or differs", false;
-  const dc::Transform* xa = a.scene.getTransform(ta);
-  const dc::Transform* xb = b.scene.getTransform(tb);
-  if (!xa || !xb || std::memcmp(&xa->params, &xb->params, sizeof xa->params) != 0)
-    return why = "fit transform params differ", false;
+  const auto bytes = storeBytes(h, g->vertexBufferId);
+  if (bytes.size() != static_cast<std::size_t>(g->vertexCount) * 24)
+    return why = "vertex bytes are not vertexCount Candle6 instances", out;
+  for (std::uint32_t i = 0; i < g->vertexCount; ++i) {
+    float f[6];
+    std::memcpy(f, bytes.data() + 24 * i, 24);
+    out.push_back(static_cast<double>(t.sx) * f[0] + t.tx);
+    for (int k = 1; k <= 4; ++k) out.push_back(static_cast<double>(t.sy) * f[k] + t.ty);
+    out.push_back(static_cast<double>(t.sx) * f[5]);
+  }
+  return out;
+}
+
+bool sameView(const Host& a, const Host& b, std::string& why) {
+  std::string wa, wb;
+  const auto sa = shown(a, wa), sb = shown(b, wb);
+  if (!wa.empty() || !wb.empty()) return why = "a: " + wa + " b: " + wb, false;
+  if (sa.size() != sb.size())
+    return why = std::to_string(sa.size() / 6) + " vs " + std::to_string(sb.size() / 6) +
+                 " instances", false;
+  for (std::size_t i = 0; i < sa.size(); ++i) {
+    if (std::fabs(sa[i] - sb[i]) > 1e-4) {
+      return why = "instance " + std::to_string(i / 6) + " lane " + std::to_string(i % 6) +
+                   ": " + std::to_string(sa[i]) + " vs " + std::to_string(sb[i]), false;
+    }
+  }
   return true;
 }
 
@@ -263,9 +287,9 @@ void testAcceptance() {
     std::vector<Bar> stale = seed;
     stale.push_back(ups[0]);  // the spurious 250 high kept
     std::string why;
-    check(!sameAsFresh(s, stale, why),
+    { const bool ok_ = !sameAsFresh(s, stale, why); check(ok_,
           "A: NEGATIVE CONTROL — the reference that kept the first mixed record differs [" + why +
-              "]");
+              "]"); }
   }
 }
 
@@ -282,7 +306,7 @@ void testAppend() {
   std::vector<Bar> all = seed;
   all.insert(all.end(), ups.begin(), ups.end());
   std::string why;
-  check(sameAsFresh(s, all, why), "B: view == a from-scratch build of all 14 records [" + why + "]");
+  { const bool ok_ = sameAsFresh(s, all, why); check(ok_, "B: view == a from-scratch build of all 14 records [" + why + "]"); }
 }
 
 void testOlderBucketAndResume() {
@@ -303,7 +327,7 @@ void testOlderBucketAndResume() {
   auto r = ingest(s, {spurious, b3});
   check(r.result.ok() && s.mb.rowCount("bars") == 12, "C: bucket 3 rewritten in place, 12 rows");
   std::string why;
-  check(sameAsFresh(s, expect, why), "C: view == from-scratch build after the rewrite [" + why + "]");
+  { const bool ok_ = sameAsFresh(s, expect, why); check(ok_, "C: view == from-scratch build after the rewrite [" + why + "]"); }
 
   // New buckets after a rewrite: the O(Δ) path resumes on the rewritten base.
   for (int k = 12; k < 16; ++k) {
@@ -320,7 +344,7 @@ void testOlderBucketAndResume() {
   check(ingest(s, {a, b}).result.ok() && s.mb.rowCount("bars") == 17,
         "C: a NEW bucket sent twice in one call is one row");
   expect.push_back(b);
-  check(sameAsFresh(s, expect, why), "C: ...holding the second record [" + why + "]");
+  { const bool ok_ = sameAsFresh(s, expect, why); check(ok_, "C: ...holding the second record [" + why + "]"); }
 }
 
 void testReplay() {
@@ -345,7 +369,7 @@ void testReplay() {
     check(ingest(s, bars(5, 10)).result.ok() && s.mb.rowCount("bars") == 15,
           "D: latestPerBucket: replay of 5..14 over 0..9 holds 15 rows");
     std::string why;
-    check(sameAsFresh(s, bars(0, 15), why), "D: ...== a from-scratch build of 0..14 [" + why + "]");
+    { const bool ok_ = sameAsFresh(s, bars(0, 15), why); check(ok_, "D: ...== a from-scratch build of 0..14 [" + why + "]"); }
   }
   {
     Host s;
@@ -399,8 +423,8 @@ void testRefusedRewrite() {
   s.cp.applyJsonText(R"({"cmd":"delete","id":)" + std::to_string(di) + "}");
   check(ingest(s, bars(10, 1)).result.ok(), "F: the next ingest succeeds once the id is free");
   std::string why;
-  check(sameAsFresh(s, bars(0, 11), why),
-        "F: ...and the view is 0..10 with bucket 4 NOT rewritten [" + why + "]");
+  { const bool ok_ = sameAsFresh(s, bars(0, 11), why); check(ok_,
+        "F: ...and the view is 0..10 with bucket 4 NOT rewritten [" + why + "]"); }
 }
 
 }  // namespace
