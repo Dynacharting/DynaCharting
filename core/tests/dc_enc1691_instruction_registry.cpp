@@ -331,9 +331,10 @@ int main() {
               wr.message + "]");
   }
   // ENC-1709 added the 11 transform units (filter, formula, window, bin,
-  // aggregate, sort, stack, sample, join, lookup, customCompute).
-  check(reg.all().size() == 22u,
-        "C: 21 built-in units + the test unit are registered (got " +
+  // aggregate, sort, stack, sample, join, lookup, customCompute). ENC-1711 added
+  // layout.pane@1.
+  check(reg.all().size() == 23u,
+        "C: 22 built-in units + the test unit are registered (got " +
             std::to_string(reg.all().size()) + ")");
 
   // Registration refuses a duplicate key, a bad major and a unit with no apply.

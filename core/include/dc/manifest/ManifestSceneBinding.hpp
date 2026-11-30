@@ -97,6 +97,24 @@ class ManifestSceneBinding {
   ManifestResult ingestColumns(const std::string& sourceId,
                                const std::vector<ColumnValues>& columns);
 
+  // ENC-1711 — the render surface size in pixels (the host's render(w,h)). A
+  // manifest with `layout.pane@1` needs it to turn gutter reservations (pixels)
+  // into a plot box (clip); with no reservation the plot box is the pane at any
+  // size. A change moves ONE transform and ONE pane region — no re-encode — and
+  // re-wires the marks only when the plot box starts or stops fitting. A no-op
+  // for a manifest without `layout`, and refused (with nothing changed) while a
+  // beginFrame transaction is open.
+  ManifestResult setSurfaceSize(int widthPx, int heightPx);
+
+  // ENC-1711 — the current layout box (LayoutBox.hpp). `fits` is false, and
+  // `layoutRefusal()` names why, when the reserved gutters leave no plot area at
+  // the current surface size: the manifest's marks are then NOT drawn (rather
+  // than drawn over the gutters). Both are meaningful only when a loaded
+  // manifest declares `layout`.
+  const PlotBox& plotBox() const { return box_; }
+  bool hasLayout() const { return manifest_ && manifest_->model().layout.declared; }
+  std::string layoutRefusal() const { return hasLayout() && !box_.fits ? box_.reason : ""; }
+
   // Remove every scene object this binding created and forget the manifest.
   void clear();
 
@@ -109,6 +127,9 @@ class ManifestSceneBinding {
   // The scene ids this binding currently owns (diagnostics / tests).
   Id paneId() const { return idBase_ + 1; }
   Id layerId() const { return idBase_ + 2; }
+  // ENC-1711 — the plot-box transform every mark's draw item carries when the
+  // manifest declares `layout` (none otherwise).
+  Id transformId() const { return idBase_ + 3; }
   const std::vector<Id>& drawItemIds() const { return drawItems_; }
 
  private:
@@ -119,6 +140,8 @@ class ManifestSceneBinding {
   ManifestResult rebuild();
   ManifestResult wire(const Manifest& m);
   ManifestResult ensurePaneLayer();
+  ManifestResult ensureTransform();
+  ManifestResult applyLayout(const Manifest& m);
   ManifestResult checkReadableColumns(const Manifest& m) const;
   ManifestResult refuseInFrame(const char* who) const;
   void unwireMarks();
@@ -136,6 +159,12 @@ class ManifestSceneBinding {
   std::unordered_map<std::string, Rows> rows_;  // per source id
 
   bool paneCreated_{false};
+  // ENC-1711 — layout state.
+  bool transformCreated_{false};
+  bool regionSet_{false};  // the pane region was moved off the full canvas
+  int surfaceW_{0};
+  int surfaceH_{0};
+  PlotBox box_;
   std::vector<Id> drawItems_;
   std::vector<Id> geometries_;
   std::vector<Id> buffers_;
