@@ -337,6 +337,9 @@ class ManifestSceneBinding {
     std::size_t fromRow{0};  // first row that differs from what is held
   };
   ManifestResult replaceRows(std::vector<Replacement>& repl);
+  // Re-load the manifest and repack from the (restored) columns after a failed
+  // rebuild, keeping the user's view (shared with appendRows).
+  void recoverView(const ViewInputState& viewBefore);
 
   struct MarkIds {
     Id geometry{0};
