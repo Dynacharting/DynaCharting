@@ -28,6 +28,10 @@ public:
   // Load a TTF/OTF from file.
   bool loadFontFile(const std::string& path);
 
+  // ENC-1696 — whether a font has been loaded (a guide waiting for one to draw
+  // its labels polls this).
+  bool fontLoaded() const { return fontLoaded_; }
+
   // Ensure glyphs for a set of codepoints are rasterized and packed.
   // Returns true if atlas was modified (needs re-upload).
   bool ensureGlyphs(const std::uint32_t* codepoints, std::uint32_t count);
