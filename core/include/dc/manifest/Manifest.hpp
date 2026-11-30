@@ -150,6 +150,10 @@ class Manifest {
   std::optional<Id> columnBufferId(const std::string& sourceId,
                                    const std::string& column) const;
 
+  // ENC-1709 — the non-fatal findings of the last load() (ManifestValidator
+  // reports the same list as Warnings).
+  const std::vector<ManifestModel::Note>& notes() const { return model_.notes; }
+
   // The scale named `scaleId`, or nullptr.
   const Scale* scale(const std::string& scaleId) const;
   Scale* scale(const std::string& scaleId);

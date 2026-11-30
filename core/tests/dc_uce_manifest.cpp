@@ -295,9 +295,11 @@ int main() {
     )JSON";
     dc::Manifest m;
     auto r = m.load(bad);
-    check(r.status == dc::ManifestStatus::DanglingRef &&
+    // ENC-1709: a field that is not a column is UnknownColumn (§6.1 #2, the
+    // validator's ColumnSet check), no longer lumped in with DanglingRef (#1).
+    check(r.status == dc::ManifestStatus::UnknownColumn &&
               r.message.find("ghost") != std::string::npos,
-          "reject: dangling field ref -> DanglingRef naming the field");
+          "reject: dangling field ref -> UnknownColumn naming the field");
   }
 
   // dangling mark `from`.

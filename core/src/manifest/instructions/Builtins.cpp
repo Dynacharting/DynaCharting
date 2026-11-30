@@ -3,6 +3,8 @@
 // other file changes (SPEC §2.1).
 #include "Builtins.hpp"
 
+#include "TransformV0.hpp"
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -44,6 +46,23 @@ void registerV0Sections(InstructionRegistry& r) {
   data.order = 10;
   data.doc = "Data sources: each declares a table of typed columns.";
   mustAddSection(r, std::move(data));
+
+  // ENC-1709: derived datasets. Applied after the sources they read and before
+  // the scales and marks that name them. Nodes say `op`, may refer to each other
+  // in any order, and are resolved together by the finalize step.
+  SectionDef transforms;
+  transforms.key = "transforms";
+  transforms.shape = SectionShape::List;
+  transforms.category = InstructionCategory::Data;
+  transforms.prefix = "transform";
+  transforms.typeKey = "op";
+  transforms.required = false;
+  transforms.order = 15;
+  transforms.doc =
+      "Transforms (optional): each derives a dataset from a source or another "
+      "transform; marks and scales name it like a source.";
+  transforms.finalize = finalizeTransforms;
+  mustAddSection(r, std::move(transforms));
 
   SectionDef coords;
   coords.key = "coords";
@@ -88,6 +107,17 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerV0Sections(r);
 
   registerSourceColumnsV1(r);
+  registerTransformFilterV1(r);
+  registerTransformFormulaV1(r);
+  registerTransformWindowV1(r);
+  registerTransformBinV1(r);
+  registerTransformAggregateV1(r);
+  registerTransformSortV1(r);
+  registerTransformStackV1(r);
+  registerTransformSampleV1(r);
+  registerTransformJoinV1(r);
+  registerTransformLookupV1(r);
+  registerTransformCustomComputeV1(r);
   registerCoordsCartesianV1(r);
   registerScaleLinearV1(r);
   registerScaleTimeV1(r);
