@@ -10,6 +10,10 @@
 // O(rows) per fit — the window is not assumed sorted.
 #include "FitV1.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
 namespace dc {
 namespace detail {
 
@@ -46,7 +50,12 @@ bool visibleX(const ManifestModel::FitInput& in, double& lo, double& hi) {
                                       : static_cast<double>(xf[i]);
         if (x < s.x0 || x > s.x1) continue;
       }
-      for (const auto& y : ys) foldInto(static_cast<double>(y[i]), any, lo, hi);
+      for (const auto& y : ys) {
+        // Like the streaming auto-domain (RunningDomain), never fold a NaN/inf:
+        // one bad value would poison the fit for as long as it is in view.
+        const double v = static_cast<double>(y[i]);
+        if (std::isfinite(v)) foldInto(v, any, lo, hi);
+      }
     }
   }
   return any;
