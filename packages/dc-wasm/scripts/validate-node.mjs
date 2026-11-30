@@ -580,7 +580,7 @@ for (const m of ["registerStreamSchema", "ingestFrame"]) {
 }
 const regd = streamHost.registerStreamSchema(JSON.stringify(ohlcBarsSchema));
 assert(regd.ok, `registerStreamSchema(treaty ohlc-bars golden) ok${regd.ok ? "" : ` — ${regd.error}`}`);
-const sLoad = streamHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] })));
+const sLoad = streamHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", consume: "append", stream: "bars", fields: ["o", "h", "l", "c"] })));
 assert(sLoad.ok, `loadManifest(source.stream@1 + mark.candle@1 + fit) ok${sLoad.ok ? "" : ` — ${sLoad.error}`}`);
 assert(
   colHost.loadManifest(JSON.stringify(barsView({ id: "bars", columns: { x: {}, o: {}, h: {}, l: {}, c: {} } }))).ok,
@@ -634,7 +634,7 @@ const notU8 = streamHost.ingestFrame([1, 2, 3]);
 assert(!notU8.ok && /Uint8Array/.test(notU8.error), `a non-Uint8Array frame is refused (${notU8.error})`);
 const vHost = new Module.DcEngineHost();
 assert(vHost.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, "schema registers on a third host");
-const vLoad = vHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c", "v"] })));
+const vLoad = vHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", consume: "append", stream: "bars", fields: ["o", "h", "l", "c", "v"] })));
 assert(!vLoad.ok && /'v'/.test(vLoad.error), `a manifest using field 'v' the schema lacks fails naming it (${vLoad.error})`);
 for (const h of [streamHost, colHost, vHost]) {
   h.dispose?.();
@@ -653,7 +653,7 @@ for (const h of [streamHost, colHost, vHost]) {
 // ---------------------------------------------------------------------------
 console.log("\n[manifest] follow.* + setViewportInput (ENC-1698)");
 {
-  const noFollow = barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] });
+  const noFollow = barsView({ id: "bars", type: "stream", consume: "append", stream: "bars", fields: ["o", "h", "l", "c"] });
   delete noFollow.follow;
   const h1 = new Module.DcEngineHost();
   assert(h1.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, "live schema registers first");

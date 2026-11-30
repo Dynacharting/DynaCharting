@@ -564,6 +564,38 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
 }
 
 // ===========================================================================
+// ENC-1721 — latestPerBucket's bucket index (SPEC D13)
+// ===========================================================================
+// The bucket key is the record's x lane (the bar ordinal) as f32 bits, with -0
+// folded onto +0 so the two spellings of zero are one bucket. NaN never gets
+// here (ingestFrame refuses a non-finite lane).
+std::uint32_t ManifestSceneBinding::bucketKey(float x) {
+  if (x == 0.0f) x = 0.0f;
+  std::uint32_t k;
+  std::memcpy(&k, &x, 4);
+  return k;
+}
+
+ManifestSceneBinding::BucketIndex& ManifestSceneBinding::bucketIndex(
+    const ManifestModel::Source& src) {
+  BucketIndex& idx = bucketIndex_[src.id];
+  const Id xBuf = src.columns[src.columnByName.at("x")].bufferId;
+  const auto& col = columns_[xBuf];
+  const std::size_t n = std::min(rowCount(src.id), col.size() / 4);
+  if (n < idx.indexedRows) {  // rows went away (a rollback): start over
+    idx.rowOf.clear();
+    idx.indexedRows = 0;
+  }
+  for (std::size_t r = idx.indexedRows; r < n; ++r) {
+    float xf;
+    std::memcpy(&xf, col.data() + 4 * r, 4);
+    idx.rowOf[bucketKey(xf)] = r;  // a repeated x (appended by ingestColumns): the later row
+  }
+  idx.indexedRows = n;
+  return idx;
+}
+
+// ===========================================================================
 // ENC-1695 — stream schemas + ingestFrame (SPEC D2, D3, D9)
 // ===========================================================================
 ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
@@ -718,8 +750,8 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     if (op == kOpUpdateRange) {
       return refuse(ManifestStatus::BadParam,
                     where + ": op 2 (updateRange) is not consumed on the manifest path; "
-                            "records are appended (a consume rule for repeated buckets "
-                            "is ENC-1721)");
+                            "send records as appends (op 1) — the source's `consume` "
+                            "rule decides whether a repeated bucket rewrites its row");
     }
     if (op != kOpAppend) {
       return refuse(ManifestStatus::BadParam, where + ": unknown op " + std::to_string(op));

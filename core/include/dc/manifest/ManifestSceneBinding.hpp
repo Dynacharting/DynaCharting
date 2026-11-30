@@ -148,8 +148,18 @@ class ManifestSceneBinding {
   // frame must be an APPEND (op 1) whose payload is whole records of the
   // schema's stride, every value finite. Like applyDataBatch's APPEND the
   // header's offset is not interpreted. One bad frame refuses the whole call:
-  // nothing is appended and nothing is counted. Then the records are appended
-  // and encoded exactly as ingestColumns appends (O(Δ), ENC-1710).
+  // nothing is appended and nothing is counted. Then the records are consumed by
+  // each bound source's `consume` rule (ENC-1721, SPEC D13):
+  //   * append — every record is a new row, encoded exactly as ingestColumns
+  //     appends (O(Δ), ENC-1710).
+  //   * latestPerBucket — a record whose x equals a held row's x rewrites that
+  //     row in place (last write wins, also within one call); a new x appends.
+  //     So a replay overlapping received buckets rewrites them instead of
+  //     duplicating them (the header offset is still not read). A rewrite that
+  //     changes any byte refolds and repacks the view from row 0 (O(N), the
+  //     price of keeping no stale bar: LIMITATIONS.md DC-L-1721); one that
+  //     changes nothing costs nothing extra. A new bucket stays O(Δ).
+  // ingestedRecords counts every record consumed, rewrites included.
   FrameResult ingestFrame(const std::uint8_t* data, std::size_t len);
 
   // The schema bound to `bufferId` / named `name` (nullptr when none).
@@ -279,6 +289,7 @@ class ManifestSceneBinding {
     std::unordered_map<std::uint32_t, std::size_t> rowOf;
   };
   BucketIndex& bucketIndex(const ManifestModel::Source& src);
+  static std::uint32_t bucketKey(float x);
   std::unordered_map<std::string, BucketIndex> bucketIndex_;  // per source id
   ManifestResult checkStreamBinding(const Manifest& m, const StreamSchema& s) const;
 
