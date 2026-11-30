@@ -29,6 +29,7 @@ void registerTransformLookupV1(InstructionRegistry& r);    // transform.lookup@1
 void registerTransformCustomComputeV1(InstructionRegistry& r);  // transform.customCompute@1
 // ----- layout -----
 void registerCoordsCartesianV1(InstructionRegistry& r); // coords.cartesian@1
+void registerLayoutPaneV1(InstructionRegistry& r);      // layout.pane@1 (ENC-1711)
 // ----- scale -----
 void registerScaleLinearV1(InstructionRegistry& r);     // scale.linear@1
 void registerScaleTimeV1(InstructionRegistry& r);       // scale.time@1
