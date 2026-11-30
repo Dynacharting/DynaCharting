@@ -110,7 +110,7 @@ static const char* kManifest = R"JSON(
       } } }] },
   "scales": [
     { "id":"xt","type":"time","domainFrom":{"data":"ohlc","field":"t"},"range":[-0.85,0.85] },
-    { "id":"yp","type":"linear","domainFrom":{"data":"ohlc","fields":["low","high"]},"range":[0.85,-0.85] }
+    { "id":"yp","type":"linear","range":[0.85,-0.85] }
   ],
   "coords": { "type":"cartesian" },
   "marks": [
@@ -123,7 +123,8 @@ static const char* kManifest = R"JSON(
     { "id":"smaLine","type":"line","from":"ohlc","pipeline":"lineAA@1",
       "encoding":{ "x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"sma20"},
         "color":{"value":"#ffb300"} } }
-  ]
+  ],
+  "fit": [ { "type":"fit.lifetime@1","scale":"yp" } ]
 }
 )JSON";
 

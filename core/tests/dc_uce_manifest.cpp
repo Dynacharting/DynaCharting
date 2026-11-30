@@ -104,7 +104,7 @@ static const char* kCandleManifest = R"JSON(
       } } }] },
   "scales": [
     { "id":"xt","type":"linear","domainFrom":{"data":"ohlc","field":"t"},"range":"width" },
-    { "id":"yp","type":"linear","domainFrom":{"data":"ohlc","fields":["low","high"]},"range":"height" }
+    { "id":"yp","type":"linear","range":"height" }
   ],
   "coords": { "type":"cartesian" },
   "marks": [
@@ -117,7 +117,8 @@ static const char* kCandleManifest = R"JSON(
     { "id":"smaLine","type":"line","from":"ohlc","pipeline":"line2d@1",
       "encoding":{ "x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"sma20"},
         "color":{"value":"#ffb300"} } }
-  ]
+  ],
+  "fit": [ { "type":"fit.lifetime@1","scale":"yp" } ]
 }
 )JSON";
 
@@ -170,9 +171,9 @@ int main() {
     // {9,16}, high is {12,21}, so the union domain is [9,21] — NOT the [9,16] a
     // first-field-only fold produced. min comes from low (9), max from high (21).
     check(eqf(static_cast<float>(m.scale("yp")->domain().min), 9.0f),
-          "valid: yp auto-domain folded low's min (9)");
+          "valid: yp fit folded low's min (9)");
     check(eqf(static_cast<float>(m.scale("yp")->domain().max), 21.0f),
-          "valid: yp auto-domain folded high's max (21) — ALL fields folded (ENC-622)");
+          "valid: yp fit folded high's max (21) — ALL fields folded (ENC-622)");
 
     // ----- the CANDLE mark: instancedCandle@1, Candle6 byte-exact -----
     const dc::CompiledMark* candle = m.compiledMark("candles");
@@ -261,9 +262,15 @@ int main() {
     check(m.build(src).ok(), "incr: build tick2 (now 3 rows)");
     check(m.compiledMark("candles")->result.bytes.size() == 3u * 24u,
           "incr: 3 candles after tick2 (whole table re-packed)");
-    // yp domain extended to cover the new low (4).
-    check(eqf(static_cast<float>(m.scale("yp")->domain().min), 4.0f),
-          "incr: yp auto-domain extended to the new min (4)");
+    // ENC-1697: yp's FIT extended to cover the new low (4) — and the scale's own
+    // domain, the encode reference, stayed where the first fit put it ([9,12]):
+    // the fit reaches the view as a transform, not a re-encode (SPEC D10).
+    check(eqf(static_cast<float>(m.fit("yp")->lo), 4.0f) &&
+              eqf(static_cast<float>(m.fit("yp")->hi), 21.0f),
+          "incr: yp lifetime fit extended to the new rows [4,21]");
+    check(eqf(static_cast<float>(m.scale("yp")->domain().min), 9.0f) &&
+              eqf(static_cast<float>(m.scale("yp")->domain().max), 12.0f),
+          "incr: yp encode reference is sticky at the first fit [9,12]");
   }
 
   // =========================================================================
@@ -380,10 +387,11 @@ int main() {
         "v":{"from":"field:v","dtype":"f32"}}}}]},
       "scales":[
         {"id":"xt","type":"time","domainFrom":{"data":"d","field":"t"},"range":"width"},
-        {"id":"yv","type":"linear","domainFrom":{"data":"d","field":"v"},"range":"height"}],
+        {"id":"yv","type":"linear","range":"height"}],
       "coords":{"type":"cartesian"},
       "marks":[{"id":"ln","type":"line","from":"d",
-        "encoding":{"x":{"scale":"xt","field":"t"},"y":{"scale":"yv","field":"v"}}}] }
+        "encoding":{"x":{"scale":"xt","field":"t"},"y":{"scale":"yv","field":"v"}}}],
+      "fit":[{"type":"lifetime","scale":"yv"}] }
     )JSON";
     dc::Manifest m;
     auto lr = m.load(tsManifest);

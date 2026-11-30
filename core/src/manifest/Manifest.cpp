@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <unordered_set>
 
 namespace dc {
@@ -71,7 +72,123 @@ ManifestResult Manifest::load(const std::string& jsonText,
     return fail(ManifestStatus::BadJson, "manifest: invalid JSON object");
   }
   // ENC-1709: the same walk ManifestValidator runs (Instruction.hpp).
-  return dispatchManifest(d, registry, model_);
+  ManifestResult r = dispatchManifest(d, registry, model_);
+  if (!r.ok()) return r;
+  // ENC-1697: one FitState per fitted scale, nothing fitted yet.
+  for (const auto& f : model_.fits) {
+    FitState s;
+    s.scaleId = f.scaleId;
+    s.policy = f.policy;
+    s.modifiers = f.modifiers;
+    for (const auto& ser : f.series) s.markIds.push_back(ser.markId);
+    fitStates_.push_back(std::move(s));
+  }
+  return r;
+}
+
+// ===========================================================================
+// fit (ENC-1697) — see FitState in Manifest.hpp
+// ===========================================================================
+namespace {
+
+// A zero-span fit (one row, or flat data) has no slope; open it symmetrically.
+void openDegenerate(double& lo, double& hi) {
+  if (hi > lo) return;
+  const double h = lo != 0.0 ? std::fabs(lo) * 0.01 : 0.5;
+  lo -= h;
+  hi += h;
+}
+
+// Does the reference still resolve the fit in f32? (kFitMaxRatio)
+bool referenceHolds(const FitState& s) {
+  const double ref = s.refHi - s.refLo;
+  const double fit = s.hi - s.lo;
+  const double ratio = ref / fit;
+  if (ratio > kFitMaxRatio || ratio < 1.0 / kFitMaxRatio) return false;
+  const double p0 = (s.lo - s.refLo) / ref;
+  const double p1 = (s.hi - s.refLo) / ref;
+  return std::fabs(p0) <= kFitMaxRatio && std::fabs(p1) <= kFitMaxRatio;
+}
+
+// encoded = r0 + (v - a0) k / (a1 - a0);  want  r0 + (v - f0) k / (f1 - f0)
+//   => sy = (a1 - a0) / (f1 - f0),  ty = r0 + (a0 - f0) k / (f1 - f0) - r0 sy.
+TransformParams fitTransform(const FitState& s, const Range& r) {
+  const double k = r.r1 - r.r0;
+  const double span = s.hi - s.lo;
+  const double sy = (s.refHi - s.refLo) / span;
+  const double ty = r.r0 + (s.refLo - s.lo) * k / span - r.r0 * sy;
+  TransformParams t;
+  t.sy = static_cast<float>(sy);
+  t.ty = static_cast<float>(ty);
+  return t;
+}
+
+}  // namespace
+
+bool Manifest::runFits(const BufferByteSource& src) {
+  bool reanchored = false;
+  for (std::size_t i = 0; i < model_.fits.size(); ++i) {
+    auto& f = model_.fits[i];
+    FitState& s = fitStates_[i];
+    // Each series' visible X window.
+    for (auto& ser : f.series) {
+      ser.hasWindow = false;
+      if (hasXWindow_) {
+        ser.hasWindow = true;
+        ser.x0 = xWindow0_;
+        ser.x1 = xWindow1_;
+      } else if (!ser.xScaleId.empty()) {
+        const auto* xs = model_.scaleEntry(ser.xScaleId);
+        if (xs && !xs->scale->domain().empty) {
+          ser.hasWindow = true;
+          ser.x0 = std::min(xs->scale->domain().min, xs->scale->domain().max);
+          ser.x1 = std::max(xs->scale->domain().min, xs->scale->domain().max);
+        }
+      }
+    }
+    double lo = 0.0, hi = 0.0;
+    const ManifestModel::FitInput in{model_.tables, src, f.series};
+    if (!f.compute(in, lo, hi)) continue;  // nothing to fit: hold the last fit
+    for (const auto& mod : f.modify) mod(lo, hi);
+    openDegenerate(lo, hi);
+    // A span f64 cannot hold (|lo|, |hi| near DBL_MAX) has no transform: hold.
+    if (!std::isfinite(hi - lo)) continue;
+    auto& entry = model_.scales[model_.scaleById.at(f.scaleId)];
+    if (entry.nice) {
+      LinearScale tmp(Domain{lo, hi, false}, Range{0.0, 1.0});
+      tmp.nice(entry.niceTarget);
+      lo = tmp.domain().min;
+      hi = tmp.domain().max;
+    }
+    s.fitted = true;
+    s.lo = lo;
+    s.hi = hi;
+    if (!s.anchored || !referenceHolds(s)) {
+      s.anchored = true;
+      s.refLo = lo;
+      s.refHi = hi;
+      entry.scale->setDomain(lo, hi);
+      reanchored = true;
+    }
+    s.transform = fitTransform(s, entry.scale->range());
+  }
+  return reanchored;
+}
+
+bool Manifest::refit(const BufferByteSource& src) { return runFits(src); }
+
+void Manifest::setVisibleXWindow(double x0, double x1) {
+  hasXWindow_ = true;
+  xWindow0_ = std::min(x0, x1);
+  xWindow1_ = std::max(x0, x1);
+}
+
+void Manifest::clearVisibleXWindow() { hasXWindow_ = false; }
+
+const FitState* Manifest::fit(const std::string& scaleId) const {
+  for (const auto& s : fitStates_)
+    if (s.scaleId == scaleId) return &s;
+  return nullptr;
 }
 
 // ===========================================================================
@@ -116,6 +233,7 @@ void Manifest::refoldScales(const BufferByteSource& src) {
   }
 }
 
+<<<<<<< HEAD
 Encoding Manifest::encodingOf(const ManifestModel::MarkEntry& md) const {
   Encoding enc;
   for (const auto& cd : md.channels) {
@@ -150,6 +268,13 @@ ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
   refoldScales(src);
 
   // Run the encode pass per mark, allocating ids densely off firstId.
+=======
+  // 1b) ENC-1697: run the fits (after the x scales folded — their domains are the
+  //     default visible window). A fitted scale encodes against its reference.
+  runFits(src);
+
+  // 2) Run the encode pass per mark, allocating ids densely off firstId.
+>>>>>>> origin/main
   compiled_.clear();
   Id nextId = firstId;
   for (auto& md : model_.marks) {

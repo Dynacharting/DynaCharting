@@ -171,10 +171,17 @@ and still holds exactly 52 `add_test(`. No Dawn build was made.
 default-build test (`dc_enc1711_layout_pane`), taking the pair to **205/257** with the gap
 UNCHANGED at **52**; default `ctest` 205/205 green. The `DC_HAS_DAWN` block moved to `2071-2721`
 and still holds exactly 52 `add_test(`. No Dawn build was made.
+<<<<<<< HEAD
 **Restamped** on the ENC-1710 branch (merged with `main` at `6a7f6d4`), 2026-11-30 — ENC-1710
 added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
 taking the pair to **207/259** with the gap UNCHANGED at **52**; default `ctest` 207/207 green.
 The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2089-2739`). No Dawn build was made.
+=======
+**Restamped** on the ENC-1697 branch (merged with `cc5c2d6`), 2026-11-30 — ENC-1697 added two
+default-build tests (`dc_enc1697_fit_policies`, `dc_enc1697_fit_precision`), taking the pair to
+**207/259** with the gap UNCHANGED at **52**; default `ctest` 207/207 green. The `DC_HAS_DAWN`
+block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build was made.
+>>>>>>> origin/main
 
 ---
 
@@ -1771,6 +1778,7 @@ the port: both anchor PASS lines print, two `TransformNotExecuted` returns in `b
 
 ---
 
+<<<<<<< HEAD
 ## DC-L-1710 — An append is O(Δ) to encode, but a widening auto-domain repacks the mark, and the device upload is still the whole buffer 🟡
 
 **Claim.** ENC-1710 made a manifest append encode only the new rows: `Manifest::update` runs
@@ -1825,6 +1833,71 @@ owner, since `CpuBufferStore` is shared with the recipe path. (3): None.
 ---
 
 ## DC-L-1693 — The browser manifest path takes numbers only and cost 2.40 MB (its per-ingest full rebuild is fixed by ENC-1710) 🟡
+=======
+## DC-L-1697 — A fit moves a whole mark through one transform, and f32 storage limits deep zoom 🟡
+
+**Claim.** ENC-1697 added the `fit` section (SPEC `specs/2026-11-30-manifest-view-plan` D5,
+D10, §5 Q8): `fit.visibleX@1`, `fit.lifetime@1`, `fit.fixed@1` and the modifier
+`fit.includeZero@1`. Every continuous (`scale.linear`) scale a mark binds on a y channel must
+name exactly one policy — there is no default, and the error names `fit.*`. Per D10 the fit
+never re-encodes over discovered data: the scale encodes against a sticky **reference**
+domain and the fit is a y scale+offset on a transform (`dc::FitState`,
+`core/include/dc/manifest/Manifest.hpp`). What that design costs:
+
+1. **Every y channel of a fitted mark must bind the fitted scale.** One transform moves the
+   whole mark, so a constant (`"y2":{"value":0}`) or a second scale beside a fitted one would
+   land in the wrong place; it is refused at load, by name, citing this entry. The common case
+   is volume bars measured from zero.
+2. **The transform is per fitted SCALE, not per pane.** `ManifestSceneBinding` creates one at
+   `kIdBase + kTransformOffset + i` and attaches it to the scale's marks. A draw item carries ONE
+   transform, so with a `layout.pane@1` (ENC-1711) a fitted mark carries the plot-box transform
+   COMPOSED with its fit (L.x; L.sy·F.y), re-composed on every fit or surface-size change, and
+   not the bare plot-box one. `follow.*`/pan (ENC-1698) must compose into the same transform,
+   not replace it.
+3. **A re-anchor is a full re-encode.** When the fit and the reference differ by more than
+   `kFitMaxRatio` (8) in span or position, the reference moves to the fit. Measured
+   (`dc_enc1697_fit_precision`, H = 4096 px): the transform's worst f32 error grows as R²
+   **and does not depend on the price's magnitude** — 0.016 px at R = 8, 0.25 px at R = 32. So
+   a continuous zoom re-encodes once per 8x.
+4. **f32 STORAGE, not the fit, limits deep zoom.** The column dtype is f32, so a price is
+   quantized before any fit runs: above 131,072 a 0.01 tick is not representable (BTC at
+   1.4e5: ulp 0.0156), and with only 0.01% of the price visible on a 4096 px plot the
+   quantization alone is 1.5-2.3 px at every magnitude measured. At 0.1% (BTC: ~$98 tall) it is
+   0.15-0.22 px. Encoding raw values instead of against a reference would be worse (3-4 px at
+   0.01%), which is why the reference is anchored at the data.
+5. **Size: +276,424 B of `.wasm`** (5,483,691 → 5,760,115, measured on the merge with ENC-1711,
+   review fixes included; +268,342 B on ENC-1693's base before them); 71 of 183 `libdc.a` members are now extracted (66 of 178
+   before) — the five new ones are the fit files.
+6. `fit.visibleX@1` is **O(rows)** per refit (the window is not assumed sorted), and its window is
+   the x scale's domain until a host calls `setVisibleXWindow`. **No wasm export sets the window
+   yet** — that is ENC-1698's `setViewportInput`.
+7. A fitted scale may not also declare `domain`/`domainFrom` (the fit owns the domain), and a
+   band/point/time scale on y takes no fit and needs none.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1697_fit_policies dc_enc1697_fit_precision
+./build/core/dc_enc1697_fit_policies | tail -1     # -> 58 passed, 0 failed
+./build/core/dc_enc1697_fit_precision | grep -E 'R = |PASS|FAIL'
+#  -> R = 8 worst 0.01563 px <- shipped; PASS
+./build/core/dc_enc1697_fit_policies | grep 'DC-L-1697'   # (1): the constant-y refusal
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5760115
+```
+
+**Working around it.** (1) bind the baseline to a column of zeros on the same scale, or draw
+the volume in its own pane with `fit.fixed@1`/`fit.lifetime@1` + `fit.includeZero@1` and y on
+the scale. (4) for a price above 2^17 whose cent matters, ingest it offset by a session
+anchor (`price - anchor`); no instruction does this yet.
+
+**Ticket.** ENC-1698 for (2) and (6). None for (1), (3), (4), (5), (7).
+
+**Verified at** the ENC-1697 branch merged with `cc5c2d6` (ENC-1711), 2026-11-30 — the
+re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
+
+---
+
+## DC-L-1693 — The browser manifest path rebuilds the whole view per ingest, takes numbers only, and cost 2.40 MB 🟡
+>>>>>>> origin/main
 
 **Claim.** ENC-1693 put the manifest layer in the browser module: `manifestCatalogue()`,
 `loadManifest(json)` and `ingestColumns(sourceId, { column: ArrayLike<number> })` on
@@ -1873,7 +1946,8 @@ loads, ingests and becomes draw items in the scene `render()` walks — with fiv
 objects (pipelines, formats, vertex counts, and natively the exact bytes) and not a rendered
 frame. The manifest's scales map to the full clip range (`range: width|height`); there is no plot
 box, axis or fit on this path yet (ENC-1711, ENC-1696, ENC-1697). *(ENC-1711: a manifest that
-declares `layout.pane@1` now has a plot box — DC-L-1711. Axis and fit are still absent.)*
+declares `layout.pane@1` now has a plot box — DC-L-1711. ENC-1697: the fit arrived —
+DC-L-1697. The axis is still absent.)*
 
 **Re-check.**
 ```bash
@@ -1899,9 +1973,15 @@ test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT.
 **Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — native test PASS, the node
 block PASS, the four symbols PRESENT; the module is now **5,483,691 B** (+45,723 B for
 `layout.pane@1`, the layout box and `setSurfaceSize`, DC-L-1711). Limits (1)–(5) unchanged.
+<<<<<<< HEAD
 **Restamped** on the ENC-1710 branch (merged with `main` at `6a7f6d4`), 2026-11-30 — native test
 PASS, the node block PASS, the four symbols PRESENT; the module is now **5,579,273 B**
 (+95,582 B over `main`'s 5,483,691 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
+=======
+**Restamped** on the ENC-1697 branch (merged with `cc5c2d6`), 2026-11-30 — native test PASS,
+the node block PASS, four symbols PRESENT; the module is now **5,760,115 B** (+276,424 B for the
+four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
+>>>>>>> origin/main
 
 ---
 
