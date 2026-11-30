@@ -431,6 +431,12 @@ public:
     // buffers); guarantees the render store mirrors ingest state.
     syncAllBuffers();
 
+    // ENC-1711 — a manifest's layout box resolves its pixel gutters against the
+    // surface it is drawn on. O(1) when the size is unchanged or no `layout` is
+    // declared; a refusal (an open beginFrame) leaves the last box and is retried
+    // on the next render.
+    manifest_.setSurfaceSize(w, h);
+
     dc::Stats s = renderer_->render(scene_, store_, w, h);
     lastWidth_ = w;
     lastHeight_ = h;

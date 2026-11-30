@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:17f8713217e7daef",
+  "fingerprint": "fnv1a64:63740c82df5d38f4",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -46,6 +46,19 @@
       "order": 20,
       "unknownStatus": "UnknownCoords",
       "doc": "The coordinate system (optional)."
+    },
+    {
+      "key": "layout",
+      "path": "layout",
+      "shape": "single",
+      "category": "layout",
+      "prefix": "layout",
+      "typeKey": "type",
+      "required": false,
+      "nonEmpty": false,
+      "order": 25,
+      "unknownStatus": "UnknownInstruction",
+      "doc": "The pane layout box (optional): the pane's rect, its plot box and the gutters other instructions reserve. Absent: marks fill the whole canvas."
     },
     {
       "key": "scales",
@@ -496,6 +509,134 @@
           {
             "type": "fit.visibleX@1",
             "scale": "sy"
+          }
+        ]
+      }
+    },
+    {
+      "key": "layout.pane@1",
+      "name": "layout.pane",
+      "major": 1,
+      "category": "layout",
+      "modifier": false,
+      "doc": "A pane layout box: the pane's rect in the canvas, its plot box, and four named gutters (left, right, top, bottom). Marks are mapped into the plot box: a scale range is in pane-local clip units ([-1, 1] spans the pane), and the plot box is the pane minus whatever other instructions (axes, later legends) reserve in its gutters, in surface pixels. Nothing reserves by default, so with no reservation the plot box is the pane; no axes is a zero gutter. A manifest with no `layout` section draws into the whole canvas exactly as before.",
+      "params": [
+        {
+          "name": "region",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "clipXMin",
+              "types": [
+                "number"
+              ],
+              "required": true,
+              "doc": "Left edge."
+            },
+            {
+              "name": "clipXMax",
+              "types": [
+                "number"
+              ],
+              "required": true,
+              "doc": "Right edge (> clipXMin)."
+            },
+            {
+              "name": "clipYMin",
+              "types": [
+                "number"
+              ],
+              "required": true,
+              "doc": "Bottom edge."
+            },
+            {
+              "name": "clipYMax",
+              "types": [
+                "number"
+              ],
+              "required": true,
+              "doc": "Top edge (> clipYMin)."
+            }
+          ],
+          "doc": "The pane's rect in the canvas, in clip units (y up, each edge in [-1, 1]). Omitted: the whole canvas."
+        }
+      ],
+      "references": [],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-layout-pane",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "layout": {
+          "type": "pane",
+          "region": {
+            "clipXMin": -1,
+            "clipXMax": 1,
+            "clipYMin": -1,
+            "clipYMax": 1
+          }
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": [
+              -1,
+              1
+            ]
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": [
+              -1,
+              1
+            ]
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fixed",
+            "scale": "sy",
+            "min": 0,
+            "max": 1
           }
         ]
       }

@@ -53,7 +53,7 @@ bool visibleX(const ManifestModel::FitInput& in, double& lo, double& hi) {
       if (filter) {
         const double x = s.xTimestamp ? static_cast<double>(xt[i])
                                       : static_cast<double>(xf[i]);
-        if (x < s.x0 || x > s.x1) continue;
+        if (!(x >= s.x0 && x <= s.x1)) continue;  // a NaN x is never in view
       }
       for (const auto& y : ys) {
         // Like the streaming auto-domain (RunningDomain), never fold a NaN/inf:

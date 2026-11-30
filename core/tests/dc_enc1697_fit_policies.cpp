@@ -16,6 +16,7 @@
 //      (one re-encode) and the transform returns to identity.
 #include "dc/commands/CommandProcessor.hpp"
 #include "dc/ingest/IngestProcessor.hpp"
+#include "dc/manifest/LayoutBox.hpp"
 #include "dc/manifest/Manifest.hpp"
 #include "dc/manifest/ManifestSceneBinding.hpp"
 #include "dc/manifest/ManifestValidator.hpp"
@@ -371,6 +372,100 @@ int main() {
           "G: an ingest keeps the window and refits ([12,30])");
     mb.clear();
     check(!scene.hasTransform(tid), "G: clear() deletes the fit transform");
+  }
+
+  // ===== I. review fixes =====================================================
+  {
+    // A control-path object squatting on a fit's reserved transform id is
+    // refused at load, by name — of any kind — and is never adopted or deleted.
+    for (const char* squat : {"createTransform", "createBuffer"}) {
+      dc::Scene scene;
+      dc::ResourceRegistry reg;
+      dc::CommandProcessor cp{scene, reg};
+      dc::CpuBufferStore store;
+      dc::ManifestSceneBinding mb{cp, scene, store};
+      const dc::Id tid = dc::ManifestSceneBinding::kIdBase +
+                         dc::ManifestSceneBinding::kTransformOffset;
+      std::string cmd = std::string(R"({"cmd":")") + squat + R"(","id":)" +
+                        std::to_string(tid) +
+                        (std::string(squat) == "createBuffer" ? R"(,"byteLength":4})" : "}");
+      check(cp.applyJsonText(cmd).ok, std::string("I: control path took the fit id (") + squat + ")");
+      auto r = mb.load(pointManifest(kXAuto, R"({"type":"lifetime","scale":"sy"})"));
+      check(!r.ok() && has(r.message, "fit transform id") && has(r.message, "'sy'"),
+            std::string("I: load refuses a fit-id squatter (") + squat + ") [" + r.message + "]");
+      mb.clear();
+      if (std::string(squat) == "createTransform")
+        check(scene.hasTransform(tid), "I: ...and clear() leaves the squatter's transform alone");
+    }
+    // fixed bounds whose span overflows f64 are refused at load.
+    refusedByBoth(pointManifest(kXAuto, R"({"type":"fixed","scale":"sy","min":-1e308,"max":1e308})"),
+                  dc::ManifestStatus::BadParam, {"finite span"},
+                  "I: fit.fixed@1 with an overflowing span is refused");
+    // A control-path delete of a fit transform is repaired by the next render's
+    // setSurfaceSize (no dangling transformId left).
+    dc::Scene scene;
+    dc::ResourceRegistry reg;
+    dc::CommandProcessor cp{scene, reg};
+    dc::CpuBufferStore store;
+    dc::ManifestSceneBinding mb{cp, scene, store};
+    mb.load(pointManifest(kXAuto, R"({"type":"lifetime","scale":"sy"})"));
+    std::vector<double> xs(kX.begin(), kX.end()), ys(kY.begin(), kY.end());
+    mb.ingestColumns("d", {{"x", xs}, {"y", ys}});
+    const dc::Id tid = mb.fitTransformId("sy");
+    cp.applyJsonText(R"({"cmd":"delete","id":)" + std::to_string(tid) + "}");
+    check(!scene.hasTransform(tid), "I: the control path deleted the fit transform");
+    check(mb.setSurfaceSize(800, 600).ok() && scene.hasTransform(tid) &&
+              scene.getDrawItem(mb.drawItemIds()[0])->transformId == tid,
+          "I: the next setSurfaceSize recreates and reattaches it");
+  }
+  {
+    // A NaN x is never inside the window (Manifest with an external byte source).
+    Loaded L(pointManifest(kXAuto, R"({"type":"visibleX","scale":"sy"})"));
+    L.feed({1, 2, std::nanf("")}, {10, 11, 9999});
+    L.m.setVisibleXWindow(0, 3);
+    check(L.m.build(L.src).ok() && near(L.m.fit("sy")->hi, 11),
+          "I: visibleX skips a row whose x is NaN");
+  }
+
+  // ===== H. composed with the layout box (ENC-1711): L after F, never F alone ==
+  {
+    dc::Scene scene;
+    dc::ResourceRegistry reg;
+    dc::CommandProcessor cp{scene, reg};
+    dc::CpuBufferStore store;
+    dc::ManifestSceneBinding mb{cp, scene, store};
+    std::string json = pointManifest(kXAuto, R"({"type":"visibleX","scale":"sy"})");
+    json.insert(json.find("\"scales\""),
+                R"("layout":{"type":"pane","region":{"clipXMin":-0.5,"clipXMax":0.9,"clipYMin":-0.8,"clipYMax":0.2}},)");
+    auto r = mb.load(json);
+    check(r.ok(), "H: a fitted manifest with a layout.pane@1 region loads [" + r.message + "]");
+    mb.setSurfaceSize(800, 600);
+    std::vector<double> xs(kX.begin(), kX.end()), ys(kY.begin(), kY.end());
+    check(mb.ingestColumns("d", {{"x", xs}, {"y", ys}}).ok(), "H: ingest");
+    check(mb.setVisibleXWindow(1, 9).ok(), "H: narrow the window (F not identity)");
+    const dc::PlotBox& box = mb.plotBox();
+    const dc::TransformParams L = dc::plotBoxTransform(box);
+    const dc::FitState* f = mb.manifest()->fit("sy");
+    const dc::DrawItem* di = scene.getDrawItem(mb.drawItemIds()[0]);
+    const dc::Transform* t = di ? scene.getTransform(di->transformId) : nullptr;
+    dc::LinearScale want(dc::Domain{f->lo, f->hi, false}, mb.manifest()->scale("sy")->range());
+    const auto* bytes = store.getCpuData(scene.getGeometry(di->geometryId)->vertexBufferId);
+    bool ok = t && di->transformId == mb.fitTransformId("sy") && L.sy != 1.0f &&
+              f->transform.sy != 1.0f && near(t->params.sx, L.sx, 1e-6) &&
+              near(t->params.tx, L.tx, 1e-6);
+    for (std::size_t i = 0; ok && i < kY.size(); ++i) {
+      float e;
+      std::memcpy(&e, bytes + i * 8 + 4, 4);
+      const double got = t->params.sy * e + t->params.ty;
+      const double expect = L.sy * want.map(kY[i]) + L.ty;  // fitted, then into the box
+      if (std::fabs(got - expect) > 1e-4) ok = false;
+    }
+    check(ok, "H: the scene transform is the plot box composed with the fit: every row "
+              "lands at L(fittedScale(v)), x half = L's");
+    mb.setSurfaceSize(400, 300);
+    t = scene.getTransform(mb.fitTransformId("sy"));
+    check(t && near(t->params.sx, dc::plotBoxTransform(mb.plotBox()).sx, 1e-6),
+          "H: a resize re-composes the fit transform with the new box");
   }
 
   std::printf("=== ENC-1697 fit policies: %d passed, %d failed ===\n", g_pass, g_fail);

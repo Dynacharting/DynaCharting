@@ -151,6 +151,8 @@ bool Manifest::runFits(const BufferByteSource& src) {
     if (!f.compute(in, lo, hi)) continue;  // nothing to fit: hold the last fit
     for (const auto& mod : f.modify) mod(lo, hi);
     openDegenerate(lo, hi);
+    // A span f64 cannot hold (|lo|, |hi| near DBL_MAX) has no transform: hold.
+    if (!std::isfinite(hi - lo)) continue;
     auto& entry = model_.scales[model_.scaleById.at(f.scaleId)];
     if (entry.nice) {
       LinearScale tmp(Domain{lo, hi, false}, Range{0.0, 1.0});
