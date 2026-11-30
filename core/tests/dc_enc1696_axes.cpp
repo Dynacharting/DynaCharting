@@ -205,7 +205,7 @@ int main() {
       auto r = m.load(d->example);
       check(r.ok(), std::string("A: ") + name + "@1's example loads [" + r.message + "]");
       dc::ManifestValidator v;
-      check(v.validate(d->example).ok(), std::string("A: ") + name +
+      check(v.validate(d->example).valid(), std::string("A: ") + name +
                                              "@1's example passes the validator");
     }
     const dc::SectionDef* sec = reg.section("axes");
@@ -287,12 +287,6 @@ int main() {
       check(near(lines->data[4], b.plot.xMin) && near(lines->data[6], b.plot.xMin - 5 * px),
             "C: a tick runs 5px outward from the plot edge");
     }
-
-    // A fit change moves the ticks (the axis follows the fit): window to the
-    // first 5 rows, which hold a narrower value range.
-    const double lo0 = f ? f->lo : 0, hi0 = f ? f->hi : 0;
-    (void)lo0;
-    (void)hi0;
   }
 
   // ===== C2. the axis follows a fit change (visibleX) ========================
@@ -327,13 +321,14 @@ int main() {
   // ===== D. a y title takes its own top band ================================
   {
     Host h;
-    h.mb.load(manifestWith(kLayout, R"([{"type":"y","scale":"y","title":"Price (USD)"}])"));
+    h.mb.load(manifestWith(kLayout, R"J([{"type":"y","scale":"y","title":"Price (USD)"}])J"));
     h.mb.ingestColumns("s", rows(40));
     const dc::PlotBox& b = h.mb.plotBox();
     const double band = std::ceil(11 * 1.3) + 3;  // one label line + pad
     check(near(b.plot.yMax, 1 - band * py), "D: the title reserves an " + str(band) +
                                                 "px top band (plot yMax " + str(b.plot.yMax) + ")");
-    const Item* text = find(guideItems(h), "textSDF@1");
+    const auto items = guideItems(h);
+    const Item* text = find(items, "textSDF@1");
     int inTop = 0;
     if (text)
       for (std::size_t i = 0; i + 7 < text->data.size(); i += 8)
@@ -346,7 +341,7 @@ int main() {
     Host h;
     // 2026-11-30 09:00 UTC, one bar a minute for 90 minutes.
     const double t0 = 1795942800000.0;
-    auto r = h.mb.load(manifestWith(kLayout, R"([{"type":"x","scale":"x","title":"Time (UTC)"}])",
+    auto r = h.mb.load(manifestWith(kLayout, R"J([{"type":"x","scale":"x","title":"Time (UTC)"}])J",
                                     "time"));
     check(r.ok(), "E: axis.x@1 on scale.time loads [" + r.message + "]");
     h.mb.ingestColumns("s", rows(90, t0, 60000.0));
@@ -425,8 +420,9 @@ int main() {
     h2.mb.ingestColumns("s", rows(40));
     check(near(h2.mb.plotBox().plot.xMin, -1 + 2 * 64 * px),
           "F: ratio 2: the 64px gutter is 128 device px (xMin " + str(h2.mb.plotBox().plot.xMin) + ")");
-    const Item* t1 = find(guideItems(h1), "textSDF@1");
-    const Item* t2 = find(guideItems(h2), "textSDF@1");
+    const auto i1 = guideItems(h1), i2 = guideItems(h2);
+    const Item* t1 = find(i1, "textSDF@1");
+    const Item* t2 = find(i2, "textSDF@1");
     const double g1 = t1 ? meanGlyphHeight(*t1) : 0, g2 = t2 ? meanGlyphHeight(*t2) : 0;
     check(g1 > 0 && near(g2 / g1, 2.0, 0.02), "F: ratio 2: glyphs are twice as tall (" + str(g2 / g1) + "x)");
     const dc::DrawItem* l2 = nullptr;
@@ -462,7 +458,8 @@ int main() {
     Host h;
     h.mb.load(manifestWith(kLayout, R"([{"type":"y","scale":"y","size":12}])"));
     h.mb.ingestColumns("s", rows(40, 0, 1, 123456, 1000));
-    check(!find(guideItems(h), "textSDF@1"), "H: no label fits a 12px gutter, none is drawn");
+    const auto hItems = guideItems(h);
+    check(!find(hItems, "textSDF@1"), "H: no label fits a 12px gutter, none is drawn");
     bool named = false;
     for (const auto& w : h.mb.guideWarnings())
       named = named || (w.find("did not fit") != std::string::npos && w.find("size") != std::string::npos);
@@ -493,7 +490,7 @@ int main() {
       check(!r.ok() && r.message.find(b.mustName) != std::string::npos,
             std::string("I: ") + b.what + " refused naming " + b.mustName + " [" + r.message + "]");
       dc::ManifestValidator v;
-      check(!v.validate(b.json).ok(), std::string("I: ...and the validator refuses it too"));
+      check(!v.validate(b.json).valid(), std::string("I: ...and the validator refuses it too"));
     }
   }
 
