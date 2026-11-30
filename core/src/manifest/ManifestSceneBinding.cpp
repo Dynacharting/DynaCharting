@@ -332,12 +332,8 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   columns_.clear();
   rows_.clear();
   hasXWindow_ = false;
-<<<<<<< HEAD
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
-  return wire(*manifest_);
-=======
   return sync(*manifest_);
->>>>>>> origin/main
 }
 
 // ===========================================================================
@@ -651,45 +647,9 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
     const Id bufId = g.vertexBufferId;
     const Id geoId = g.id;
     const Id diId = d.id;
-<<<<<<< HEAD
-    const auto bytes = static_cast<std::uint32_t>(cm.result.bytes.size());
-
-    const bool ok =
-        command(R"({"cmd":"createBuffer","id":)" + std::to_string(bufId) +
-                    R"(,"byteLength":)" + std::to_string(bytes) + "}",
-                &err) &&
-        (buffers_.push_back(bufId), true) &&
-        command(R"({"cmd":"createGeometry","id":)" + std::to_string(geoId) +
-                    R"(,"vertexBufferId":)" + std::to_string(bufId) +
-                    R"(,"vertexCount":)" + std::to_string(g.vertexCount) +
-                    R"(,"format":")" + toString(g.format) + R"("})",
-                &err) &&
-        (geometries_.push_back(geoId), true) &&
-        command(R"({"cmd":"createDrawItem","id":)" + std::to_string(diId) +
-                    R"(,"layerId":)" + std::to_string(layerId()) + "}",
-                &err) &&
-        (drawItems_.push_back(diId), true) &&
-        command(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(diId) +
-                    R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
-                    std::to_string(geoId) + "}",
-                &err) &&
-        (!(layout || viewBase_) ||
-         command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(diId) +
-                     R"(,"transformId":)" + std::to_string(transformId()) + "}",
-                 &err));
-    if (!ok) {
-      unwireMarks();
-      return fail(ManifestStatus::DuplicateId,
-                  "manifest mark '" + cm.id + "': cannot wire into the scene: " + err);
-    }
-
-    // Bytes go straight to the render store: they are compiled output, not
-    // ingest data, so the host's syncAllBuffers() (an ingest mirror) never
-=======
     // The bytes are already in the render store: update() wrote them (a tail
     // via writeRange, or a repack via setCpuData). They are compiled output,
     // not ingest data, so the host's syncAllBuffers() (an ingest mirror) never
->>>>>>> origin/main
     // overwrites them — the same rule setTextGeometry's glyph bytes follow.
     // reconcile() already dropped any mark of ours that was not intact, so a
     // mark is either wired and whole, or not wired with its ids free.
@@ -716,7 +676,7 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
                       R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
                       std::to_string(geoId) + "}",
                   &err) &&
-          (!layout ||
+          (!(layout || viewBase_) ||  // ENC-1698: the view's base transform
            command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(diId) +
                        R"(,"transformId":)" + std::to_string(transformId()) + "}",
                    &err));
@@ -751,7 +711,8 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
       // below then moves a fitted mark onto its fit transform (ENC-1697). So a
       // control-path attachTransform on a manifest draw item does not persist,
       // and reconcile() need not treat one as damage (it moves no byte).
-      styled.transformId = layout ? transformId() : 0;
+      // ENC-1698: or the view's base transform, which carries the X window.
+      styled.transformId = (layout || viewBase_) ? transformId() : 0;
       *live = styled;
     }
   }

@@ -269,45 +269,63 @@ void Manifest::updateView(const BufferByteSource& src, bool rescan) {
   if (!xs) return;
 
   if (rescan) {
-    // Discovered space: the x range of every row the marks place (O(rows); the
-    // encode that follows a rescan is O(rows) too). The x channels all bind the
-    // view scale (resolveViewXScale), so their fields are in its units.
-    view_.hasExtent = false;
+    // Discovered space: the x range of every row the marks place. The x
+    // channels all bind the view scale (resolveViewXScale), so their fields are
+    // in its units. Folded O(Δ): each field resumes at the rows it has already
+    // folded (extentRows_); a column that shrank (never on an append) folds
+    // everything again from row 0.
     std::size_t rows = 0;
-    std::unordered_set<std::string> seen;
-    for (const auto& md : model_.marks) {
-      const ManifestModel::Source* s = model_.source(md.from);
-      if (!s) continue;
-      for (const auto& cd : md.channels) {
-        if ((cd.channel != Channel::X && cd.channel != Channel::X2) || cd.isConstant)
-          continue;
-        if (!seen.insert(md.from + "\n" + cd.field).second) continue;
-        auto ci = s->columnByName.find(cd.field);
-        if (ci == s->columnByName.end()) continue;
-        std::size_t n = 0;
-        auto fold = [&](double v) {
-          if (!std::isfinite(v)) return;
-          if (!view_.hasExtent) {
-            view_.extentLo = view_.extentHi = v;
-            view_.hasExtent = true;
-          } else {
-            view_.extentLo = std::min(view_.extentLo, v);
-            view_.extentHi = std::max(view_.extentHi, v);
-          }
-        };
-        if (s->columns[ci->second].dtype == DType::Timestamp) {
-          auto col = model_.tables.viewTimestamp(md.tableId, cd.field, src);
-          if (!col.valid()) continue;
-          n = col.count;
-          for (std::size_t i = 0; i < n; ++i) fold(static_cast<double>(col[i]));
-        } else {
-          auto col = model_.tables.viewF32(md.tableId, cd.field, src);
-          if (!col.valid()) continue;
-          n = col.count;
-          for (std::size_t i = 0; i < n; ++i) fold(static_cast<double>(col[i]));
-        }
-        rows = std::max(rows, n);
+    auto fold = [&](double v) {
+      if (!std::isfinite(v)) return;
+      if (!view_.hasExtent) {
+        view_.extentLo = view_.extentHi = v;
+        view_.hasExtent = true;
+      } else {
+        view_.extentLo = std::min(view_.extentLo, v);
+        view_.extentHi = std::max(view_.extentHi, v);
       }
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+      bool shrank = false;
+      std::unordered_set<std::string> seen;
+      for (const auto& md : model_.marks) {
+        const ManifestModel::Source* s = model_.source(md.from);
+        if (!s) continue;
+        for (const auto& cd : md.channels) {
+          if ((cd.channel != Channel::X && cd.channel != Channel::X2) || cd.isConstant)
+            continue;
+          const std::string key = md.from + "\n" + cd.field;
+          if (!seen.insert(key).second) continue;
+          auto ci = s->columnByName.find(cd.field);
+          if (ci == s->columnByName.end()) continue;
+          std::size_t& done = extentRows_[key];
+          const bool ts = s->columns[ci->second].dtype == DType::Timestamp;
+          ColumnView<std::int64_t> tcol;
+          ColumnView<float> fcol;
+          std::size_t n = 0;
+          if (ts) {
+            tcol = model_.tables.viewTimestamp(md.tableId, cd.field, src);
+            n = tcol.valid() ? tcol.count : 0;
+          } else {
+            fcol = model_.tables.viewF32(md.tableId, cd.field, src);
+            n = fcol.valid() ? fcol.count : 0;
+          }
+          if (n < done) {
+            shrank = true;
+            break;
+          }
+          for (std::size_t i = done; i < n; ++i)
+            fold(ts ? static_cast<double>(tcol[i]) : static_cast<double>(fcol[i]));
+          done = n;
+          rows = std::max(rows, n);
+        }
+        if (shrank) break;
+      }
+      if (!shrank) break;
+      // Start over from row 0 (the second pass cannot shrink again).
+      extentRows_.clear();
+      view_.hasExtent = false;
+      rows = 0;
     }
     // follow.live@1 resumes following on an append (the rows grew).
     if (rows > input_.rows && model_.follow.declared && model_.follow.resumeOnAppend)
