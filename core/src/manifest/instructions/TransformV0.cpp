@@ -188,14 +188,29 @@ ManifestResult finalizeTransforms(ManifestModel& m) {
       if (--indeg[k] == 0) ready.push_back(k);
   }
   if (order.size() != m.transforms.size()) {
+    // Unplaced nodes are the cycle members plus whatever is downstream of them.
+    // Walk `in` edges back from an unplaced node until one repeats: the repeat
+    // starts a real cycle, which is what the message names, in edge order.
     std::unordered_set<std::size_t> placed(order.begin(), order.end());
+    std::size_t n = 0;
+    while (placed.count(n)) ++n;
+    std::vector<std::size_t> walk;
+    std::unordered_map<std::size_t, std::size_t> seenAt;
+    while (!seenAt.count(n)) {
+      seenAt[n] = walk.size();
+      walk.push_back(n);
+      const auto& t = m.transforms[n];
+      auto it = byId.find(t.input);
+      if (it == byId.end() || placed.count(it->second)) it = byId.find(t.rightInput);
+      n = it->second;  // an unplaced node always has an unplaced transform input
+    }
     std::string cyc;
-    for (std::size_t i = 0; i < m.transforms.size(); ++i)
-      if (!placed.count(i)) cyc += (cyc.empty() ? "" : " -> ") + m.transforms[i].id;
+    for (std::size_t k = seenAt[n]; k < walk.size(); ++k)
+      cyc += m.transforms[walk[k]].id + " <- ";
+    cyc += m.transforms[n].id;
     return {ManifestStatus::DagCycle,
-            "transforms: the transform DAG has a cycle among: " + cyc +
-                " (topo-sort failed)",
-            "", "transforms"};
+            "the transform DAG has a cycle: " + cyc + " (each reads the next)",
+            m.transforms[n].id, "transforms"};
   }
 
   // §6.1 #2 — infer each output in order and publish it as a derived dataset.
@@ -220,7 +235,16 @@ ManifestResult finalizeTransforms(ManifestModel& m) {
     m.tables.defineTable(ds.tableId, ds.id);
     Id colBuf = static_cast<Id>(ds.tableId) * 1000 + 1;
     for (auto& c : cols) {
-      if (ds.columnByName.count(c.name)) continue;  // a node may echo a column
+      // An output column must be named, once: a second `m` would be silently
+      // dropped (and its dtype with it), and `""` is no column anyone can bind.
+      if (c.name.empty()) {
+        return {ManifestStatus::TransformRejected,
+                t.where + ": produces a column with an empty name", t.id, t.path};
+      }
+      if (ds.columnByName.count(c.name)) {
+        return {ManifestStatus::TransformRejected,
+                t.where + ": produces column '" + c.name + "' twice", t.id, t.path};
+      }
       c.bufferId = colBuf++;
       m.tables.addColumn(ds.tableId, c.name, c.dtype, c.bufferId);
       ds.columnByName[c.name] = ds.columns.size();

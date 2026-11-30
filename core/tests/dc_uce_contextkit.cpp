@@ -60,7 +60,15 @@ int main() {
           "scales section: time accepts timestamp");
     check(contains(scales, "`band`") && contains(scales, "cat"),
           "scales section: band accepts cat");
-    check(contains(scales, "`log`"), "scales section lists log");
+    // ENC-1709: the engine has no log scale, so both front-ends refuse
+    // scale.log@1 and the card must not advertise it (it lists only registered
+    // scale instructions now).
+    check(!contains(scales, "`log`"), "scales section does NOT list log");
+  }
+  {
+    const std::string marks = dc::ContextKit::marksSection();
+    check(!contains(marks, "`arc`"),
+          "marks section does NOT list arc (no mark.arc@1 is registered)");
   }
   {
     const std::string tx = dc::ContextKit::transformsSection();

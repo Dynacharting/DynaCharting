@@ -107,6 +107,17 @@ struct ParamSpec {
   std::vector<std::string> entryKeys;
   // Array values: every element follows `items` (when set).
   std::shared_ptr<ParamSpec> items;
+  // Array values: exact element count (0 = any). ENC-1709.
+  std::size_t exactSize{0};
+
+  // Number values (ENC-1709): when `integer`, the value must be integral; when
+  // `ranged`, it must lie in [minValue, maxValue]. A unit that casts a number to
+  // an integer type states the range here, so an out-of-range value is a
+  // BadParam rather than a wrapped (or undefined) cast.
+  bool integer{false};
+  bool ranged{false};
+  double minValue{0.0};
+  double maxValue{0.0};
 
   // ----- builder helpers ---------------------------------------------------
   static ParamSpec of(std::string name, unsigned types, std::string doc = {});
@@ -130,6 +141,15 @@ struct ParamSpec {
   }
   ParamSpec& arrayOf(ParamSpec item) {
     items = std::make_shared<ParamSpec>(std::move(item));
+    return *this;
+  }
+  ParamSpec& size(std::size_t n) { exactSize = n; return *this; }
+  // An integer in [lo, hi].
+  ParamSpec& intIn(double lo, double hi) {
+    integer = true;
+    ranged = true;
+    minValue = lo;
+    maxValue = hi;
     return *this;
   }
 };
