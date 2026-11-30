@@ -3,6 +3,8 @@
 // other file changes (SPEC §2.1).
 #include "Builtins.hpp"
 
+#include "TransformV0.hpp"
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -105,6 +107,17 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerV0Sections(r);
 
   registerSourceColumnsV1(r);
+  registerTransformFilterV1(r);
+  registerTransformFormulaV1(r);
+  registerTransformWindowV1(r);
+  registerTransformBinV1(r);
+  registerTransformAggregateV1(r);
+  registerTransformSortV1(r);
+  registerTransformStackV1(r);
+  registerTransformSampleV1(r);
+  registerTransformJoinV1(r);
+  registerTransformLookupV1(r);
+  registerTransformCustomComputeV1(r);
   registerCoordsCartesianV1(r);
   registerScaleLinearV1(r);
   registerScaleTimeV1(r);

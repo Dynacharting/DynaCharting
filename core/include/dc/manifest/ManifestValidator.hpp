@@ -31,23 +31,38 @@
 //      the global's cadence (not a hard error — the chart still renders, just not
 //      every frame off that node).
 //
-// HOW IT REUSES THE MERGED STACK
-// ------------------------------
-// Column-set inference instantiates the REAL transform nodes (ENC-616*) and calls
-// their `inferSchema` / `inferSchemaBinary` — the same data-free typing the DAG
-// runs at addTransform — so the validator and the runtime agree by construction.
-// The scale↔dtype matrix mirrors the Manifest parser's table; the pipeline format
-// clause mirrors EncodePass::markSpecOf + the PipelineCatalog. The validator owns
-// NO byte buffers and NEVER runs a transform — it only reasons over names + dtypes.
+// ONE VOCABULARY, TWO FRONT-ENDS (ENC-1709, SPEC 2026-11-30-manifest-view-plan
+// §2.1 / D8)
+// ---------------------------------------------------------------------------
+// Until ENC-1709 this file held a SECOND parser for dc-manifest/1: its own scale
+// vocabulary (log / sqrt / pow / ordinal / color ... that the engine does not
+// have), its own mark list (rule / arc / text), its own channel table, and the
+// only parser of `transforms`. It and Manifest::load disagreed, which is what D8
+// exists to end.
 //
-// SCOPE (ENC-620a only)
-// ---------------------
-// ONLY the four checks + structured error reporting. NO feed→frames replay /
-// property harness (ENC-620b), NO AI grammar-card / context-kit (ENC-620c). Pure
-// `dc` (C++17).
+// Now validate() runs dispatchManifest (Instruction.hpp) — the exact walk
+// Manifest::load runs — over the same InstructionRegistry, into a scratch model
+// that owns no bytes. Every check above is done by the instruction UNITS (refs and
+// dtypes by the scale / mark units, inferSchema and the customCompute sandbox by
+// the transform units, the DAG by the transforms section's finalize step, the
+// pipeline matrix by the mark units). This class only turns the dispatch's
+// outcome into the localized report below. Consequences, all deliberate:
+//   * validate(j).valid() == Manifest().load(j).ok() for every j, by construction
+//     (dc_enc1709_validator_parity feeds both the catalogue examples and their
+//     mutations and asserts it), and the first error IS load's error.
+//   * A unit registered once is recognised by both, with no edit here.
+//   * The report holds at most ONE error — the first, which is what a repair loop
+//     fixes next (firstError()) — plus every warning found before it.
+//   * Vocabulary the engine cannot build is unknown here too (e.g. a `log` scale
+//     is an unknown instruction, not a positivity error).
+//
+// THE VALIDATOR NEVER BUILDS: it does not run EncodePass and reads no data. A
+// manifest it accepts can still fail Manifest::build — today, only by drawing
+// from a transform output (TransformNotExecuted, LIMITATIONS.md DC-L-1709).
 #pragma once
 
 #include "dc/data/TableStore.hpp"
+#include "dc/manifest/ManifestModel.hpp"
 
 #include <cstdint>
 #include <string>
@@ -137,14 +152,27 @@ struct ValidationReport {
 // validate(jsonText) per candidate manifest; it owns no buffers and mutates no
 // global state, so it is safe to reuse across many candidates in a repair loop.
 // ---------------------------------------------------------------------------
+class InstructionRegistry;
+
 class ManifestValidator {
  public:
-  ManifestValidator() = default;
+  // Validate against InstructionRegistry::global() — the registry Manifest::load
+  // uses by default.
+  ManifestValidator();
+  // Validate against `registry` (it must outlive the validator) — the registry a
+  // Manifest::load(json, registry) caller passes.
+  explicit ManifestValidator(const InstructionRegistry& registry);
 
   // Run the four §6.1 checks over `jsonText`. Returns a structured report. NEVER
   // touches data — it reasons solely over the declared schema (column names +
   // dtypes, transform inferSchema, scale↔dtype matrix, pipeline format table).
   ValidationReport validate(const std::string& jsonText) const;
+
+  // Map a dispatch status onto the §6.1 check it belongs to.
+  static ValidationCheck checkOf(ManifestStatus s);
+
+ private:
+  const InstructionRegistry* registry_;
 };
 
 }  // namespace dc
