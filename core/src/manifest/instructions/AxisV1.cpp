@@ -354,10 +354,11 @@ void registerAxisUnit(InstructionRegistry& r, GuideDir dir) {
                                   "values). Default 5.");
   ticks.intIn(1, 50);
   ParamSpec title = ParamSpec::of("title", kParamString,
-                                  y ? "Axis title. Drawn horizontally in its own band of "
+                                  y ? "Axis title, printable ASCII. Drawn horizontally in its own band of "
                                       "the TOP gutter, over the axis (text is never "
                                       "rotated)."
-                                    : "Axis title, centred under (or over) the labels.");
+                                    : "Axis title, printable ASCII, centred under (or over) "
+                                      "the labels.");
   title.nonEmpty = true;
   ParamSpec id = ParamSpec::of("id", kParamString, "Optional node id.");
   id.nonEmpty = true;
@@ -462,7 +463,18 @@ void registerAxisUnit(InstructionRegistry& r, GuideDir dir) {
              : side == "top"   ? GutterSide::Top
                                : GutterSide::Bottom;
     auto titleIt = v.FindMember("title");
-    if (titleIt != v.MemberEnd()) s.title = titleIt->value.GetString();
+    if (titleIt != v.MemberEnd()) {
+      s.title = titleIt->value.GetString();
+      // The glyph path lays text out byte by byte (TextLayout.hpp), so a UTF-8
+      // title would draw as mojibake. Refuse it by name rather than draw it wrong.
+      for (unsigned char c : s.title) {
+        if (c < 0x20 || c > 0x7e) {
+          return fail(ManifestStatus::BadParam,
+                      node.where + ": param 'title' must be printable ASCII (the glyph "
+                                   "layout is byte-wise; LIMITATIONS.md DC-L-1696)");
+        }
+      }
+    }
     s.fontPx = numberParam(v, "fontPx", kDefaultFontPx);
     s.sizePx = numberParam(v, "size", y ? kDefaultYSizePx : defaultXSizePx(s.fontPx));
     s.ticks = static_cast<int>(numberParam(v, "ticks", kDefaultTicks));

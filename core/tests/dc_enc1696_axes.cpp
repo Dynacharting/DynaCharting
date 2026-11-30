@@ -483,6 +483,7 @@ int main() {
         {"bad colour", manifestWith(kLayout, R"([{"type":"y","scale":"y","tickColor":"red"}])"), "tickColor"},
         {"unknown axis", manifestWith(kLayout, R"([{"type":"z","scale":"y"}])"), "axis.z"},
         {"size out of range", manifestWith(kLayout, R"([{"type":"y","scale":"y","size":0}])"), "size"},
+        {"non-ASCII title", manifestWith(kLayout, "[{\"type\":\"y\",\"scale\":\"y\",\"title\":\"Pr\u00e9\"}]"), "ASCII"},
     };
     for (const auto& b : bad) {
       dc::Manifest m;
