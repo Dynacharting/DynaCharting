@@ -60,8 +60,7 @@ static const char* kCandleSma = R"JSON({
      "stream":{"class":"incremental","cadence":"perFrame"}}],
   "scales":[
     {"id":"xt","type":"time","domainFrom":{"data":"ohlc","field":"t"},"range":"width"},
-    {"id":"yp","type":"linear","domainFrom":{"data":"ohlc","fields":["low","high"]},
-     "range":"height","nice":true}],
+    {"id":"yp","type":"linear","range":"height","nice":true}],
   "coords":{"type":"cartesian"},
   "marks":[
     {"id":"candles","type":"candle","from":"withSma","pipeline":"instancedCandle@1",
@@ -72,7 +71,8 @@ static const char* kCandleSma = R"JSON({
        "color":{"condition":{"value":"#26a69a"},"value":"#ef5350"}}},
     {"id":"smaLine","type":"line","from":"withSma","pipeline":"lineAA@1",
      "encoding":{"x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"sma20"},
-       "color":{"value":"#ffb300"}}}]
+       "color":{"value":"#ffb300"}}}],
+  "fit":[{"type":"fit.visibleX@1","scale":"yp"}]
 })JSON";
 
 // ---------------------------------------------------------------------------
@@ -97,13 +97,13 @@ static const char* kTreemapish = R"JSON({
      "stream":{"class":"windowed","cadence":"onHop"}}],
   "scales":[
     {"id":"px","type":"linear","domain":[0,1],"range":"width"},
-    {"id":"py","type":"linear","domainFrom":{"data":"leaves","field":"size"},
-     "range":"height"}],
+    {"id":"py","type":"linear","range":"height"}],
   "coords":{"type":"cartesian"},
   "marks":[
     {"id":"cells","type":"rect","from":"leaves","pipeline":"instancedRect@1",
      "encoding":{"x":{"scale":"px","field":"size"},"y":{"scale":"py","field":"size"},
-       "x2":{"scale":"px","field":"c"},"y2":{"scale":"py","field":"c"}}}]
+       "x2":{"scale":"px","field":"c"},"y2":{"scale":"py","field":"c"}}}],
+  "fit":[{"type":"fit.lifetime@1","scale":"py"}]
 })JSON";
 
 int main() {
@@ -275,9 +275,11 @@ int main() {
       "transforms":[
         {"id":"ranked","in":"src","op":"sort","sort":{"field":"v","as":"rank"},
          "stream":{"class":"globalRecompute","cadence":{"debounceMs":100}}}],
-      "scales":[{"id":"sx","type":"linear","domain":[0,1],"range":"width"}],
+      "scales":[{"id":"sx","type":"linear","domain":[0,1],"range":"width"},
+                {"id":"sy","type":"linear","range":"height"}],
       "marks":[{"id":"dots","type":"point","from":"ranked","pipeline":"points@1",
-        "encoding":{"x":{"scale":"sx","field":"v"},"y":{"scale":"sx","field":"k"}}}]
+        "encoding":{"x":{"scale":"sx","field":"v"},"y":{"scale":"sy","field":"k"}}}],
+      "fit":[{"type":"fixed","scale":"sy","min":0,"max":1}]
     })JSON";
     auto r = V.validate(downgrade);
     check(r.valid(), "class-3 -> perFrame mark stays VALID (warning, not error)");
@@ -301,10 +303,11 @@ int main() {
           "inputs":[{"binding":0,"column":"sample","dtype":"f32"}],
           "outputs":[{"binding":1,"name":"mag","dtype":"f32","cap":4096}],
           "dispatch":{"x":64,"y":1,"z":1}}}],
-      "scales":[{"id":"sy","type":"linear","domain":[0,1],"range":"height"},
+      "scales":[{"id":"sy","type":"linear","range":"height"},
                 {"id":"sx","type":"linear","domain":[0,1],"range":"width"}],
       "marks":[{"id":"line","type":"point","from":"spec","pipeline":"points@1",
-        "encoding":{"x":{"scale":"sx","field":"mag"},"y":{"scale":"sy","field":"mag"}}}]
+        "encoding":{"x":{"scale":"sx","field":"mag"},"y":{"scale":"sy","field":"mag"}}}],
+      "fit":[{"type":"fixed","scale":"sy","min":0,"max":1}]
     })JSON";
     auto r = V.validate(validCC);
     if (!r.valid()) std::fprintf(stderr, "%s", r.toString().c_str());
