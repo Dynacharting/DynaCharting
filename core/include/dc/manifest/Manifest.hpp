@@ -46,6 +46,19 @@
 // a trivial CPU helper in the ENC-606 proof, never computed here), NO color
 // scales / polar (Phase 2), NO facets / interaction / multi-layer, NO pixel render
 // proof (that is ENC-606). A single implicit layer holds every mark.
+//
+// ENC-1691 — THE INSTRUCTION REGISTRY (manifest-view-plan SPEC §2.1, D8)
+// ---------------------------------------------------------------------
+// load() no longer contains the v0 grammar. Each construct is an instruction unit
+// keyed by `name@major` (source.columns@1, coords.cartesian@1, scale.linear|time|
+// band|point@1, mark.point|line|rect|candle@1) under src/manifest/instructions/,
+// and load() dispatches every node through InstructionRegistry (Instruction.hpp)
+// with no switch over names. The port TIGHTENED v0: an unknown instruction, an
+// unknown @major, a param outside a unit's schema (including an unknown ENCODING
+// key such as `strokeWidth`, which v0 skipped on purpose), an unrecognised
+// top-level key and a `version` other than "dc-manifest/1" are now load errors
+// that name the offender. build() compiles whatever the units put in the
+// ManifestModel.
 #pragma once
 
 #include "dc/data/TableStore.hpp"
