@@ -262,7 +262,7 @@ describe("EngineHost manifest path (ENC-1743) — real wasm", () => {
     setRendering(host, false);
     drain(host);
     expect(host.manifestQueueStats()).toEqual({ queuedOps: 0, queuedFrames: 0, droppedFrames: 1 });
-    expect(outcomes.at(-1)).toMatchObject({ op: "loadManifest", ok: true });
+    expect(outcomes[outcomes.length - 1]).toMatchObject({ op: "loadManifest", ok: true });
     host.shutdown();
   });
 
@@ -277,7 +277,7 @@ describe("EngineHost manifest path (ENC-1743) — real wasm", () => {
     buf.fill(0xff); // a bad op byte: ingest would refuse the whole frame
     setRendering(host, false);
     drain(host);
-    expect(outcomes.at(-1)).toMatchObject({ op: "ingestFrame", ok: true, ingestedRecords: 2 });
+    expect(outcomes[outcomes.length - 1]).toMatchObject({ op: "ingestFrame", ok: true, ingestedRecords: 2 });
     host.shutdown();
   });
 
