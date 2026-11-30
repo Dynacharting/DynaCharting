@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:02104236d2cd48e6",
+  "fingerprint": "fnv1a64:093dbd904d09fa5d",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -2717,7 +2717,7 @@
       "major": 1,
       "category": "data",
       "modifier": false,
-      "doc": "A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped.",
+      "doc": "A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped. `consume` (required, no default) declares how repeated records for one bucket are consumed: `latestPerBucket` keys rows by `x` and rewrites a held bucket's row in place (last write wins), so a stream that re-emits a bucket as it updates draws one bar holding the latest values; `append` keeps every record as its own row.",
       "params": [
         {
           "name": "id",
@@ -2762,6 +2762,18 @@
           "required": false,
           "nonEmpty": true,
           "doc": "Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind."
+        },
+        {
+          "name": "consume",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "allowed": [
+            "latestPerBucket",
+            "append"
+          ],
+          "doc": "Required, no default. How repeated records for one bucket (equal x) are consumed: `latestPerBucket` rewrites the held row IN PLACE, last write wins (one bar per bucket; also absorbs a replay that overlaps received buckets); `append` keeps every record as a new row."
         }
       ],
       "references": [],
@@ -2779,7 +2791,8 @@
                 "h",
                 "l",
                 "c"
-              ]
+              ],
+              "consume": "latestPerBucket"
             }
           ]
         },
