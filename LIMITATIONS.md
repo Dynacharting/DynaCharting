@@ -179,6 +179,9 @@ block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build
 added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
 taking the pair to **209/261** with the gap UNCHANGED at **52**; default `ctest` 209/209 green.
 The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No Dawn build was made.
+**Restamped** on the ENC-1695 branch (base `44bb322`), 2026-11-30 — ENC-1695 added one
+default-build test (`dc_enc1695_source_stream`), taking the pair to **210/262** with the gap
+UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
 
 ---
 
@@ -1830,6 +1833,48 @@ owner, since `CpuBufferStore` is shared with the recipe path. (3): None.
 
 ---
 
+## DC-L-1695 — A stream source stores `x` as the raw bar ordinal, appends every record, and ignores the header offset 🟡
+
+**Claim.** ENC-1695 added `source.stream@1`, `registerStreamSchema(json)` and `ingestFrame(bytes)`.
+A manifest names a logical stream and the fields it uses. A treaty `StreamSchema` binds the stream's
+`bufferId` to that name, and each record `[x][f0..fn-1]` is de-interleaved into the source's
+columns. Frames on an unregistered bufferId are counted and dropped. The view equals the same data
+ingested columnar (`dc_enc1695_source_stream`, and validate-node.mjs §3d on the shipped module).
+The wasm grew 5,855,478 → 6,062,962 B (+207,484). It has four limits:
+
+1. **`x` is the f32 bar ordinal as sent, not a time.** The schema's `timeBasis` is parsed and
+   kept (`streamSchema(id)->baseMs/periodMs`), but nothing turns `x` into epoch-ms. So a stream
+   source's `x` column is `f32`, and a `scale.time@1` cannot bind it; use `scale.linear@1` over
+   the ordinal. Applying the basis is for whichever ticket needs a time axis (ENC-1696).
+2. **Every record is appended.** A krn `Pack` tree can emit up to four records per bucket
+   (SPEC D13), and each one becomes its own row, so a bucket can draw more than once. Op 2
+   (`updateRange`) is refused by name. The consume rule (`latestPerBucket` / `append`) is
+   ENC-1721.
+3. **The header's offset is not interpreted.** As with `applyDataBatch`'s APPEND, the record is
+   appended at the end whatever offset it carries. A replay that overlaps records already
+   ingested (for example after a reconnect) therefore duplicates them.
+4. **A refused schema is not kept.** If the loaded manifest uses a field a schema lacks,
+   `registerStreamSchema` fails and nothing is registered. A later manifest that would fit does
+   not see the schema, so the producer must re-send it (the dataplane replays schemas to a joiner,
+   SPEC D12 R4).
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1695_source_stream && ./build/core/dc_enc1695_source_stream | tail -1   # ALL PASS
+grep -n "timeBasis\|baseMs" core/src/manifest/ManifestSceneBinding.cpp            # (1): no hit, so the basis is never applied
+grep -n "updateRange" core/src/manifest/ManifestSceneBinding.cpp                  # (2): the refusal
+```
+
+**Working around it.** (1): use a linear X over the ordinal. (2): request `onBucketClose` from
+krn (ENC-1720) so there is one record per bucket. (3): reload the manifest before a full replay.
+(4): re-send the schema after a manifest change.
+
+**Ticket.** (1): ENC-1696. (2): ENC-1721 (consume rule), ENC-1720 (emit policy). (3) and (4): None.
+
+**Verified at** the ENC-1695 branch (base `44bb322`), 2026-11-30, using the re-check above.
+
+---
+
 ## DC-L-1697 — A fit moves a whole mark through one transform, and f32 storage limits deep zoom 🟡
 
 **Claim.** ENC-1697 added the `fit` section (SPEC `specs/2026-11-30-manifest-view-plan` D5,
@@ -2062,6 +2107,11 @@ DC-L-1112), or raise the constant as a decision on its own ticket.
 
 ## DC-L-1112 — The browser wasm contains 66 of the core's 178 translation units, and 16 whole subsystems are not in it at all 🔴
 
+> **Restamped by ENC-1695 (2026-11-30):** `registerStreamSchema` and `ingestFrame` bring the
+> surface to **31 methods**, and the census to **73 of 185** members extracted
+> (`wasm-census.sh dc::parseStreamSchema ManifestSceneBinding::ingestFrame` gives PRESENT / PRESENT).
+> The zero-code subsystem list is unchanged.
+>
 > **Restamped by ENC-1693 (2026-11-30): the manifest layer is now IN the module.**
 > `manifestCatalogue` / `loadManifest` / `ingestColumns` (29 methods now, the 26 below plus those
 > three) reach `manifest/`, `manifest/instructions/`, `encode/`, `data/`, `scale/` and

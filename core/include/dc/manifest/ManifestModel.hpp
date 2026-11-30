@@ -127,6 +127,13 @@ struct ManifestModel {
     // render every frame (§6.1 #4 streaming-class coherence). A mark reading it
     // records a Note (a warning; it does not fail the load).
     std::string cadenceNote;
+    // ENC-1695 — a STREAM source (`source.stream@1`, SPEC D9): the logical stream
+    // name a StreamSchema binds by bufferId ("" for any other source). Its
+    // columns are `x` (the record's x lane) followed by `streamFields`, every one
+    // f32, de-interleaved from the stream's records by the host binding.
+    std::string stream;
+    std::vector<std::string> streamFields;  // manifest order, excluding x
+    std::string streamKind;  // when non-empty, the schema's `kind` must equal it
   };
 
   // ENC-1709 — one transform node, recorded by its unit's apply and resolved by the

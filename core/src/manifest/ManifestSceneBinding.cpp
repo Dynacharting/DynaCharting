@@ -282,6 +282,15 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   if (!r.ok()) return r;
   r = checkReadableColumns(*next);
   if (!r.ok()) return r;
+  // ENC-1695: a schema registered before the manifest must carry every field
+  // the manifest's stream sources use.
+  for (const auto& [bid, schema] : schemas_) {
+    r = checkStreamBinding(*next, schema);
+    if (!r.ok()) {
+      r.message = "loadManifest: " + r.message;
+      return r;
+    }
+  }
 
   // ENC-1697: each fit's reserved transform id must be free (or already ours).
   // Probe it by creating it — a control-path object of ANY kind there fails the
@@ -435,20 +444,34 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     staged.emplace_back(col.bufferId, std::move(bytes));
   }
 
-  // 4) Append, rebuild, and on a (structural, so unexpected) build failure roll
-  //    the bytes back off so the view stays what it was.
+  std::vector<StagedRows> all(1);
+  all[0].sourceId = sourceId;
+  all[0].rows = n;
+  all[0].columns = std::move(staged);
+  return appendRows(all);
+}
+
+// 4) Append every staged source, rebuild ONCE, and on a (structural, so
+//    unexpected) build failure roll every source's bytes back off so the view
+//    stays what it was. Shared by ingestColumns and ingestFrame (ENC-1695).
+ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged) {
   std::vector<std::pair<Id, std::size_t>> before;
-  for (auto& [id, bytes] : staged) {
-    auto& dst = columns_[id];
-    before.emplace_back(id, dst.size());
-    dst.insert(dst.end(), bytes.begin(), bytes.end());
+  for (auto& s : staged) {
+    for (auto& [id, bytes] : s.columns) {
+      auto& dst = columns_[id];
+      before.emplace_back(id, dst.size());
+      dst.insert(dst.end(), bytes.begin(), bytes.end());
+    }
+    rows_[s.sourceId].count += s.rows;
   }
-  rows_[sourceId].count += n;
 
   ManifestResult r = rebuild();
   if (!r.ok()) {
-    for (auto& [id, size] : before) columns_[id].resize(size);
-    rows_[sourceId].count -= n;
+    // Reverse order: a column staged twice (two frames for one source are
+    // merged before staging, so this is defensive) unwinds to its first size.
+    for (auto it = before.rbegin(); it != before.rend(); ++it)
+      columns_[it->first].resize(it->second);
+    for (auto& s : staged) rows_[s.sourceId].count -= s.rows;
     // ENC-1710: refused by reconcile() before any scale folded or any byte was
     // written — the view is still the previous one, so leave it be (a re-load
     // and rebuild would meet the same refusal and unwire everything).
@@ -469,6 +492,242 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     return r;
   }
   return {};
+}
+
+// ===========================================================================
+// ENC-1695 — stream schemas + ingestFrame (SPEC D2, D3, D9)
+// ===========================================================================
+ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
+                                                        const StreamSchema& s) const {
+  for (const auto& src : m.model().sources) {
+    if (src.stream != s.name) continue;
+    const std::string label = "source '" + src.id + "' (source.stream@1) on stream '" +
+                              s.name + "' (bufferId " + std::to_string(s.bufferId) + ")";
+    if (!src.streamKind.empty() && src.streamKind != s.kind) {
+      return ManifestResult{ManifestStatus::DTypeMismatch,
+                            label + ": declares kind '" + src.streamKind +
+                                "', but the stream's schema is kind '" + s.kind + "'",
+                            src.id, "data.sources['" + src.id + "'].kind"};
+    }
+    for (const auto& f : src.streamFields) {
+      if (s.laneOf(f) >= 0) continue;
+      std::string carried;
+      for (const auto& sf : s.fields) carried += (carried.empty() ? "" : ", ") + sf;
+      return ManifestResult{ManifestStatus::UnknownColumn,
+                            label + ": uses field '" + f +
+                                "', which the stream's schema does not carry (its "
+                                "fields are: " +
+                                (carried.empty() ? std::string("none") : carried) + ")",
+                            src.id, "data.sources['" + src.id + "'].fields"};
+    }
+  }
+  return {};
+}
+
+ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& json) {
+  StreamSchema s;
+  if (ManifestResult r = parseStreamSchema(json, s); !r.ok()) return r;
+  if (manifest_) {
+    if (ManifestResult r = checkStreamBinding(*manifest_, s); !r.ok()) {
+      r.message = "registerStreamSchema: " + r.message;
+      return r;
+    }
+  }
+  auto same = schemas_.find(s.bufferId);
+  if (same != schemas_.end() && same->second == s) return {};  // a replay
+  // One name <-> one buffer id: the new schema supersedes any binding of
+  // either. A record still in flight on a superseded buffer id is then counted
+  // and dropped as unregistered, never bound to the new stream.
+  for (auto it = schemas_.begin(); it != schemas_.end();) {
+    if (it->first == s.bufferId || it->second.name == s.name)
+      it = schemas_.erase(it);
+    else
+      ++it;
+  }
+  schemas_.emplace(s.bufferId, std::move(s));
+  return {};
+}
+
+const StreamSchema* ManifestSceneBinding::streamSchema(std::uint32_t bufferId) const {
+  auto it = schemas_.find(bufferId);
+  return it == schemas_.end() ? nullptr : &it->second;
+}
+
+const StreamSchema* ManifestSceneBinding::streamSchemaByName(const std::string& name) const {
+  for (const auto& [bid, s] : schemas_)
+    if (s.name == name) return &s;
+  return nullptr;
+}
+
+ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::uint8_t* data,
+                                                                     std::size_t len) {
+  FrameResult out;
+  auto refuse = [&](ManifestStatus st, std::string msg) {
+    out.result = fail(st, "ingestFrame: " + std::move(msg));
+    out.ingestedRecords = 0;
+    out.droppedFrames = 0;
+    return out;
+  };
+  if (auto f = refuseInFrame("ingestFrame"); !f.ok()) {
+    out.result = f;
+    return out;
+  }
+  auto u32 = [](const std::uint8_t* p) {
+    return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8) |
+           (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
+  };
+  constexpr std::size_t kHeader = 13;
+  constexpr std::uint8_t kOpAppend = 1;
+  constexpr std::uint8_t kOpUpdateRange = 2;
+
+  // Pass 1 — validate every frame and gather the records per bound source;
+  // nothing is appended or counted until the whole call is known good.
+  struct Gather {
+    const ManifestModel::Source* src;
+    std::vector<std::vector<std::uint8_t>> cols;  // one per source column
+    std::size_t rows{0};
+  };
+  std::vector<Gather> gathers;  // in first-seen order (deterministic)
+  std::uint64_t unregFrames = 0, unregBytes = 0, unboundFrames = 0, unboundBytes = 0;
+  std::uint64_t boundBytes = 0;
+  std::size_t pos = 0;
+  std::size_t frameIndex = 0;
+  if (!data && len != 0) return refuse(ManifestStatus::BadParam, "null data");
+  while (pos < len) {
+    const std::string at = "frame " + std::to_string(frameIndex) + " (byte " +
+                           std::to_string(pos) + ")";
+    if (len - pos < kHeader) {
+      return refuse(ManifestStatus::BadParam,
+                    at + ": " + std::to_string(len - pos) +
+                        " trailing bytes are not a 13-byte record header");
+    }
+    const std::uint8_t op = data[pos];
+    const std::uint32_t bufferId = u32(data + pos + 1);
+    const std::uint32_t payload = u32(data + pos + 9);
+    if (payload > len - pos - kHeader) {
+      return refuse(ManifestStatus::BadParam,
+                    at + ": payloadBytes " + std::to_string(payload) + " runs past the end (" +
+                        std::to_string(len - pos - kHeader) + " bytes remain)");
+    }
+    const std::uint8_t* body = data + pos + kHeader;
+    pos += kHeader + payload;
+    ++frameIndex;
+
+    auto sit = schemas_.find(bufferId);
+    if (sit == schemas_.end()) {  // no schema names this buffer: count, drop
+      ++unregFrames;
+      unregBytes += payload;
+      continue;
+    }
+    const StreamSchema& schema = sit->second;
+    // A stream no loaded source uses is dropped like an unregistered one, before
+    // any validation: data nobody draws must not block the stream that is drawn.
+    bool bound = false;
+    if (manifest_) {
+      for (const auto& src : manifest_->model().sources)
+        if (src.stream == schema.name) bound = true;
+    }
+    if (!bound) {
+      ++unboundFrames;
+      unboundBytes += payload;
+      continue;
+    }
+    const std::string where = at + " on bufferId " + std::to_string(bufferId) + " (stream '" +
+                              schema.name + "')";
+    if (op == kOpUpdateRange) {
+      return refuse(ManifestStatus::BadParam,
+                    where + ": op 2 (updateRange) is not consumed on the manifest path; "
+                            "records are appended (a consume rule for repeated buckets "
+                            "is ENC-1721)");
+    }
+    if (op != kOpAppend) {
+      return refuse(ManifestStatus::BadParam, where + ": unknown op " + std::to_string(op));
+    }
+    const std::size_t stride = schema.strideBytes();
+    if (payload % stride != 0) {
+      return refuse(ManifestStatus::BadParam,
+                    where + ": payloadBytes " + std::to_string(payload) +
+                        " is not whole records of " + std::to_string(stride) +
+                        " bytes ([x] + " + std::to_string(schema.fields.size()) +
+                        " f32 fields)");
+    }
+    const std::size_t nrec = payload / stride;
+    for (std::size_t i = 0; i < nrec * (stride / 4); ++i) {
+      float f;
+      std::memcpy(&f, body + 4 * i, 4);
+      if (!std::isfinite(f)) {
+        const std::size_t lane = i % (stride / 4);
+        return refuse(ManifestStatus::BadParam,
+                      where + ": record " + std::to_string(i / (stride / 4)) + " lane '" +
+                          (lane == 0 ? std::string("x") : schema.fields[lane - 1]) +
+                          "' is not finite (a bucket missing a value is withheld, never "
+                          "sent as NaN)");
+      }
+    }
+
+    boundBytes += payload;
+    {
+      for (const auto& src : manifest_->model().sources) {
+        if (src.stream != schema.name) continue;
+        Gather* g = nullptr;
+        for (auto& e : gathers)
+          if (e.src == &src) g = &e;
+        if (!g) {
+          gathers.push_back(Gather{&src, {}, 0});
+          g = &gathers.back();
+          g->cols.resize(src.columns.size());
+        }
+        // De-interleave: column c reads lane laneOf(column name) of each record
+        // (x is lane 0). The bytes are copied as they are: f32 on the wire is
+        // the f32 column dtype.
+        for (std::size_t c = 0; c < src.columns.size(); ++c) {
+          const std::string& name = src.columns[c].name;
+          const int lane = name == "x" ? 0 : schema.laneOf(name);
+          if (lane < 0) {  // unreachable: checkStreamBinding guards it
+            return refuse(ManifestStatus::UnknownColumn,
+                          where + ": source '" + src.id + "' column '" + name +
+                              "' is not a field of the stream");
+          }
+          auto& dst = g->cols[c];
+          const std::size_t at0 = dst.size();
+          dst.resize(at0 + 4 * nrec);
+          for (std::size_t r = 0; r < nrec; ++r)
+            std::memcpy(dst.data() + at0 + 4 * r, body + r * stride + 4 * lane, 4);
+        }
+        g->rows += nrec;
+      }
+    }
+  }
+
+  // Pass 2 — append + one rebuild (rolled back whole on failure).
+  std::vector<StagedRows> staged;
+  std::size_t records = 0;
+  for (auto& g : gathers) {
+    if (g.rows == 0) continue;
+    StagedRows s;
+    s.sourceId = g.src->id;
+    s.rows = g.rows;
+    for (std::size_t c = 0; c < g.src->columns.size(); ++c)
+      s.columns.emplace_back(g.src->columns[c].bufferId, std::move(g.cols[c]));
+    records += g.rows;
+    staged.push_back(std::move(s));
+  }
+  if (!staged.empty()) {
+    ManifestResult r = appendRows(staged);
+    if (!r.ok()) {
+      r.message = "ingestFrame: " + r.message;
+      out.result = r;
+      return out;
+    }
+  }
+  out.ingestedBytes = static_cast<std::size_t>(boundBytes);
+  dropUnregFrames_ += unregFrames;
+  dropUnregBytes_ += unregBytes;
+  dropUnboundFrames_ += unboundFrames;
+  dropUnboundBytes_ += unboundBytes;
+  out.ingestedRecords = records;
+  out.droppedFrames = static_cast<std::size_t>(unregFrames + unboundFrames);
+  return out;
 }
 
 std::size_t ManifestSceneBinding::rowCount(const std::string& sourceId) const {
@@ -831,6 +1090,9 @@ void ManifestSceneBinding::clear() {
   manifest_.reset();
   columns_.clear();
   rows_.clear();
+  // ENC-1695: everything the binding holds, stream schemas and counters too.
+  schemas_.clear();
+  dropUnregFrames_ = dropUnregBytes_ = dropUnboundFrames_ = dropUnboundBytes_ = 0;
 }
 
 }  // namespace dc
