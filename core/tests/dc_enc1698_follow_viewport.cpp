@@ -506,7 +506,7 @@ int main() {
     };
     auto view = [](const std::string& follow) {
       return R"({"version":"dc-manifest/1","id":"s",
-"data":{"sources":[{"id":"bars","type":"stream","stream":"bars","fields":["o"]}]},
+"data":{"sources":[{"id":"bars","type":"stream","consume":"append","stream":"bars","fields":["o"]}]},
 "scales":[)" + kX10 + R"(,{"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"p","type":"point","from":"bars",
   "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"o"}}}],

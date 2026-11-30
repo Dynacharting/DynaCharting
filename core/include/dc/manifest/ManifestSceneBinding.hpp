@@ -114,6 +114,8 @@ class ManifestSceneBinding {
   //
   // Both load() and ingestColumns() refuse while a beginFrame transaction is
   // open: they edit the active scene and must not join the caller's frame.
+  // A source.stream@1 declared `consume: "latestPerBucket"` is refused here by
+  // name (ENC-1721): its records go through ingestFrame, which applies the rule.
   ManifestResult ingestColumns(const std::string& sourceId,
                                const std::vector<ColumnValues>& columns);
 
@@ -153,8 +155,18 @@ class ManifestSceneBinding {
   // frame must be an APPEND (op 1) whose payload is whole records of the
   // schema's stride, every value finite. Like applyDataBatch's APPEND the
   // header's offset is not interpreted. One bad frame refuses the whole call:
-  // nothing is appended and nothing is counted. Then the records are appended
-  // and encoded exactly as ingestColumns appends (O(Δ), ENC-1710).
+  // nothing is appended and nothing is counted. Then the records are consumed by
+  // each bound source's `consume` rule (ENC-1721, SPEC D13):
+  //   * append — every record is a new row, encoded exactly as ingestColumns
+  //     appends (O(Δ), ENC-1710).
+  //   * latestPerBucket — a record whose x equals a held row's x rewrites that
+  //     row in place (last write wins, also within one call); a new x appends.
+  //     So a replay overlapping received buckets rewrites them instead of
+  //     duplicating them (the header offset is still not read). A rewrite that
+  //     changes any byte refolds and repacks the view from row 0 (O(N), the
+  //     price of keeping no stale bar: LIMITATIONS.md DC-L-1721); one that
+  //     changes nothing costs nothing extra. A new bucket stays O(Δ).
+  // ingestedRecords counts every record consumed, rewrites included.
   FrameResult ingestFrame(const std::uint8_t* data, std::size_t len);
 
   // The schema bound to `bufferId` / named `name` (nullptr when none).
@@ -284,8 +296,30 @@ class ManifestSceneBinding {
     std::string sourceId;
     std::size_t rows{0};
     std::vector<std::pair<Id, std::vector<std::uint8_t>>> columns;
+    // ENC-1721 — latestPerBucket rewrites of rows ALREADY HELD: per column
+    // buffer id, the byte offset and the 4 new bytes, applied in order (so the
+    // last write to a cell wins).
+    struct Rewrite {
+      Id bufferId{0};
+      std::size_t offset{0};
+      std::uint8_t bytes[4]{};
+    };
+    std::vector<Rewrite> rewrites;
   };
   ManifestResult appendRows(std::vector<StagedRows>& staged);
+
+  // ENC-1721 — a latestPerBucket source's index: bucket x (f32 bits, -0 folded
+  // to +0) -> the row holding it. Built lazily from the x column, so rows that
+  // arrive by ingestColumns, and rows rolled back off, need no bookkeeping: rows
+  // [indexedRows, rowCount) are indexed on the next use, and a column shorter
+  // than indexedRows re-indexes from row 0.
+  struct BucketIndex {
+    std::size_t indexedRows{0};
+    std::unordered_map<std::uint32_t, std::size_t> rowOf;
+  };
+  BucketIndex& bucketIndex(const ManifestModel::Source& src);
+  static std::uint32_t bucketKey(float x);
+  std::unordered_map<std::string, BucketIndex> bucketIndex_;  // per source id
   ManifestResult checkStreamBinding(const Manifest& m, const StreamSchema& s) const;
 
   ManifestResult rebuild();
