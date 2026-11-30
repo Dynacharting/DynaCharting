@@ -65,10 +65,12 @@ std::string schema(bool live) {
 
 // Every mark kind that can read a stream (candle, lineAA, line2d, points), Y on
 // fit.fixed@1 so the Y mapping never moves. `xScale` is the X scale node.
+// `consume` is source.stream@1's ENC-1721 rule (required, no default).
 std::string manifest(const std::string& xScale, const std::string& fit,
-                     const std::string& extra = "") {
+                     const std::string& extra = "", const std::string& consume = "append") {
   return R"({"version":"dc-manifest/1","id":"enc1717",
-"data":{"sources":[{"id":"bars","type":"stream","stream":"bars","fields":["o","h","l","c"]}]},
+"data":{"sources":[{"id":"bars","type":"stream","stream":"bars","fields":["o","h","l","c"],
+  "consume":")" + consume + R"("}]},
 "scales":[)" + xScale + R"(,{"id":"sy","type":"linear","range":"height"}],
 "marks":[
  {"id":"candles","type":"candle","from":"bars","pipeline":"instancedCandle@1",
@@ -576,6 +578,58 @@ void testReviewRegressions() {
         "rows and extents are unchanged");
 }
 
+// ENC-1721 interplay: latestPerBucket rewrites a held bucket's row BY ROW INDEX
+// (a lazily built x -> row index). A region moves rows, so the index must not
+// survive it; and a late frame that both rewrites a held bucket and lands behind
+// the tail goes through the merge, which must apply the rewrite.
+void testLatestPerBucket() {
+  std::printf("H. consume latestPerBucket + regions\n");
+  const std::string m = manifest(kLiteralX, kFixedY, "", "latestPerBucket");
+  Host h, ref;
+  check(h.setup(m) && ref.setup(m), "loads with consume latestPerBucket");
+  check(live(h, bars(50, 60)), "live 50..59 (indexes x -> row)");
+  check(region(h, 0, 10, bars(0, 10)).result.ok(), "region [0,10): rows 50..59 move to 10..19");
+  Bar fix = bar(55);
+  fix.c = fix.o + 7.0f;
+  fix.h = std::max(fix.h, fix.c);
+  check(live(h, {fix}), "a corrected bar for the held bucket x=55");
+  check(h.mb.rowCount("bars") == 20, "it rewrote a row, appended none");
+  Bar fix5 = bar(5);
+  fix5.c = fix5.o - 6.0f;
+  fix5.l = std::min(fix5.l, fix5.c);
+  check(live(h, {fix5}), "a corrected bar for x=5, a bucket the REGION brought");
+  check(h.mb.rowCount("bars") == 20,
+        "it rewrote that row too, appended none (" + std::to_string(h.mb.rowCount("bars")) + ")");
+  auto want = bars(0, 10);
+  want[5] = fix5;
+  for (const Bar& b : bars(50, 60)) want.push_back(b.x == 55.0f ? fix : b);
+  check(live(ref, want), "reference: the final bars in x order");
+  std::string d = sameDrawItems(ref, h);
+  check(d.empty(), "x=55 was rewritten at its row after the move (not row 5)" +
+                       (d.empty() ? "" : ": " + d));
+
+  // One frame that rewrites a held bucket AND brings a new one behind the tail.
+  Host g, gref;
+  check(g.setup(m) && gref.setup(m), "loads");
+  check(live(g, bars(0, 10)) && region(g, 50, 60, bars(50, 60)).result.ok(),
+        "live 0..9, region [50,60) past the head");
+  Bar fix3 = bar(3);
+  fix3.o = fix3.l;  // a different open
+  check(live(g, {fix3, bar(10), bar(11)}), "a frame: rewrite x=3, new x=10,11 (behind 50..59)");
+  auto want2 = bars(0, 12);
+  want2[3] = fix3;
+  for (const Bar& b : bars(50, 60)) want2.push_back(b);
+  check(live(gref, want2), "reference in x order");
+  check(heldX(g) == [] {
+    auto v = xs(0, 12);
+    auto t = xs(50, 60);
+    v.insert(v.end(), t.begin(), t.end());
+    return v;
+  }(), "rows sorted 0..11, 50..59");
+  d = sameDrawItems(gref, g);
+  check(d.empty(), "the merge applied the rewrite" + (d.empty() ? "" : ": " + d));
+}
+
 void testStreamingStateRefolds() {
   std::printf("F. O(delta) state refolds on a non-append change\n");
   // Lifetime fit + auto-domained X: after a region before the head and after an
@@ -636,6 +690,7 @@ int main() {
   testIdempotent();
   testStreamingStateRefolds();
   testReviewRegressions();
+  testLatestPerBucket();
   std::printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }
