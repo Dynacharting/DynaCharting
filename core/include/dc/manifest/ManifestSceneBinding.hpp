@@ -305,13 +305,11 @@ class ManifestSceneBinding {
   bool hasXWindow_{false};
   double xWindow0_{0.0};
   double xWindow1_{0.0};
-<<<<<<< HEAD
   // ENC-1698 — the base transform (transformId()) carries the view window even
   // without a layout box: set from load when a follow policy is declared, and
   // the first time a viewport input puts the window in force. Sticky until the
   // next load, so a reset leaves an identity transform rather than detaching.
   bool viewBase_{false};
-=======
 
   // ENC-1695 — registered stream schemas, by buffer id.
   std::unordered_map<std::uint32_t, StreamSchema> schemas_;
@@ -319,7 +317,6 @@ class ManifestSceneBinding {
   std::uint64_t dropUnregBytes_{0};
   std::uint64_t dropUnboundFrames_{0};
   std::uint64_t dropUnboundBytes_{0};
->>>>>>> origin/main
 };
 
 }  // namespace dc

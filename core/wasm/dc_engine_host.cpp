@@ -735,7 +735,6 @@ public:
     return toControlResult(manifest_.ingestColumns(sourceId, cols));
   }
 
-<<<<<<< HEAD
   // ENC-1698 — move the manifest view's X window locally (SPEC D5, D10; §5 Q5):
   // {"op":"pan","dx":f} | {"op":"zoom","factor":k,"anchor":a} | {"op":"reset"},
   // fractions of the current window (a drag of p px over a w px plot box is
@@ -762,7 +761,6 @@ public:
   }
   double renderBufferVersion(double bufferId) const {
     return static_cast<double>(store_.getCpuDataVersion(static_cast<dc::Id>(bufferId)));
-=======
   // ---- ENC-1695: streams bound by bufferId (SPEC D2, D3, D9) --------------
   // Thin marshalling over ManifestSceneBinding::registerStreamSchema /
   // ingestFrame (ctest: dc_enc1695_source_stream).
@@ -800,7 +798,6 @@ public:
     out.droppedUnregisteredFrames = static_cast<double>(manifest_.droppedUnregisteredFrames());
     out.droppedUnboundFrames = static_cast<double>(manifest_.droppedUnboundFrames());
     return out;
->>>>>>> origin/main
   }
 
 private:
@@ -954,15 +951,12 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("manifestCatalogue", &DcEngineHost::manifestCatalogue)
       .function("loadManifest", &DcEngineHost::loadManifest)
       .function("ingestColumns", &DcEngineHost::ingestColumns)
-<<<<<<< HEAD
+      // ENC-1695 — streams bound by bufferId.
+      .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
+      .function("ingestFrame", &DcEngineHost::ingestFrame);
       // ENC-1698 — local pan / zoom / reset of the manifest view.
       .function("setViewportInput", &DcEngineHost::setViewportInput)
       .function("viewportState", &DcEngineHost::viewportState)
       .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes)
       .function("renderBufferVersion", &DcEngineHost::renderBufferVersion);
-=======
-      // ENC-1695 — streams bound by bufferId.
-      .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
-      .function("ingestFrame", &DcEngineHost::ingestFrame);
->>>>>>> origin/main
 }

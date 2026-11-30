@@ -458,11 +458,6 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     staged.emplace_back(col.bufferId, std::move(bytes));
   }
 
-<<<<<<< HEAD
-  // 4) Append, rebuild, and on a (structural, so unexpected) build failure roll
-  //    the bytes back off so the view stays what it was.
-  const ViewInputState viewBefore = manifest_->viewInput();  // ENC-1698
-=======
   std::vector<StagedRows> all(1);
   all[0].sourceId = sourceId;
   all[0].rows = n;
@@ -474,7 +469,7 @@ ManifestResult ManifestSceneBinding::ingestColumns(
 //    unexpected) build failure roll every source's bytes back off so the view
 //    stays what it was. Shared by ingestColumns and ingestFrame (ENC-1695).
 ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged) {
->>>>>>> origin/main
+  const ViewInputState viewBefore = manifest_->viewInput();  // ENC-1698
   std::vector<std::pair<Id, std::size_t>> before;
   for (auto& s : staged) {
     for (auto& [id, bytes] : s.columns) {
@@ -529,6 +524,18 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                             label + ": declares kind '" + src.streamKind +
                                 "', but the stream's schema is kind '" + s.kind + "'",
                             src.id, "data.sources['" + src.id + "'].kind"};
+    }
+    // ENC-1698 (SPEC D5, §5 Q8): a LIVE stream needs a follow policy, and the
+    // schema is what says a stream is live. No default: refuse, naming follow.*.
+    if (s.live && !m.model().follow.declared) {
+      std::string units;
+      for (const auto* u : InstructionRegistry::global().inCategory(InstructionCategory::Follow))
+        if (!u->modifier) units += (units.empty() ? "" : ", ") + u->key();
+      return ManifestResult{ManifestStatus::MissingSection,
+                            label + ": the stream is live and the manifest has no follow "
+                                    "policy; add a `follow` node (follow.*: " +
+                                units + "). There is no default follow (SPEC D5)",
+                            src.id, "follow"};
     }
     for (const auto& f : src.streamFields) {
       if (s.laneOf(f) >= 0) continue;
