@@ -455,19 +455,28 @@ const ldoc = JSON.parse(host.getSceneDocument(false));
 const laidItems = Object.entries(ldoc.drawItems ?? {}).filter(([id]) => Number(id) >= MANIFEST_BASE).map(([, d]) => d);
 const xfIds = new Set(laidItems.map((d) => d.transformId));
 const xf = ldoc.transforms?.[String([...xfIds][0])];
-assert(laidItems.length === 2 && xfIds.size === 1 && !xfIds.has(0) && xf, `both marks carry one plot-box transform (${[...xfIds]})`);
-assert(xf && xf.sx === 1 && xf.sy === 1 && xf.tx === 0 && xf.ty === 0, `no reservation: the transform is the identity (${JSON.stringify(xf)})`);
+// ENC-1697: both marks bind the fitted scale 'yp', so they carry its FIT
+// transform — the plot-box transform composed with the fit (one per draw item).
+assert(laidItems.length === 2 && xfIds.size === 1 && !xfIds.has(0) && xf, `both marks carry one (fit-composed plot-box) transform (${[...xfIds]})`);
+const pbx = ldoc.transforms?.[String(MANIFEST_BASE + 3)];
+assert(pbx && pbx.sx === 1 && pbx.sy === 1 && pbx.tx === 0 && pbx.ty === 0, `no reservation: the plot-box transform is the identity (${JSON.stringify(pbx)})`);
+assert(xf && xf.sx === 1 && xf.tx === 0, `...so the marks' composed transform has the identity x half (${JSON.stringify(xf)})`);
 const lpane = ldoc.panes?.[String(MANIFEST_BASE + 1)];
 assert(
   lpane && lpane.region.clipXMin === -1 && lpane.region.clipXMax === 1 && lpane.region.clipYMin === -1 && lpane.region.clipYMax === 1,
   `no reservation: plot box == pane == the whole canvas (${JSON.stringify(lpane?.region)})`,
 );
-// Back to the v0 manifest: no transform left on the manifest's marks.
+// Back to the v0 manifest: no plot-box transform left (ENC-1697: the marks keep
+// only their fit transform).
 assert(host.loadManifest(JSON.stringify(candleManifest)).ok, "reload the v0 manifest");
 host.ingestColumns("ohlc", { t: cols.t, open: cols.open, high: cols.high, low: cols.low, close: cols.close });
 const vdoc = JSON.parse(host.getSceneDocument(false));
 const v0Items = Object.entries(vdoc.drawItems ?? {}).filter(([id]) => Number(id) >= MANIFEST_BASE).map(([, d]) => d);
-assert(v0Items.length === 2 && v0Items.every((d) => !d.transformId), "v0 manifest: its marks carry no transform");
+assert(
+  v0Items.length === 2 && !vdoc.transforms?.[String(MANIFEST_BASE + 3)] &&
+    v0Items.every((d) => d.transformId >= MANIFEST_BASE + 0x00800000),
+  "v0 manifest: no plot-box transform; its marks carry only the fit transform",
+);
 
 // ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert
