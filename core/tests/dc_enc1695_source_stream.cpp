@@ -249,7 +249,7 @@ void testEquivalence() {
       check(ingestColumnar(c, both).ok(), "A: columnar reference ingest");
       total += recs;
       std::string why;
-      check(sameView(s, c, why), "A: after 2 frames in one call, same view [" + why + "]");
+      { const bool same = sameView(s, c, why); check(same, "A: after 2 frames in one call, same view [" + why + "]"); }
       break;
     }
     auto r = ingest(s, frame(1, chunks[k]));
@@ -258,7 +258,8 @@ void testEquivalence() {
     check(ingestColumnar(c, chunks[k]).ok(), "A: columnar reference ingest");
     total += recs;
     std::string why;
-    check(sameView(s, c, why),
+    const bool same = sameView(s, c, why);
+    check(same,
           "A: after " + std::to_string(total) + " rows, stream view == columnar view [" + why +
               "]");
   }
@@ -279,7 +280,8 @@ void testEquivalence() {
           "A(neg): a schema with o/c swapped registers");
     for (const auto& ch : chunks) ingest(neg, frame(1, ch));
     std::string nwhy;
-    check(!sameView(neg, c, nwhy),
+    const bool same = sameView(neg, c, nwhy);
+    check(!same,
           "A(neg): swapped lanes give a different view, so the comparison can fail [" + nwhy +
               "]");
   }
@@ -288,7 +290,7 @@ void testEquivalence() {
   check(s.mb.setVisibleXWindow(4, 9).ok() && c.mb.setVisibleXWindow(4, 9).ok(),
         "A: a visible-X window applies to both");
   std::string why;
-  check(sameView(s, c, why), "A: after a window change, same view [" + why + "]");
+  { const bool same = sameView(s, c, why); check(same, "A: after a window change, same view [" + why + "]"); }
 
   // A source using a SUBSET of the stream's fields reads only those lanes.
   Host sub;
