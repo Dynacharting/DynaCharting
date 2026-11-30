@@ -369,6 +369,70 @@ int main() {
     check(fullBuildDiff(h, &why), "auto-x: == full build ");
   }
 
+  // ---------------------------------------------------------------------- (4b)
+  // ENC-1697 interaction: fit.lifetime@1 widens the fit on every new extreme,
+  // but the scale encodes against a sticky reference, so the append stays a
+  // tail and only the fit TRANSFORM moves. The drawn position (transform applied
+  // to the encoded y) must equal a fresh full build's. Past kFitMaxRatio the
+  // reference re-anchors: then the mark repacks, byte-identical to a fresh build.
+  {
+    Host h;
+    std::string why;
+    check(h.mb.load(kLifetimeY).ok() && h.mb.ingestColumns("s", rowsXYZ(0, {10, 50, 20, 40})).ok(),
+          "lifetime: load + 4 rows (fit 10..50)");
+    h.store.settle();
+    check(h.mb.ingestColumns("s", rowsXYZ(4, {30, 11, 49, 75})).ok(),
+          "lifetime: 4 rows widening the fit to 10..75 (ratio 1.6, no re-anchor)");
+    const auto* life = markOf(h, "life");
+    const dc::Id vb = life->result.geometry.vertexBufferId;
+    check(!life->repacked && h.store.touched(vb) == 4u * 8u,
+          "lifetime: the fit moved but the append is a 32B tail");
+    // Drawn y = T.sy * encoded + T.ty, for the live binding and a fresh build.
+    auto drawnMatchesFresh = [&](std::string* bad) {
+      dc::Manifest ref;
+      if (!ref.load(kLifetimeY).ok() ||
+          !ref.build(h.mb.columnSource(), dc::ManifestSceneBinding::kIdBase + 16).ok())
+        return *bad = "reference build", false;
+      const auto& rb = ref.compiledMark("life")->result.bytes;
+      const auto* lb = h.store.getCpuData(vb);
+      if (rb.size() != h.store.getCpuDataSize(vb)) return *bad = "size", false;
+      const auto lt = h.mb.manifest()->fit("sy")->transform;
+      const auto rt = ref.fit("sy")->transform;
+      for (std::size_t i = 0; i * 8 < rb.size(); ++i) {
+        float lx, ly, rx, ry;
+        std::memcpy(&lx, lb + i * 8, 4);
+        std::memcpy(&ly, lb + i * 8 + 4, 4);
+        std::memcpy(&rx, rb.data() + i * 8, 4);
+        std::memcpy(&ry, rb.data() + i * 8 + 4, 4);
+        const double dl = static_cast<double>(lt.sy) * ly + lt.ty;
+        const double dr = static_cast<double>(rt.sy) * ry + rt.ty;
+        if (lx != rx || std::fabs(dl - dr) > 1e-5) {
+          *bad = "row " + std::to_string(i) + ": drawn y " + std::to_string(dl) + " vs " +
+                 std::to_string(dr);
+          return false;
+        }
+      }
+      return true;
+    };
+    std::string bad;
+    check(drawnMatchesFresh(&bad), "lifetime: drawn positions == a fresh full build's " + bad);
+    const dc::DrawItem* di = h.scene.getDrawItem(life->result.drawItem.id);
+    check(di && di->transformId != 0 && di->transformId == h.mb.fitTransformId("sy"),
+          "lifetime: the draw item carries sy's fit transform");
+
+    h.store.settle();
+    check(h.mb.ingestColumns("s", rowsXYZ(8, {1000})).ok(),
+          "lifetime: 1 row widening the fit to 10..1000 (ratio 24.75 > kFitMaxRatio)");
+    life = markOf(h, "life");
+    check(life->repacked && h.store.touched(vb) == 9u * 8u,
+          "lifetime: the re-anchor repacks the mark (9 points)");
+    check(fullBuildDiff(h, &why), "lifetime: after the re-anchor, byte-identical to a fresh build");
+    h.store.settle();
+    check(h.mb.ingestColumns("s", rowsXYZ(9, {500})).ok() && !markOf(h, "life")->repacked &&
+              h.store.touched(vb) == 8u,
+          "lifetime: and the next append is an 8B tail again");
+  }
+
   // ---------------------------------------------------------------------- (7)
   // The control path edits the manifest's scene between ingests (review of
   // bf4deff). Each case: 100 rows, one control-path command, then two appends —
@@ -488,7 +552,8 @@ int main() {
     { "id":"s",  "columns": { "x": {"dtype":"f32"}, "y": {"dtype":"f32"} } },
     { "id":"s2", "columns": { "x": {"dtype":"f32"}, "y": {"dtype":"f32"} } } ] },
   "scales": [ { "id":"sx","type":"linear","domain":[0,1000],"range":"width" },
-              { "id":"sy","type":"linear","domain":[0,10],"range":"height" } ],
+              { "id":"sy","type":"linear","range":"height" } ],
+  "fit": [ {"type":"fit.fixed@1","scale":"sy","min":0,"max":10} ],
   "marks": [
     { "id":"p","type":"point","from":"s","pipeline":"points@1",
       "encoding":{ "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"} } },
@@ -603,11 +668,14 @@ int main() {
       if (h.mb.drawItemIds().size() != 5) return false;
       for (dc::Id id : h.mb.drawItemIds()) {
         const dc::DrawItem* d = h.scene.getDrawItem(id);
-        if (!d || d->transformId != h.mb.transformId()) return false;
+        // Every mark binds yp, which is fitted, so each carries yp's fit
+        // transform — the plot box composed with the fit (DC-L-1697 (2)).
+        if (!d || d->transformId == 0 || d->transformId != h.mb.fitTransformId("yp"))
+          return false;
       }
       return true;
     };
-    check(attached(), "layout: all 5 draw items attached to the plot-box transform");
+    check(attached(), "layout: all 5 draw items attached to yp's (plot-box-composed) fit transform");
     check(fullBuildDiff(h, &why), "layout: == full build");
 
     check(h.mb.setSurfaceSize(400, 300).ok(), "layout: resize to 400x300");
