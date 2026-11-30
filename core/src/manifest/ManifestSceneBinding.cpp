@@ -470,6 +470,23 @@ ManifestResult ManifestSceneBinding::ingestColumns(
 //    stays what it was. Shared by ingestColumns and ingestFrame (ENC-1695).
 ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged) {
   const ViewInputState viewBefore = manifest_->viewInput();  // ENC-1698
+  // ENC-1717: what each stream source held before, for its discovered extent.
+  struct LiveNote {
+    const StagedRows* s;
+    Id xBuf;
+    bool hadRows;
+    float lastX;
+  };
+  std::vector<LiveNote> live;
+  for (const auto& s : staged) {
+    const ManifestModel::Source* src = manifest_->model().source(s.sourceId);
+    const Id xb = src ? xColumnOf(*src) : 0;
+    if (!xb) continue;
+    const auto& held = columns_[xb];
+    float last = 0.0f;
+    if (held.size() >= 4) std::memcpy(&last, held.data() + held.size() - 4, 4);
+    live.push_back(LiveNote{&s, xb, held.size() >= 4, last});
+  }
   std::vector<std::pair<Id, std::size_t>> before;
   for (auto& s : staged) {
     for (auto& [id, bytes] : s.columns) {

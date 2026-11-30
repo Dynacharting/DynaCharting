@@ -314,7 +314,29 @@ class ManifestSceneBinding {
  private:
   struct Rows {
     std::size_t count{0};
+    // ENC-1717 — discovered space, for a source with an x lane (a stream).
+    bool sorted{true};   // every held row is in non-decreasing x order
+    std::vector<XInterval> extents;  // ascending, disjoint, non-touching
+    bool hasLiveEnd{false};
+    double liveEnd{0.0};  // exclusive end of the live data seen (never evicted)
   };
+
+  // ENC-1717 helpers.
+  // The x column's buffer id of a source with an x lane (0 when it has none).
+  Id xColumnOf(const ManifestModel::Source& src) const;
+  static void addExtent(std::vector<XInterval>& ext, XInterval iv);
+  // Record a live append of `n` rows whose x values are `xs` (after it is in).
+  void noteLiveAppend(Rows& rows, const float* xs, std::size_t n, bool hadRows,
+                      float lastHeldX);
+  // Replace whole columns of the given sources, tell the manifest which rows
+  // moved, and rebuild; roll every column back and repair the view on failure.
+  struct Replacement {
+    const ManifestModel::Source* src{nullptr};
+    std::vector<std::vector<std::uint8_t>> cols;  // one per source column
+    std::size_t rows{0};
+    std::size_t fromRow{0};  // first row that differs from what is held
+  };
+  ManifestResult replaceRows(std::vector<Replacement>& repl);
 
   struct MarkIds {
     Id geometry{0};
