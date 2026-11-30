@@ -235,7 +235,7 @@ int main() {
     }
 
     // 5a) a rejected load keeps the previous view
-    r = h.mb.load(R"({"version":"dc-manifest/1","data":{"sources":[{"id":"a","columns":{"x":{"dtype":"f32"}}}]},"marks":[{"id":"m","type":"bogus","from":"a"}]})");
+    r = h.mb.load(R"({"version":"dc-manifest/1","data":{"sources":[{"id":"a","columns":{"x":{"dtype":"f32"}}}]},"scales":[{"id":"sx","type":"linear","domain":[0,1],"range":"width"}],"marks":[{"id":"m","type":"bogus","from":"a"}]})");
     if (r.ok() || r.message.find("bogus") == std::string::npos)
       std::printf("    bad load -> %s\n", r.message.c_str());
     check(!r.ok() && r.message.find("bogus") != std::string::npos,

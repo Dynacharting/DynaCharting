@@ -76,6 +76,8 @@ class ManifestSceneBinding {
   // Parse + validate `jsonText` through the instruction registry, compile it
   // over empty columns (so a structurally undrawable manifest — §6.1 check 3 —
   // fails here, not on the first ingest), and replace the current view with it.
+  // Over empty columns no mark has vertices, so no draw item exists until the
+  // first ingest gives a mark rows (bindDrawItem refuses a 0-vertex geometry).
   // On failure the previous view, its data and its scene objects are untouched.
   ManifestResult load(const std::string& jsonText);
 
