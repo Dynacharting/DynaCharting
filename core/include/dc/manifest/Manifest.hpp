@@ -150,6 +150,11 @@ class Manifest {
   std::optional<Id> columnBufferId(const std::string& sourceId,
                                    const std::string& column) const;
 
+  // ENC-1693 — the parsed model, read-only: a host binding the manifest into a
+  // scene (ManifestSceneBinding) needs each source's declared columns, dtypes
+  // and whether it is a transform output.
+  const ManifestModel& model() const { return model_; }
+
   // ENC-1709 — the non-fatal findings of the last load() (ManifestValidator
   // reports the same list as Warnings).
   const std::vector<ManifestModel::Note>& notes() const { return model_.notes; }
