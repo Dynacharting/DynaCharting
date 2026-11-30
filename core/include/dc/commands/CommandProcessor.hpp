@@ -64,6 +64,11 @@ public:
   // Returns a JSON string (for logging / tests).
   std::string listResourcesJson() const;
 
+  // ENC-1693: true between beginFrame and commitFrame. Commands then mutate a
+  // PENDING scene, so a caller that edits the active Scene directly (or must not
+  // join the caller's transaction) checks this first.
+  bool inFrame() const { return inFrame_; }
+
 private:
   // Active (renderer-visible) state is owned by caller.
   Scene& activeScene_;
