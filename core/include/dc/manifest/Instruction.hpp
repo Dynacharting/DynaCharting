@@ -186,6 +186,11 @@ struct InstructionDef {
   std::string doc;      // one paragraph
   std::string example;  // a minimal, complete manifest that uses this unit
   InstructionApply apply;
+  // ENC-1697 — a MODIFIER composes with another unit of its category and never
+  // satisfies that category's requirement on its own (`fit.includeZero@1` is one:
+  // a Y scale needs a fit POLICY, and includeZero alone is not one, SPEC D5 /
+  // §5 Q8). Published in the catalogue so an author can see it without reading C++.
+  bool modifier{false};
 
   std::string key() const { return name + "@" + std::to_string(major); }
 };
@@ -219,6 +224,11 @@ struct SectionDef {
   // `in` may name a later node, and a cycle must be reported as a cycle), the
   // units record their nodes and this step resolves them together.
   std::function<ManifestResult(ManifestModel&)> finalize;
+  // ENC-1697 — run `finalize` even when the section is absent from the manifest.
+  // For a section whose ABSENCE can be the error (`fit`: a Y scale with no fit
+  // policy fails, SPEC D5), so the requirement is checked by the section itself
+  // rather than by a front-end that would have to know about it.
+  bool finalizeWhenAbsent{false};
 
   std::string path() const {
     return wrapperKey.empty() ? key : key + "." + wrapperKey;
