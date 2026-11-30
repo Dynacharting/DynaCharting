@@ -439,6 +439,19 @@ assert(JSON.stringify(lItems2) === JSON.stringify(lItems1), "ENC-1710: same mani
 assert(lGeo2?.vertexBufferId === lGeo1?.vertexBufferId && lGeo2?.vertexCount === N + 3, `ENC-1710: same candle geometry + buffer, ${N + 3} instances (got ${lGeo2?.vertexCount})`);
 assert(lBuf2?.byteLength === (N + 3) * 24, `ENC-1710: candle buffer grew to ${(N + 3) * 24}B (got ${lBuf2?.byteLength})`);
 
+// ENC-1710 review: in THIS host a control-path delete of a buffer empties its
+// render-store bytes (the ENC-1680 hook). Deleting the manifest pane, then
+// appending, must rebuild the marks with their full bytes — bf4deff left the
+// re-created candle buffer at 0 bytes here while the native test passed.
+const MANIFEST_PANE = MANIFEST_BASE + 1;
+assert(host.applyControl(JSON.stringify({ cmd: "delete", id: MANIFEST_PANE })).ok, "ENC-1710: control path deletes the manifest pane");
+assert(host.ingestColumns("ohlc", { t: [t0 + 60000 * (N + 3)], open: [100], high: [102], low: [99], close: [101] }).ok, "ENC-1710: append after the pane delete ok");
+const ldoc3 = JSON.parse(host.getSceneDocument(false));
+const lGeo3 = ldoc3.geometries[String(lCandle?.geometryId)];
+const lBuf3 = lGeo3 && ldoc3.buffers[String(lGeo3.vertexBufferId)];
+assert(ldoc3.panes?.[String(MANIFEST_PANE)] !== undefined, "ENC-1710: manifest pane re-created");
+assert(lGeo3?.vertexCount === N + 4 && lBuf3?.byteLength === (N + 4) * 24, `ENC-1710: candle rebuilt whole after the pane delete: ${N + 4} instances, ${(N + 4) * 24}B (got ${lGeo3?.vertexCount}, ${lBuf3?.byteLength}B)`);
+
 // ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert
 //    the methods exist on the surface (the browser harness validates pixels).
