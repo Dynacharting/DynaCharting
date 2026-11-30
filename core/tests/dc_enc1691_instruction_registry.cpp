@@ -333,9 +333,9 @@ int main() {
   // ENC-1709 added the 11 transform units (filter, formula, window, bin,
   // aggregate, sort, stack, sample, join, lookup, customCompute). ENC-1711 added
   // layout.pane@1; ENC-1697 the 4 fit units (visibleX, lifetime, fixed,
-  // includeZero).
-  check(reg.all().size() == 27u,
-        "C: 26 built-in units + the test unit are registered (got " +
+  // includeZero). ENC-1698 the 2 follow units (live, holdOnPan).
+  check(reg.all().size() == 29u,
+        "C: 28 built-in units + the test unit are registered (got " +
             std::to_string(reg.all().size()) + ")");
 
   // Registration refuses a duplicate key, a bad major and a unit with no apply.
