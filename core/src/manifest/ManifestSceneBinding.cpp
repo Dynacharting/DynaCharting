@@ -891,6 +891,11 @@ ManifestResult ManifestSceneBinding::refreshGuides() {
     }
     guidePaneCreated_ = true;
   }
+  if (const Layer* gl = scene_.getLayer(guideLayerId()); gl && gl->paneId != guidePaneId()) {
+    guideWarnings_.push_back("guides: their reserved layer id " + std::to_string(guideLayerId()) +
+                             " is taken by a layer of another pane; not drawn");
+    return {};
+  }
   if (!scene_.getLayer(guideLayerId()) &&
       !command(R"({"cmd":"createLayer","id":)" + std::to_string(guideLayerId()) +
                    R"(,"paneId":)" + std::to_string(guidePaneId()) + "}",
@@ -930,7 +935,7 @@ ManifestResult ManifestSceneBinding::refreshGuides() {
     h = y1 - y0;
     return true;
   };
-  const GuideContext ctx{*manifest_, manifest_->model().layout, box_, measure};
+  const GuideContext ctx{*manifest_, manifest_->model().layout, box_, measure, haveFont};
 
   const auto& guides = manifest_->model().guides;
   for (std::size_t i = 0; i < guides.size(); ++i) {

@@ -607,6 +607,10 @@ for (let i = 0; axText[0] && i + 7 < axText[0].f.length; i += 8) {
 }
 assert(labelOut === "", `axis.y@1: every tick-label glyph is inside the left gutter ${labelOut}`);
 assert(titleGlyphs === "Price".length, `axis.y@1: the title's ${titleGlyphs} glyphs sit in the top gutter`);
+// Not vacuous via the title: the TICK labels themselves are drawn, several of
+// them (the candle manifest's y range is "height" = [1, 0], the inverted case).
+const tickGlyphs = (axText[0]?.count ?? 0) - titleGlyphs;
+assert(tickGlyphs >= 4, `axis.y@1: ${tickGlyphs} tick-label glyphs drawn on an inverted ("height") range`);
 assert(host.guideWarnings() === "[]", `axis.y@1: no guide warnings (${host.guideWarnings()})`);
 
 const noAxis = await axisView(noAxisManifest);
