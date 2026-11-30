@@ -276,7 +276,9 @@ class Manifest {
   // discovered extent — is dropped and refolded from row 0 (a scan, not an
   // encode). And the change is not an append, so it does not make
   // follow.live@1 resume following.
-  void rowsChanged(Id tableId, std::size_t fromRow, bool shrank);
+  // `liveAppend`: the change IS a live append (merged by x because it was not a
+  // tail write), so follow.live@1 may resume on it as on any append.
+  void rowsChanged(Id tableId, std::size_t fromRow, bool shrank, bool liveAppend = false);
 
   // ----- accessors (post-load / post-build) ---------------------------------
 

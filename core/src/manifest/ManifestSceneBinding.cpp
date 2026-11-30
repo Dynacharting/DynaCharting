@@ -503,22 +503,39 @@ ManifestResult ManifestSceneBinding::ingestColumns(
 ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged) {
   const ViewInputState viewBefore = manifest_->viewInput();  // ENC-1698
   // ENC-1717: what each stream source held before, for its discovered extent.
+  // A stream source keeps its rows sorted by x (a region must have a place to
+  // go). An append whose rows are in order and not behind the held tail — the
+  // live case — stays a tail write (O(Δ), ENC-1710). One that is not (a region
+  // was ingested past the head, or a frame arrived late) is MERGED by x instead:
+  // the new rows go after held rows of equal x, and only the rows from the
+  // first moved one re-encode (review fix: tail-appending it broke the order).
   struct LiveNote {
     const StagedRows* s;
-    Id xBuf;
-    bool hadRows;
-    float lastX;
+    const ManifestModel::Source* src;
+    std::vector<float> xs;  // the new rows' x, in arrival order
   };
   std::vector<LiveNote> live;
+  bool merge = false;
   for (const auto& s : staged) {
     const ManifestModel::Source* src = manifest_->model().source(s.sourceId);
     const Id xb = src ? xColumnOf(*src) : 0;
     if (!xb) continue;
-    const auto& held = columns_[xb];
-    float last = 0.0f;
-    if (held.size() >= 4) std::memcpy(&last, held.data() + held.size() - 4, 4);
-    live.push_back(LiveNote{&s, xb, held.size() >= 4, last});
+    LiveNote n{&s, src, {}};
+    for (const auto& [id, bytes] : s.columns) {
+      if (id != xb) continue;
+      n.xs.resize(bytes.size() / 4);
+      if (!n.xs.empty()) std::memcpy(n.xs.data(), bytes.data(), 4 * n.xs.size());
+    }
+    auto hit = columns_.find(xb);
+    if (hit != columns_.end() && hit->second.size() >= 4 && !n.xs.empty()) {
+      float last;
+      std::memcpy(&last, hit->second.data() + hit->second.size() - 4, 4);
+      if (n.xs.front() < last) merge = true;
+    }
+    if (!std::is_sorted(n.xs.begin(), n.xs.end())) merge = true;
+    live.push_back(std::move(n));
   }
+  if (merge) return mergeAppend(staged);
   std::vector<std::pair<Id, std::size_t>> before;
   for (auto& s : staged) {
     for (auto& [id, bytes] : s.columns) {
@@ -544,15 +561,75 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
     return r;
   }
   // ENC-1717: the rows are in; extend each stream source's discovered space.
-  for (const auto& n : live) {
-    const auto& xb = n.s->columns;
-    for (const auto& [id, bytes] : xb) {
-      if (id != n.xBuf) continue;
-      std::vector<float> xs(bytes.size() / 4);
-      if (!xs.empty()) std::memcpy(xs.data(), bytes.data(), xs.size() * 4);
-      noteLiveAppend(rows_[n.s->sourceId], xs.data(), xs.size(), n.hadRows, n.lastX);
+  for (const auto& n : live) noteLiveAppend(rows_[n.s->sourceId], n.xs.data(), n.xs.size());
+  return {};
+}
+
+// ENC-1717 — an append that cannot be a tail write: every staged source's new
+// rows are merged into its held rows by x (stable; new after held on equal x),
+// in one replaceRows, so the call stays all-or-nothing. A source with no x lane
+// in the same call is appended at its tail (its fromRow is its old row count).
+ManifestResult ManifestSceneBinding::mergeAppend(std::vector<StagedRows>& staged) {
+  std::vector<Replacement> repl;
+  std::vector<std::pair<std::string, std::vector<float>>> notes;
+  for (auto& s : staged) {
+    const ManifestModel::Source* src = manifest_->model().source(s.sourceId);
+    if (!src) continue;  // unreachable: staged sources come from the manifest
+    const Id xb = xColumnOf(*src);
+    const std::size_t n = rows_[s.sourceId].count;
+    auto bytesOf = [&](Id id) -> const std::vector<std::uint8_t>* {
+      for (const auto& [cid, b] : s.columns)
+        if (cid == id) return &b;
+      return nullptr;
+    };
+    Replacement rp;
+    rp.src = src;
+    rp.rows = n + s.rows;
+    rp.cols.resize(src->columns.size());
+    // order[k] = (fromNew, index) of output row k.
+    std::vector<std::pair<bool, std::size_t>> order;
+    order.reserve(rp.rows);
+    if (!xb) {
+      for (std::size_t i = 0; i < n; ++i) order.emplace_back(false, i);
+      for (std::size_t j = 0; j < s.rows; ++j) order.emplace_back(true, j);
+      rp.fromRow = n;
+    } else {
+      std::vector<float> heldX(n), newX(s.rows);
+      if (n) std::memcpy(heldX.data(), columns_[xb].data(), 4 * n);
+      if (const auto* b = bytesOf(xb)) std::memcpy(newX.data(), b->data(), 4 * s.rows);
+      std::vector<std::size_t> idx(s.rows);
+      for (std::size_t j = 0; j < s.rows; ++j) idx[j] = j;
+      std::stable_sort(idx.begin(), idx.end(),
+                       [&](std::size_t a, std::size_t b) { return newX[a] < newX[b]; });
+      std::size_t i = 0, j = 0;
+      while (i < n || j < s.rows) {
+        if (j < s.rows && (i >= n || newX[idx[j]] < heldX[i]))
+          order.emplace_back(true, idx[j++]);
+        else
+          order.emplace_back(false, i++);
+      }
+      std::size_t from = 0;
+      while (from < n && !order[from].first) ++from;
+      rp.fromRow = from;
+      notes.emplace_back(s.sourceId, std::move(newX));
     }
+    for (std::size_t c = 0; c < src->columns.size(); ++c) {
+      const Id id = src->columns[c].bufferId;
+      const std::size_t w = dtypeWidth(src->columns[c].dtype);
+      const auto* nb = bytesOf(id);
+      const auto& held = columns_[id];
+      auto& dst = rp.cols[c];
+      dst.resize(w * order.size());
+      for (std::size_t k = 0; k < order.size(); ++k) {
+        const auto [fromNew, at] = order[k];
+        std::memcpy(dst.data() + w * k, fromNew ? nb->data() + w * at : held.data() + w * at,
+                    w);
+      }
+    }
+    repl.push_back(std::move(rp));
   }
+  if (ManifestResult r = replaceRows(repl, /*liveAppend=*/true); !r.ok()) return r;
+  for (const auto& [sid, xs] : notes) noteLiveAppend(rows_[sid], xs.data(), xs.size());
   return {};
 }
 
@@ -607,13 +684,10 @@ void ManifestSceneBinding::addExtent(std::vector<XInterval>& ext, XInterval iv) 
   ext = std::move(out);
 }
 
-void ManifestSceneBinding::noteLiveAppend(Rows& rows, const float* xs, std::size_t n,
-                                          bool hadRows, float lastHeldX) {
+void ManifestSceneBinding::noteLiveAppend(Rows& rows, const float* xs, std::size_t n) {
   if (n == 0) return;
   double lo = xs[0], hi = xs[0];
-  if (hadRows && xs[0] < lastHeldX) rows.sorted = false;
   for (std::size_t i = 0; i < n; ++i) {
-    if (i > 0 && xs[i] < xs[i - 1]) rows.sorted = false;
     lo = std::min(lo, static_cast<double>(xs[i]));
     hi = std::max(hi, static_cast<double>(xs[i]));
   }
@@ -632,7 +706,8 @@ std::vector<ManifestSceneBinding::XInterval> ManifestSceneBinding::discoveredExt
   return it == rows_.end() ? std::vector<XInterval>{} : it->second.extents;
 }
 
-ManifestResult ManifestSceneBinding::replaceRows(std::vector<Replacement>& repl) {
+ManifestResult ManifestSceneBinding::replaceRows(std::vector<Replacement>& repl,
+                                                bool liveAppend) {
   const ViewInputState viewBefore = manifest_->viewInput();
   std::vector<std::size_t> oldCount;
   for (auto& rp : repl) {
@@ -640,21 +715,33 @@ ManifestResult ManifestSceneBinding::replaceRows(std::vector<Replacement>& repl)
       columns_[rp.src->columns[c].bufferId].swap(rp.cols[c]);  // rp.cols now holds the old
     auto& rows = rows_[rp.src->id];
     oldCount.push_back(rows.count);
-    manifest_->rowsChanged(rp.src->tableId, rp.fromRow, rp.rows < rows.count);
     rows.count = rp.rows;
   }
-  ManifestResult r = rebuild();
-  if (r.ok()) return r;
-  // Put every column back. Rows [0, fromRow) were never different.
-  for (std::size_t i = 0; i < repl.size(); ++i) {
-    auto& rp = repl[i];
-    for (std::size_t c = 0; c < rp.src->columns.size(); ++c)
-      columns_[rp.src->columns[c].bufferId].swap(rp.cols[c]);
-    rows_[rp.src->id].count = oldCount[i];
-    manifest_->rowsChanged(rp.src->tableId, rp.fromRow, oldCount[i] < rp.rows);
+  auto restore = [&]() {
+    for (std::size_t i = 0; i < repl.size(); ++i) {
+      auto& rp = repl[i];
+      for (std::size_t c = 0; c < rp.src->columns.size(); ++c)
+        columns_[rp.src->columns[c].bufferId].swap(rp.cols[c]);
+      rows_[rp.src->id].count = oldCount[i];
+    }
+  };
+  // rebuild(), split: reconcile() must pass BEFORE the manifest is told the
+  // rows moved, so a refusal there leaves every scale, fit and view as it was
+  // (review fix — rowsChanged() resets them).
+  refusedBeforeWrite_ = false;
+  if (ManifestResult r = reconcile(); !r.ok()) {
+    refusedBeforeWrite_ = true;
+    restore();
+    return r;
   }
-  if (refusedBeforeWrite_) return r;  // nothing was written: the view still holds
-  recoverView(viewBefore);
+  for (std::size_t i = 0; i < repl.size(); ++i)
+    manifest_->rowsChanged(repl[i].src->tableId, repl[i].fromRow, repl[i].rows < oldCount[i],
+                           liveAppend);
+  ManifestResult r = manifest_->update(columnSource(), store_, idBase_ + 16);
+  if (r.ok()) r = sync(*manifest_);
+  if (r.ok()) return r;
+  restore();
+  recoverView(viewBefore);  // the manifest state moved: reload and repack
   return r;
 }
 
@@ -723,15 +810,8 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
                         ", outside the region [" + num(x0) + ", " + num(x1) + ")");
     }
   }
-  for (const auto* src : bound) {
-    auto it = rows_.find(src->id);
-    if (it != rows_.end() && !it->second.sorted) {
-      return refuse(ManifestStatus::BadParam,
-                    "source '" + src->id + "' holds rows that are not sorted by x (a live "
-                    "append arrived out of order), so where the region goes would be a "
-                    "guess; nothing was ingested");
-    }
-  }
+  // The held rows of every bound source are sorted by x: appendRows merges any
+  // append that is not a tail write (ENC-1717 review fix).
 
   // The region's records in x order (stable: equal x keep their arrival order).
   std::vector<std::size_t> order(m);
@@ -881,8 +961,7 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
       return out;
     }
   }
-  // Clip the discovered space to the bound; recompute sortedness (a filter
-  // keeps order, but it can drop the rows that broke it).
+  // Clip the discovered space to the bound.
   Rows& rows = rows_[sourceId];
   std::vector<XInterval> clipped;
   for (const XInterval& e : rows.extents) {
@@ -890,19 +969,6 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
     if (c.x1 > c.x0) clipped.push_back(c);
   }
   rows.extents = std::move(clipped);
-  if (!rows.sorted) {
-    auto it = columns_.find(xb);
-    const std::size_t k = it == columns_.end() ? 0 : it->second.size() / 4;
-    bool sorted = true;
-    float prev = 0.0f;
-    for (std::size_t i = 0; i < k; ++i) {
-      float x;
-      std::memcpy(&x, it->second.data() + 4 * i, 4);
-      if (i > 0 && x < prev) sorted = false;
-      prev = x;
-    }
-    rows.sorted = sorted;
-  }
   out.evictedRows = n - keep.size();
   return out;
 }
