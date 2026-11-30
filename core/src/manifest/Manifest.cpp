@@ -146,6 +146,9 @@ ManifestResult applySection(const InstructionRegistry& reg, const SectionDef& se
       return fail(ManifestStatus::MissingSection,
                   "manifest: '" + sec.key + "' must be an object");
     }
+    if (auto r = checkNoDuplicateKeys(*value, "manifest", sec.key + ".");
+        !r.ok())
+      return r;
     for (auto it = value->MemberBegin(); it != value->MemberEnd(); ++it) {
       if (sec.wrapperKey != it->name.GetString()) {
         return fail(ManifestStatus::UnknownParam,

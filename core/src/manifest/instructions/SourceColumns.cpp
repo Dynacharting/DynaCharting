@@ -33,7 +33,7 @@ ParamSpec columnSpec() {
 std::vector<ParamSpec> params() {
   return {
       ParamSpec::of("id", kParamString, "The source id marks and scales refer to.")
-          .req(),
+          .reqId(),
       ParamSpec::of("kind", kParamString,
                     "A free label describing the source (v0 manifests say "
                     "`stream`). Not interpreted."),
