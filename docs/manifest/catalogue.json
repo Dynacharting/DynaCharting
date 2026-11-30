@@ -1,11 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-<<<<<<< HEAD
-  "fingerprint": "fnv1a64:97895df1eb2a515c",
-=======
-  "fingerprint": "fnv1a64:59d4bbc58b4f353f",
->>>>>>> origin/main
+  "fingerprint": "fnv1a64:f1864144a0df3337",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [

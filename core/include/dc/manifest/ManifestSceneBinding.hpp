@@ -315,7 +315,6 @@ class ManifestSceneBinding {
   bool hasXWindow_{false};
   double xWindow0_{0.0};
   double xWindow1_{0.0};
-<<<<<<< HEAD
   // ENC-1696 — guides.
   double pixelRatio_{1.0};
   GlyphAtlas* atlas_{nullptr};
@@ -325,7 +324,6 @@ class ManifestSceneBinding {
   std::vector<Id> guideGeometries_;
   std::vector<Id> guideBuffers_;
   std::vector<std::string> guideWarnings_;
-=======
 
   // ENC-1695 — registered stream schemas, by buffer id.
   std::unordered_map<std::uint32_t, StreamSchema> schemas_;
@@ -333,7 +331,6 @@ class ManifestSceneBinding {
   std::uint64_t dropUnregBytes_{0};
   std::uint64_t dropUnboundFrames_{0};
   std::uint64_t dropUnboundBytes_{0};
->>>>>>> origin/main
 };
 
 }  // namespace dc

@@ -753,7 +753,6 @@ public:
     return toControlResult(manifest_.ingestColumns(sourceId, cols));
   }
 
-<<<<<<< HEAD
   // ENC-1696 — device px per layout px (pass window.devicePixelRatio). A
   // manifest's gutters, axis fonts and line widths are layout px, so its axes
   // keep their size on a high-DPI canvas. Default 1. { ok } or { ok:false,
@@ -781,7 +780,8 @@ public:
       out += "\"";
     }
     return out + "]";
-=======
+  }
+
   // ---- ENC-1695: streams bound by bufferId (SPEC D2, D3, D9) --------------
   // Thin marshalling over ManifestSceneBinding::registerStreamSchema /
   // ingestFrame (ctest: dc_enc1695_source_stream).
@@ -819,7 +819,6 @@ public:
     out.droppedUnregisteredFrames = static_cast<double>(manifest_.droppedUnregisteredFrames());
     out.droppedUnboundFrames = static_cast<double>(manifest_.droppedUnboundFrames());
     return out;
->>>>>>> origin/main
   }
 
 private:
@@ -973,14 +972,11 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("manifestCatalogue", &DcEngineHost::manifestCatalogue)
       .function("loadManifest", &DcEngineHost::loadManifest)
       .function("ingestColumns", &DcEngineHost::ingestColumns)
-<<<<<<< HEAD
       // ENC-1696 — manifest axes: high-DPI sizing, and what they could not draw.
       .function("setPixelRatio", &DcEngineHost::setPixelRatio)
       .function("guideWarnings", &DcEngineHost::guideWarnings)
-      .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes);
-=======
+      .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes)
       // ENC-1695 — streams bound by bufferId.
       .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
       .function("ingestFrame", &DcEngineHost::ingestFrame);
->>>>>>> origin/main
 }

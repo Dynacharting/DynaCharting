@@ -6,13 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-<<<<<<< HEAD
-- Fingerprint: `fnv1a64:97895df1eb2a515c`
-- 28 instructions in 8 sections
-=======
-- Fingerprint: `fnv1a64:59d4bbc58b4f353f`
-- 27 instructions in 7 sections
->>>>>>> origin/main
+- Fingerprint: `fnv1a64:f1864144a0df3337`
+- 29 instructions in 8 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 

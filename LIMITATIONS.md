@@ -179,16 +179,13 @@ block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build
 added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
 taking the pair to **209/261** with the gap UNCHANGED at **52**; default `ctest` 209/209 green.
 The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No Dawn build was made.
-<<<<<<< HEAD
-**Restamped** on the ENC-1696 branch (merged with `main` at `44bb322`), 2026-11-30 — ENC-1696
-added one default-build test (`dc_enc1696_axes`), taking the pair to **210/262** with the gap
-UNCHANGED at **52**; default `ctest` 210/210 green. The `DC_HAS_DAWN` block (guard at line 2119)
-still holds exactly 52 `add_test(`. No Dawn build was made.
-=======
 **Restamped** on the ENC-1695 branch (base `44bb322`), 2026-11-30 — ENC-1695 added one
 default-build test (`dc_enc1695_source_stream`), taking the pair to **210/262** with the gap
 UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
->>>>>>> origin/main
+**Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — ENC-1696
+added one default-build test (`dc_enc1696_axes`), taking the pair to **211/263** with the gap
+UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block (guard at line 2130)
+still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
@@ -2038,7 +2035,7 @@ four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
 **Restamped** on the ENC-1710 branch (merged with `main` at `316c585`), 2026-11-30 — native test
 PASS, the node block PASS, the four symbols PRESENT; the module is now **5,855,478 B**
 (+95,363 B over `main`'s 5,760,115 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
-**Restamped** on the ENC-1696 branch (merged with `main` at `44bb322`), 2026-11-30 — native test
+**Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — native test
 PASS, the node block PASS, the four symbols PRESENT; the module is now **6,073,917 B** (+218,439 B
 over `main`'s 5,855,478 for the axis units, the guide drawing, `computeNiceTicks64` and the three
 new exports, **DC-L-1696**). Limits (2)–(5) unchanged.
@@ -2103,7 +2100,7 @@ layout resolves in node and on a box with no adapter too; a manifest that reserv
 plot box until the first `render()`.
 
 **Verified at** the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — both re-checks above PASS.
-**Restamped** on the ENC-1696 branch (merged with `main` at `44bb322`), 2026-11-30 — both
+**Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — both
 re-checks above PASS unchanged (ratio 1).
 
 ---
@@ -2155,7 +2152,7 @@ first render. (5) Use a sub-day grid, or accept epoch-aligned weeks.
 
 **Ticket.** None for (1)–(6); (7) is ENC-1698 (pan) plus an unticketed `guide.grid` unit.
 
-**Verified at** the ENC-1696 branch (merged with `main` at `44bb322`), 2026-11-30 — both
+**Verified at** the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — both
 re-checks above PASS; default `ctest` 210/210.
 
 ---
@@ -2389,7 +2386,7 @@ archive members (`LayoutBox.cpp`, `instructions/LayoutPane.cpp`), both extracted
 `sha256 c3209ca4…`, 5,483,691 B (+45,723); the re-check above returned the same PRESENT/ABSENT
 split, 17,049 functions, **66 of 178** extracted, the same 16 zero-code subsystems (`core/src/layout/`
 is the unrelated legacy layout subsystem, still zero); `validate-node.mjs` PASS.
-**Restamped** on the ENC-1696 branch (merged with `main` at `44bb322`), 2026-11-30 — the axis
+**Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — the axis
 units (`AxisV1.cpp`, `AxisX.cpp`, `AxisY.cpp`) and `Guide.cpp` are new archive members and all
 are extracted: the artifact is `sha256 a27d024c…`, 6,073,917 B; **75 of 187** extracted, 18,869
 defined functions, the same 16 zero-code subsystems (`recipe/` still 20 TUs, zero: `AxisRecipe`
