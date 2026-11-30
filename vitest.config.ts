@@ -17,7 +17,7 @@ export default defineConfig({
       "apps/**/*.test.ts",
       // ENC-1277: the LIMITATIONS.md id guard. `pnpm test` is the only check in
       // this repo that needs no Dawn, no GPU and no build, so it is where a guard
-      // that must actually run belongs.
+      // that must actually run belongs. ENC-1725's wasm size budget runs here too.
       "scripts/**/*.test.ts",
     ],
     exclude: ["**/node_modules/**", "**/dist/**"],
