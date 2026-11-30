@@ -1840,7 +1840,7 @@ A manifest names a logical stream and the fields it uses. A treaty `StreamSchema
 `bufferId` to that name, and each record `[x][f0..fn-1]` is de-interleaved into the source's
 columns. Frames on an unregistered bufferId are counted and dropped. The view equals the same data
 ingested columnar (`dc_enc1695_source_stream`, and validate-node.mjs §3d on the shipped module).
-The wasm grew 5,855,478 → 6,060,103 B (+204,625). It has four limits:
+The wasm grew 5,855,478 → 6,062,962 B (+207,484). It has four limits:
 
 1. **`x` is the f32 bar ordinal as sent, not a time.** The schema's `timeBasis` is parsed and
    kept (`streamSchema(id)->baseMs/periodMs`), but nothing turns `x` into epoch-ms. So a stream
