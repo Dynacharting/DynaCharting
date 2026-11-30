@@ -432,6 +432,70 @@ int main() {
           "K: the fit transform carries the same x half");
   }
 
+  // ===== L. independent-review fixes =======================================
+  {
+    // L1: a reset after the X reference re-anchored must not leave the marks
+    // drawn against that reference: rows land where the scale's own domain
+    // puts them. (fit.fixed@1, so no y re-anchor masks it.)
+    Harness h;
+    auto r = h.mb.load(manifest(kX10, "", R"({"type":"fit.fixed@1","scale":"sy","min":0,"max":200})"));
+    h.append(50);
+    h.mb.setViewportInput(R"({"op":"zoom","factor":10,"anchor":0})");  // re-anchors to [0,1]
+    r = h.mb.setViewportInput(R"({"op":"reset"})");
+    const dc::Transform* t = h.itemTransform();
+    const auto bytes = h.bytes();
+    float e5 = 0;
+    if (bytes.size() >= 6 * 8) std::memcpy(&e5, bytes.data() + 5 * 8, 4);
+    const double shown = t ? static_cast<double>(t->params.sx) * e5 + t->params.tx : e5;
+    check(r.ok() && near(shown, 0.5, 1e-5),
+          "L1: after a re-anchoring zoom and a reset, row x=5 is shown at 0.5 on "
+          "domain [0,10] (got " + std::to_string(shown) + ")");
+
+    // L2: an append to a SMALLER source re-pins follow.live@1.
+    const std::string two = R"({"version":"dc-manifest/1","id":"t",
+"data":{"sources":[{"id":"d","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}},
+  {"id":"e","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}}]},
+"scales":[)" + kX10 + R"(,{"id":"sy","type":"linear","range":"height"}],
+"marks":[{"id":"p","type":"point","from":"d",
+  "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}},
+  {"id":"q","type":"point","from":"e",
+  "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}],
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":200}])" + kLive + "}";
+    Harness g;
+    r = g.mb.load(two);
+    check(r.ok(), "L2: two sources + follow.live@1 load [" + r.message + "]");
+    g.append(50);  // d: x 0..49
+    g.mb.ingestColumns("e", {{"x", {0, 1}}, {"y", {1, 2}}});
+    g.mb.setViewportInput(R"({"op":"pan","dx":-2})");
+    check(!g.view().following, "L2: a pan back stops following");
+    r = g.mb.ingestColumns("e", {{"x", {60}}, {"y", {3}}});
+    check(r.ok() && g.view().following && near(g.view().x1, 60) && near(g.view().x0, 50),
+          "L2: an append to the smaller source re-pins to [50, 60]");
+
+    // L3: no-op and rightward pans at the newest edge keep following.
+    g.mb.setViewportInput(R"({"op":"pan","dx":0})");
+    check(g.view().following, "L3: a pan of 0 (a click) keeps following");
+    g.mb.setViewportInput(R"({"op":"pan","dx":1})");
+    check(g.view().following && near(g.view().x1, 60),
+          "L3: a rightward pan while pinned keeps following");
+
+    // L4: liveness flows through a transform.
+    dc::InstructionRegistry reg = dc::InstructionRegistry::withBuiltins();
+    reg.add(liveSourceUnit());
+    const std::string derived = R"({"version":"dc-manifest/1","id":"live",
+"data":{"sources":[{"id":"bars","type":"testLive"}]},
+"transforms":[{"id":"pos","in":"bars","op":"filter","filter":{"expr":"y > 0"}}],
+"scales":[)" + kX10 + R"(,{"id":"sy","type":"linear","range":"height"}],
+"marks":[{"id":"p","type":"point","from":"pos",
+  "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}],
+"fit":[{"type":"fit.visibleX@1","scale":"sy"}]})";
+    dc::Manifest m;
+    r = m.load(derived, reg);
+    check(!r.ok() && has(r.message, "follow.*") && has(r.message, "'pos'"),
+          "L4: a mark drawing from a transform of a live source needs follow.* [" +
+              r.message + "]");
+  }
+
   std::printf("=== ENC-1698 Results: %d passed, %d failed ===\n", g_pass, g_fail);
   return g_fail == 0 ? 0 : 1;
 }
