@@ -340,6 +340,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   json_ = jsonText;
   columns_.clear();
   rows_.clear();
+  bucketIndex_.clear();  // ENC-1721
   hasXWindow_ = false;
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   return sync(*manifest_);
@@ -1241,6 +1242,7 @@ void ManifestSceneBinding::clear() {
   manifest_.reset();
   columns_.clear();
   rows_.clear();
+  bucketIndex_.clear();  // ENC-1721
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();
   dropUnregFrames_ = dropUnregBytes_ = dropUnboundFrames_ = dropUnboundBytes_ = 0;

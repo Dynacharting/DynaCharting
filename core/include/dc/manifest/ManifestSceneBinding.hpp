@@ -257,8 +257,29 @@ class ManifestSceneBinding {
     std::string sourceId;
     std::size_t rows{0};
     std::vector<std::pair<Id, std::vector<std::uint8_t>>> columns;
+    // ENC-1721 — latestPerBucket rewrites of rows ALREADY HELD: per column
+    // buffer id, the byte offset and the 4 new bytes, applied in order (so the
+    // last write to a cell wins).
+    struct Rewrite {
+      Id bufferId{0};
+      std::size_t offset{0};
+      std::uint8_t bytes[4]{};
+    };
+    std::vector<Rewrite> rewrites;
   };
   ManifestResult appendRows(std::vector<StagedRows>& staged);
+
+  // ENC-1721 — a latestPerBucket source's index: bucket x (f32 bits, -0 folded
+  // to +0) -> the row holding it. Built lazily from the x column, so rows that
+  // arrive by ingestColumns, and rows rolled back off, need no bookkeeping: rows
+  // [indexedRows, rowCount) are indexed on the next use, and a column shorter
+  // than indexedRows re-indexes from row 0.
+  struct BucketIndex {
+    std::size_t indexedRows{0};
+    std::unordered_map<std::uint32_t, std::size_t> rowOf;
+  };
+  BucketIndex& bucketIndex(const ManifestModel::Source& src);
+  std::unordered_map<std::string, BucketIndex> bucketIndex_;  // per source id
   ManifestResult checkStreamBinding(const Manifest& m, const StreamSchema& s) const;
 
   ManifestResult rebuild();
