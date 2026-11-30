@@ -1975,8 +1975,10 @@ discovered-and-EMPTY. What it does not do:
 1. **Nothing calls it.** There is no `discover.*` unit deciding when to request or evict, no
    `takeRegionRequests()` and no Embind export: that is ENC-1718. No transport carries a region
    either; data-backed rediscovery waits on the krn data layer's chart fill (SPEC §2.3, Nick
-   2026-11-30). The shipped wasm links the code (the live append now records extents) but a
-   browser cannot reach `ingestRegion`.
+   2026-11-30). The shipped wasm carries only the live half: the census finds `noteLiveAppend`
+   PRESENT and `ingestRegion`, `evictOutside`, `rowsChanged`, `replaceRows` ABSENT
+   (dead-stripped, ENC-984). Size: **+48,358 B** (6,428,703 → 6,477,061, measured on the merge
+   with `36ea9bd`).
 2. **The view window still clamps to the ROWS, not to the discovered intervals.** DC-L-1698 (3)'s
    clamp is `[min x, max x]` of the held rows: a gap between two held intervals can be panned
    over (it draws nothing), and discovered-and-empty space past the last row cannot. Deciding
@@ -2005,6 +2007,8 @@ discovered-and-EMPTY. What it does not do:
 cmake --build build --target dc_enc1717_discovered_space
 ./build/core/dc_enc1717_discovered_space | tail -1    # -> OK (0 failures)
 ./build/core/dc_enc1717_discovered_space | grep -c 'from byte'   # (6) tail-only re-encode: 8
+bash packages/dc-wasm/scripts/wasm-census.sh ingestRegion noteLiveAppend   # (1) ABSENT / PRESENT
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                     # 6477061 at ENC-1717
 ```
 
 **Working around it.** (2) none until ENC-1718. (4) evict the outage span and re-ingest it as a
