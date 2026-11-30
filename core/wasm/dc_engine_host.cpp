@@ -724,6 +724,19 @@ public:
     return toControlResult(manifest_.ingestColumns(sourceId, cols));
   }
 
+  // ENC-1698 — move the manifest view's X window locally (SPEC D5, D10; §5 Q5):
+  // {"op":"pan","dx":f} | {"op":"zoom","factor":k,"anchor":a} | {"op":"reset"},
+  // fractions of the current window (a drag of p px over a w px plot box is
+  // dx = -p / w). Over discovered space this rewrites transforms only — no
+  // re-encode — and the camera never leaves the client.
+  DcControlResult setViewportInput(const std::string& json) {
+    return toControlResult(manifest_.setViewportInput(json));
+  }
+
+  // ENC-1698 — the view window as JSON (copied string): {loaded, xScale,
+  // active, following, x0, x1, extent, transform:{sx,tx}}.
+  std::string viewportState() const { return manifest_.viewportJson(); }
+
 private:
   // "" when `v` is a numeric typed array (not BigInt) or an Array whose every
   // element is a JS number; otherwise why it is not.
@@ -866,5 +879,8 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       // ENC-1693 — the manifest layer.
       .function("manifestCatalogue", &DcEngineHost::manifestCatalogue)
       .function("loadManifest", &DcEngineHost::loadManifest)
-      .function("ingestColumns", &DcEngineHost::ingestColumns);
+      .function("ingestColumns", &DcEngineHost::ingestColumns)
+      // ENC-1698 — local pan / zoom / reset of the manifest view.
+      .function("setViewportInput", &DcEngineHost::setViewportInput)
+      .function("viewportState", &DcEngineHost::viewportState);
 }

@@ -2,6 +2,7 @@
 #include "dc/manifest/ManifestSceneBinding.hpp"
 
 #include "dc/commands/CommandProcessor.hpp"
+#include "dc/manifest/Instruction.hpp"
 #include "dc/render/CpuBufferStore.hpp"
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Scene.hpp"
@@ -731,6 +732,7 @@ ManifestResult ManifestSceneBinding::setViewportInput(const std::string& json) {
     return fail(ManifestStatus::BadJson,
                 "setViewportInput: expected a JSON object {op, ...}");
   }
+  if (ManifestResult r = checkNoDuplicateKeys(d, "setViewportInput"); !r.ok()) return r;
   auto op = d.FindMember("op");
   if (op == d.MemberEnd() || !op->value.IsString()) {
     return fail(ManifestStatus::MissingSection,
@@ -823,6 +825,7 @@ void ManifestSceneBinding::clear() {
   }
   transformCreated_ = false;
   regionSet_ = false;
+  viewBase_ = false;  // ENC-1698
   box_ = PlotBox{};
   if (paneCreated_) {
     command(R"({"cmd":"delete","id":)" + std::to_string(paneId()) + "}", nullptr);
