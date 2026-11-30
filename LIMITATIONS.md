@@ -1815,8 +1815,8 @@ stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5706310
 
 **Working around it.** (1) bind the baseline to a column of zeros on the same scale, or draw
 the volume in its own pane with `fit.fixed@1`/`fit.lifetime@1` + `fit.includeZero@1` and y on
-the scale. (4) keep prices whose tick matters above 2^17 in a column offset by a session
-anchor (no instruction does this yet).
+the scale. (4) for a price above 2^17 whose cent matters, ingest it offset by a session
+anchor (`price - anchor`); no instruction does this yet.
 
 **Ticket.** ENC-1698 for (2) and (6). None for (1), (3), (4), (5), (7).
 
