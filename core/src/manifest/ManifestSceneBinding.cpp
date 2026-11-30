@@ -622,10 +622,6 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
     // ENC-1710: refused by reconcile() before any scale folded or any byte was
     // written — the view is still the previous one, so leave it be (a re-load
     // and rebuild would meet the same refusal and unwire everything).
-<<<<<<< HEAD
-    if (refusedBeforeWrite_) return r;
-    recoverView(viewBefore);
-=======
     if (refusedBeforeWrite_) {
       if (prev) {
         // ENC-1721: its folds are still valid. reconcile() may have dropped a
@@ -635,21 +631,7 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
       }
       return r;
     }
-    // The scales' running domains have already folded the rejected rows, and a
-    // domain over a column restored to 0 rows is never reset (the reducer skips
-    // a null column). Re-load the same manifest so every scale starts clean,
-    // then fold the restored columns from row 0.
-    auto fresh = std::make_unique<Manifest>();
-    if (fresh->load(json_).ok()) {
-      if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
-      fresh->setViewInput(viewBefore);  // ENC-1698: keep the user's pan / zoom
-      manifest_ = std::move(fresh);
-    }
-    // The failed update may have written some marks' tails into the store;
-    // repack every mark from the restored columns (ENC-1710).
-    manifest_->resetIncremental();
-    if (!rebuild().ok()) unwireMarks();
->>>>>>> origin/main
+    recoverView(viewBefore);
     return r;
   }
   // ENC-1717: the rows are in; extend each stream source's discovered space.
@@ -705,11 +687,26 @@ ManifestResult ManifestSceneBinding::mergeAppend(std::vector<StagedRows>& staged
       rp.fromRow = from;
       notes.emplace_back(s.sourceId, std::move(newX));
     }
+    // ENC-1721: latestPerBucket rewrites address HELD rows (by their position
+    // before this call): apply them to a copy of the held bytes before the
+    // merge moves anything. A rewrite keeps its row's bucket x, so the order
+    // the merge computed from the held x still holds.
+    for (const auto& rw : s.rewrites) rp.fromRow = std::min(rp.fromRow, rw.offset / 4);
     for (std::size_t c = 0; c < src->columns.size(); ++c) {
       const Id id = src->columns[c].bufferId;
       const std::size_t w = dtypeWidth(src->columns[c].dtype);
       const auto* nb = bytesOf(id);
-      const auto& held = columns_[id];
+      std::vector<std::uint8_t> patched;
+      const std::vector<std::uint8_t>* heldp = &columns_[id];
+      for (const auto& rw : s.rewrites) {
+        if (rw.bufferId != id) continue;
+        if (heldp != &patched) {
+          patched = *heldp;
+          heldp = &patched;
+        }
+        std::memcpy(patched.data() + rw.offset, rw.bytes, 4);
+      }
+      const auto& held = *heldp;
       auto& dst = rp.cols[c];
       dst.resize(w * order.size());
       for (std::size_t k = 0; k < order.size(); ++k) {
@@ -803,6 +800,9 @@ ManifestResult ManifestSceneBinding::replaceRows(std::vector<Replacement>& repl,
   const ViewInputState viewBefore = manifest_->viewInput();
   std::vector<std::size_t> oldCount;
   for (auto& rp : repl) {
+    // ENC-1721's bucket index maps x -> ROW; the rows are about to move (or,
+    // on a failure, move back), so it is rebuilt lazily from row 0.
+    bucketIndex_.erase(rp.src->id);
     for (std::size_t c = 0; c < rp.src->columns.size(); ++c)
       columns_[rp.src->columns[c].bufferId].swap(rp.cols[c]);  // rp.cols now holds the old
     auto& rows = rows_[rp.src->id];

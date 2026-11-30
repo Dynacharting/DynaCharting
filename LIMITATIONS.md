@@ -190,13 +190,8 @@ the gap UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` bl
 added one default-build test (`dc_enc1696_axes`), taking the pair to **212/264** with the gap
 UNCHANGED at **52**; default `ctest` 212/212 green. The `DC_HAS_DAWN` block (guard at line 2141)
 still holds exactly 52 `add_test(`. No Dawn build was made.
-<<<<<<< HEAD
-**Restamped** on the ENC-1717 branch (merged with `main` at `36ea9bd`), 2026-11-30 — ENC-1717
-added one default-build test (`dc_enc1717_discovered_space`), taking the pair to **213/265** with
-=======
 **Restamped** on the ENC-1721 branch (merged with `main` at `36ea9bd`), 2026-11-30 — ENC-1721
 added one default-build test (`dc_enc1721_consume_rule`), taking the pair to **213/265** with
->>>>>>> origin/main
 the gap UNCHANGED at **52**; default `ctest` 213/213 green. No Dawn build was made.
 
 ---
