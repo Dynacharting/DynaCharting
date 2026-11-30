@@ -149,28 +149,50 @@ int main() {
   // ===== CHECK 2 — column-set + dtype inference ============================
   {
     // wrong dtype for a scale: a BAND scale over the f32 'close' column.
+    //
+    // ENC-1709: the mutation also drops `"nice":true`. scale.band@1's params
+    // schema has no `nice` (only scale.linear@1 rounds its domain), so with it
+    // the manifest is refused one step EARLIER, as an unknown param — asserted
+    // separately below, so both refusals stay covered.
     std::string m = kCandleSma;
     auto pos = m.find("{\"id\":\"yp\",\"type\":\"linear\"");
     m.replace(pos, std::string("{\"id\":\"yp\",\"type\":\"linear\"").size(),
               "{\"id\":\"yp\",\"type\":\"band\"");
+    std::string withNice = m;
+    auto np = m.find(",\"nice\":true");
+    m.erase(np, std::string(",\"nice\":true").size());
     auto r = V.validate(m);
     check(!r.valid(), "band scale over f32 invalidates");
     check(hasIssue(r, dc::ValidationCheck::ColumnSet, dc::Severity::Error,
                    "rejects field", "yp"),
           "band-on-f32 localized to scale 'yp'");
+    auto rn = V.validate(withNice);
+    check(!rn.valid() && hasIssue(rn, dc::ValidationCheck::Structure,
+                                  dc::Severity::Error, "unknown param 'nice'", "yp"),
+          "band + nice is refused naming the param scale.band@1 does not take");
   }
   {
-    // log on a possibly-≤0 field: a LOG scale over the f32 'close' column gives the
-    // §6.5-style positivity hint.
+    // log on a possibly-≤0 field.
+    //
+    // ENC-1709: until ENC-1709 the validator had its own scale vocabulary, which
+    // included `log` (and sqrt/pow/ordinal/color/...) although the engine has no
+    // log scale, and it answered this mutation with a §6.5 positivity hint. Under
+    // one vocabulary (SPEC §2.1 / D8) the registry is the source of truth for what
+    // the engine can do, so `log` is an UNKNOWN scale instruction in both front-
+    // ends, and the message lists the scales that do exist. The positivity rule
+    // belongs to a scale.log@1 unit, when the engine gets a log scale.
     std::string m = kCandleSma;
     auto pos = m.find("{\"id\":\"yp\",\"type\":\"linear\"");
     m.replace(pos, std::string("{\"id\":\"yp\",\"type\":\"linear\"").size(),
               "{\"id\":\"yp\",\"type\":\"log\"");
     auto r = V.validate(m);
     check(!r.valid(), "log scale over a possibly-<=0 field invalidates");
-    check(hasIssue(r, dc::ValidationCheck::ColumnSet, dc::Severity::Error,
-                   "strictly-positive domain", "yp"),
-          "log positivity hint localized to scale 'yp'");
+    check(hasIssue(r, dc::ValidationCheck::Structure, dc::Severity::Error,
+                   "unknown instruction 'scale.log@1'", "yp") &&
+              hasIssue(r, dc::ValidationCheck::Structure, dc::Severity::Error,
+                       "scale.linear@1", "yp"),
+          "log is an unknown scale instruction, localized to 'yp', listing the "
+          "known scales");
   }
   {
     // missing column: a channel binds field 'ghostCol' not in the source.

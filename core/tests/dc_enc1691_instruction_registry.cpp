@@ -254,9 +254,14 @@ int main() {
   expectFail("B: unknown top-level key 'axes'",
              base("", "\"point\"", "", R"("axes":[],)"),
              dc::ManifestStatus::UnknownTopLevelKey, {"'axes'"});
-  expectFail("B: unknown top-level key 'transforms' (validator-only vocabulary)",
-             base("", "\"point\"", "", R"("transforms":[],)"),
-             dc::ManifestStatus::UnknownTopLevelKey, {"'transforms'"});
+  // ENC-1709: `transforms` was validator-only vocabulary and refused here; it is
+  // a registered section now, so an empty one loads like any optional section.
+  {
+    dc::Manifest m;
+    auto r = m.load(base("", "\"point\"", "", R"("transforms":[],)"));
+    check(r.ok(), "B: an empty 'transforms' section loads (ENC-1709) [" +
+                      r.message + "]");
+  }
   expectFail("B: unknown key inside 'data'",
              R"({"id":"m","data":{"sources":[{"id":"d","columns":{"a":{"dtype":"f32"}}}],"views":[]},)"
              R"("scales":[{"id":"s","type":"linear","domain":[0,1]}],)"
@@ -325,8 +330,10 @@ int main() {
           "C: without " + k + " its own example is refused naming it [" +
               wr.message + "]");
   }
-  check(reg.all().size() == 11u,
-        "C: 10 built-in units + the test unit are registered (got " +
+  // ENC-1709 added the 11 transform units (filter, formula, window, bin,
+  // aggregate, sort, stack, sample, join, lookup, customCompute).
+  check(reg.all().size() == 22u,
+        "C: 21 built-in units + the test unit are registered (got " +
             std::to_string(reg.all().size()) + ")");
 
   // Registration refuses a duplicate key, a bad major and a unit with no apply.
@@ -347,21 +354,27 @@ int main() {
 
   // =========================================================================
   // The ContextKit few-shot anchors (the AI-authoring exemplars): the transform-
-  // free one loads; the two that need `transforms` fail NAMING it. Before
-  // ENC-1691 those two failed too, later and less clearly — their marks draw
-  // `from` a transform output, a DanglingRef — so this is no regression.
-  // `transforms` units are ENC-1709's (SPEC §2.1).
+  // free one loads; under ENC-1691 the two that need `transforms` failed naming
+  // it. ENC-1709 registered the transform units, so all three load now; the two
+  // whose marks draw `from` a transform output are refused at BUILD, naming the
+  // transform, because Manifest::build does not run transforms (DC-L-1709).
   // =========================================================================
   for (const auto& w : dc::ContextKit::workedManifests()) {
     dc::Manifest m;
     auto r = m.load(w.json);
+    check(r.ok(), "few-shot '" + w.title + "' loads [" + r.message + "]");
+    if (!r.ok()) continue;
+    dc::IngestProcessor ingest;
+    auto src = dc::makeBufferByteSource(ingest);
+    auto br = m.build(src);
     const bool usesTransforms = has(w.json, "\"transforms\"");
     if (usesTransforms) {
-      check(r.status == dc::ManifestStatus::UnknownTopLevelKey &&
-                has(r.message, "'transforms'"),
-            "few-shot '" + w.title + "' is refused naming 'transforms'");
+      check(br.status == dc::ManifestStatus::TransformNotExecuted &&
+                has(br.message, "does not execute transforms"),
+            "few-shot '" + w.title + "' is refused at build, naming the transform [" +
+                br.message + "]");
     } else {
-      check(r.ok(), "few-shot '" + w.title + "' loads [" + r.message + "]");
+      check(br.ok(), "few-shot '" + w.title + "' builds [" + br.message + "]");
     }
   }
 
