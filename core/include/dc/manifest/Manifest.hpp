@@ -130,6 +130,62 @@ struct FitState {
 inline constexpr double kFitMaxRatio = 8.0;
 
 // ---------------------------------------------------------------------------
+// ViewState — ENC-1698: the view's X window (SPEC D5, D10).
+//
+// The window is in the view X scale's data units (epoch-ms for a time scale).
+// It is IN FORCE (`active`) once the manifest declares a follow policy or a
+// viewport input (pan / zoom) has moved it; otherwise it is the X scale's own
+// domain and nothing is moved (exactly the pre-ENC-1698 view).
+//
+// D10's simple case: over DISCOVERED space the window moves a transform, not a
+// vertex byte. The marks are encoded against a sticky X REFERENCE domain
+// [ref0, ref1], and the window is the x half of a transform,
+//     shown = transform.sx * encoded + transform.tx,
+// mapping an encoded x to where an X scale with domain [x0, x1] would put it.
+// Like a fit (FitState), the reference is re-anchored to the window — one
+// re-encode — only when the window drifts past kFitMaxRatio of it.
+//
+// The window is CLAMPED to discovered space [extentLo, extentHi] (the rows
+// loaded): it never shows less data than it could. Rediscovering space past it
+// is D10's discover.* units (ENC-1718), not this.
+// ---------------------------------------------------------------------------
+struct ViewState {
+  std::string xScaleId;   // "" => no single continuous X scale: no view window
+  bool active{false};     // the window is in force (follow, or a viewport input)
+  bool following{false};  // pinned to the newest row right now
+  double x0{0.0};         // the current window (when computable)
+  double x1{0.0};
+  bool hasExtent{false};  // discovered space: the x range of the loaded rows
+  double extentLo{0.0};
+  double extentHi{0.0};
+  bool anchored{false};   // [ref0, ref1] is what the marks were encoded against
+  double ref0{0.0};
+  double ref1{0.0};
+  TransformParams transform{};  // encoded x -> shown x (the y half is identity)
+};
+
+// One viewport input (SPEC §5 Q5: setViewportInput(pan/zoom/reset)). Fractions
+// are of the CURRENT window, so a caller needs no data units: a drag of p pixels
+// over a plot box w pixels wide is a pan of dx = -p / w.
+struct ViewportInput {
+  enum class Op : std::uint8_t { Pan, Zoom, Reset };
+  Op op{Op::Reset};
+  double dx{0.0};      // Pan: shift the window by dx window-widths (+ = later x)
+  double factor{1.0};  // Zoom: the window's width is divided by factor (> 1 zooms in)
+  double anchor{0.5};  // Zoom: the window fraction in [0, 1] that stays put
+};
+
+// The part of a view that is the USER's (survives a re-load of the same manifest,
+// e.g. ManifestSceneBinding's ingest rollback).
+struct ViewInputState {
+  bool touched{false};  // a pan or zoom has set the window since load / reset
+  double x0{0.0};
+  double width{0.0};
+  bool following{false};
+  std::size_t rows{0};  // rows seen at the last build (an append is a growth)
+};
+
+// ---------------------------------------------------------------------------
 // Manifest — the parsed + driven manifest. load() parses + validates the schema
 // (§6.1 checks 1+2, plus a structural pre-check of 3); build(src) re-folds every
 // scale's auto-domain over the live byte source and runs the encode pass per mark
@@ -222,12 +278,34 @@ class Manifest {
   // Recompute every fit WITHOUT encoding: the cheap path for a view change over
   // discovered data (D10). Returns true when a fit had to re-anchor its
   // reference domain, i.e. the encoded bytes are stale and build() must run.
+  //
+  // ENC-1698: refit() also recomputes the view window (follow pin, clamp) and
+  // its transform, and returns true when the X reference no longer holds it.
   bool refit(const BufferByteSource& src);
+
+  // ----- ENC-1698: the view window (SPEC D5, D10) ---------------------------
+
+  const ViewState& view() const { return view_; }
+
+  // Apply one pan / zoom / reset to the view window. Validates and records the
+  // input only; the caller then runs refit() (or build()) to move the view. A
+  // refusal (no single X scale, no discovered space yet, a non-finite or
+  // non-positive amount) changes nothing and names why.
+  ManifestResult viewportInput(const ViewportInput& in);
+
+  ViewInputState viewInput() const { return input_; }
+  void setViewInput(const ViewInputState& s) { input_ = s; }
 
  private:
   // Run every fit policy + modifier; re-anchor where needed (returns true if any
   // reference moved). Called by build() and refit().
   bool runFits(const BufferByteSource& src);
+
+  // ENC-1698 — recompute discovered space (when `rescan`), the follow pin and
+  // the window. A no-op (inactive view) when there is no view X scale.
+  void updateView(const BufferByteSource& src, bool rescan);
+  // The x half of the transform from view_.ref to the window.
+  void updateViewTransform();
 
   // The parsed schema (control plane), filled by the instruction units.
   ManifestModel model_;
@@ -239,6 +317,10 @@ class Manifest {
   bool hasXWindow_{false};
   double xWindow0_{0.0};
   double xWindow1_{0.0};
+
+  ViewState view_;         // ENC-1698
+  ViewInputState input_;   // ENC-1698
+  std::string viewError_;  // why there is no view X scale ("" when there is one)
 };
 
 }  // namespace dc
