@@ -1,0 +1,3955 @@
+{
+  "format": "dc-manifest-catalogue/1",
+  "language": "dc-manifest/1",
+  "fingerprint": "fnv1a64:d419de9bf5a93402",
+  "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
+  "sections": [
+    {
+      "key": "data",
+      "path": "data.sources",
+      "shape": "list",
+      "category": "data",
+      "prefix": "source",
+      "typeKey": "type",
+      "defaultType": "columns",
+      "required": true,
+      "nonEmpty": true,
+      "order": 10,
+      "doc": "Data sources: each declares a table of typed columns."
+    },
+    {
+      "key": "transforms",
+      "path": "transforms",
+      "shape": "list",
+      "category": "data",
+      "prefix": "transform",
+      "typeKey": "op",
+      "required": false,
+      "nonEmpty": false,
+      "order": 15,
+      "doc": "Transforms (optional): each derives a dataset from a source or another transform; marks and scales name it like a source."
+    },
+    {
+      "key": "coords",
+      "path": "coords",
+      "shape": "single",
+      "category": "layout",
+      "prefix": "coords",
+      "typeKey": "type",
+      "defaultType": "cartesian",
+      "required": false,
+      "nonEmpty": false,
+      "order": 20,
+      "doc": "The coordinate system (optional)."
+    },
+    {
+      "key": "scales",
+      "path": "scales",
+      "shape": "list",
+      "category": "scale",
+      "prefix": "scale",
+      "typeKey": "type",
+      "required": true,
+      "nonEmpty": true,
+      "order": 30,
+      "doc": "Scales: each maps a data domain onto a range."
+    },
+    {
+      "key": "marks",
+      "path": "marks",
+      "shape": "list",
+      "category": "mark",
+      "prefix": "mark",
+      "typeKey": "type",
+      "required": true,
+      "nonEmpty": true,
+      "order": 40,
+      "doc": "Marks: each encodes a source's rows onto a pipeline."
+    }
+  ],
+  "instructions": [
+    {
+      "key": "coords.cartesian@1",
+      "name": "coords.cartesian",
+      "major": 1,
+      "category": "layout",
+      "doc": "Cartesian coordinates: x and y scales map independently onto the pane. The `coords` section is optional and this is the system a manifest without one is drawn in.",
+      "params": [],
+      "references": [],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-coords-cartesian",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "coords": {
+          "type": "cartesian"
+        },
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "mark.candle@1",
+      "name": "mark.candle",
+      "major": 1,
+      "category": "mark",
+      "doc": "One OHLC candle per row on instancedCandle@1: `x`, `yOpen`, `yHigh`, `yLow`, `yClose` (aliases open/high/low/close) and a half-width `width`. `color` may carry a `condition` whose value is the up colour, its own `value` being the down colour.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The mark id."
+        },
+        {
+          "name": "from",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The source id the mark draws from."
+        },
+        {
+          "name": "pipeline",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "doc": "Optional pin of the mark's pipeline; must be the mark's own (a line may pin `line2d@1` to opt out of `lineAA@1`)."
+        },
+        {
+          "name": "encoding",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "entry": {
+            "name": "binding",
+            "types": [
+              "object"
+            ],
+            "required": false,
+            "fields": [
+              {
+                "name": "field",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "A column of the mark's source."
+              },
+              {
+                "name": "scale",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "A scale id; omitted => identity."
+              },
+              {
+                "name": "value",
+                "types": [
+                  "string",
+                  "number"
+                ],
+                "required": false,
+                "doc": "A constant: a number for a position/size channel, a hex string for `color`."
+              },
+              {
+                "name": "condition",
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "fields": [
+                  {
+                    "name": "value",
+                    "types": [
+                      "string"
+                    ],
+                    "required": true,
+                    "doc": "Hex colour."
+                  }
+                ],
+                "doc": "`color` only: the up colour of a candle."
+              }
+            ],
+            "doc": "A channel binding: { scale?, field } | { value } ; for `color`: { value: \"#rrggbb\" } or, on a candle, { condition: { value: up }, value: down }."
+          },
+          "entryKeys": [
+            "x",
+            "y",
+            "x2",
+            "y2",
+            "yOpen",
+            "open",
+            "yHigh",
+            "high",
+            "yLow",
+            "low",
+            "yClose",
+            "close",
+            "width",
+            "size",
+            "color"
+          ],
+          "doc": "Channel -> binding. The key set is closed; an unknown key is an error."
+        }
+      ],
+      "references": [
+        {
+          "path": "from",
+          "target": "data"
+        },
+        {
+          "path": "encoding.*.scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-mark-candle",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "t": {
+                  "dtype": "f32"
+                },
+                "o": {
+                  "dtype": "f32"
+                },
+                "h": {
+                  "dtype": "f32"
+                },
+                "l": {
+                  "dtype": "f32"
+                },
+                "c": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "yp",
+            "type": "linear",
+            "domainFrom": {
+              "data": "d",
+              "fields": [
+                "l",
+                "h"
+              ]
+            },
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "k",
+            "type": "candle",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "t"
+              },
+              "yOpen": {
+                "scale": "yp",
+                "field": "o"
+              },
+              "yHigh": {
+                "scale": "yp",
+                "field": "h"
+              },
+              "yLow": {
+                "scale": "yp",
+                "field": "l"
+              },
+              "yClose": {
+                "scale": "yp",
+                "field": "c"
+              },
+              "width": {
+                "value": 0.4
+              },
+              "color": {
+                "condition": {
+                  "value": "#26a69a"
+                },
+                "value": "#ef5350"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "mark.line@1",
+      "name": "mark.line",
+      "major": 1,
+      "category": "mark",
+      "doc": "A polyline through the source's rows in order. Draws on lineAA@1 by default (ENC-993); pin `pipeline: \"line2d@1\"` to opt out. Needs `x` and `y`; `color` sets a constant colour. Stroke width is not a manifest channel.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The mark id."
+        },
+        {
+          "name": "from",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The source id the mark draws from."
+        },
+        {
+          "name": "pipeline",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "doc": "Optional pin of the mark's pipeline; must be the mark's own (a line may pin `line2d@1` to opt out of `lineAA@1`)."
+        },
+        {
+          "name": "encoding",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "entry": {
+            "name": "binding",
+            "types": [
+              "object"
+            ],
+            "required": false,
+            "fields": [
+              {
+                "name": "field",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "A column of the mark's source."
+              },
+              {
+                "name": "scale",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "A scale id; omitted => identity."
+              },
+              {
+                "name": "value",
+                "types": [
+                  "string",
+                  "number"
+                ],
+                "required": false,
+                "doc": "A constant: a number for a position/size channel, a hex string for `color`."
+              },
+              {
+                "name": "condition",
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "fields": [
+                  {
+                    "name": "value",
+                    "types": [
+                      "string"
+                    ],
+                    "required": true,
+                    "doc": "Hex colour."
+                  }
+                ],
+                "doc": "`color` only: the up colour of a candle."
+              }
+            ],
+            "doc": "A channel binding: { scale?, field } | { value } ; for `color`: { value: \"#rrggbb\" } or, on a candle, { condition: { value: up }, value: down }."
+          },
+          "entryKeys": [
+            "x",
+            "y",
+            "x2",
+            "y2",
+            "yOpen",
+            "open",
+            "yHigh",
+            "high",
+            "yLow",
+            "low",
+            "yClose",
+            "close",
+            "width",
+            "size",
+            "color"
+          ],
+          "doc": "Channel -> binding. The key set is closed; an unknown key is an error."
+        }
+      ],
+      "references": [
+        {
+          "path": "from",
+          "target": "data"
+        },
+        {
+          "path": "encoding.*.scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-mark-line",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domainFrom": {
+              "data": "d",
+              "field": "y"
+            },
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "l",
+            "type": "line",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "scale": "s",
+                "field": "y"
+              },
+              "color": {
+                "value": "#ffb300"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "mark.point@1",
+      "name": "mark.point",
+      "major": 1,
+      "category": "mark",
+      "doc": "One point per row on the points@1 pipeline. Needs `x` and `y`; `size` (alias `width`) sets the point size and `color` a constant colour.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The mark id."
+        },
+        {
+          "name": "from",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The source id the mark draws from."
+        },
+        {
+          "name": "pipeline",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "doc": "Optional pin of the mark's pipeline; must be the mark's own (a line may pin `line2d@1` to opt out of `lineAA@1`)."
+        },
+        {
+          "name": "encoding",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "entry": {
+            "name": "binding",
+            "types": [
+              "object"
+            ],
+            "required": false,
+            "fields": [
+              {
+                "name": "field",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "A column of the mark's source."
+              },
+              {
+                "name": "scale",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "A scale id; omitted => identity."
+              },
+              {
+                "name": "value",
+                "types": [
+                  "string",
+                  "number"
+                ],
+                "required": false,
+                "doc": "A constant: a number for a position/size channel, a hex string for `color`."
+              },
+              {
+                "name": "condition",
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "fields": [
+                  {
+                    "name": "value",
+                    "types": [
+                      "string"
+                    ],
+                    "required": true,
+                    "doc": "Hex colour."
+                  }
+                ],
+                "doc": "`color` only: the up colour of a candle."
+              }
+            ],
+            "doc": "A channel binding: { scale?, field } | { value } ; for `color`: { value: \"#rrggbb\" } or, on a candle, { condition: { value: up }, value: down }."
+          },
+          "entryKeys": [
+            "x",
+            "y",
+            "x2",
+            "y2",
+            "yOpen",
+            "open",
+            "yHigh",
+            "high",
+            "yLow",
+            "low",
+            "yClose",
+            "close",
+            "width",
+            "size",
+            "color"
+          ],
+          "doc": "Channel -> binding. The key set is closed; an unknown key is an error."
+        }
+      ],
+      "references": [
+        {
+          "path": "from",
+          "target": "data"
+        },
+        {
+          "path": "encoding.*.scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-mark-point",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "s",
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              },
+              "color": {
+                "value": "#42a5f5"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "mark.rect@1",
+      "name": "mark.rect",
+      "major": 1,
+      "category": "mark",
+      "doc": "One instanced rectangle per row on instancedRect@1, spanning `x`..`x2` by `y`..`y2`. All four position channels are required.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The mark id."
+        },
+        {
+          "name": "from",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The source id the mark draws from."
+        },
+        {
+          "name": "pipeline",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "doc": "Optional pin of the mark's pipeline; must be the mark's own (a line may pin `line2d@1` to opt out of `lineAA@1`)."
+        },
+        {
+          "name": "encoding",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "entry": {
+            "name": "binding",
+            "types": [
+              "object"
+            ],
+            "required": false,
+            "fields": [
+              {
+                "name": "field",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "A column of the mark's source."
+              },
+              {
+                "name": "scale",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "A scale id; omitted => identity."
+              },
+              {
+                "name": "value",
+                "types": [
+                  "string",
+                  "number"
+                ],
+                "required": false,
+                "doc": "A constant: a number for a position/size channel, a hex string for `color`."
+              },
+              {
+                "name": "condition",
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "fields": [
+                  {
+                    "name": "value",
+                    "types": [
+                      "string"
+                    ],
+                    "required": true,
+                    "doc": "Hex colour."
+                  }
+                ],
+                "doc": "`color` only: the up colour of a candle."
+              }
+            ],
+            "doc": "A channel binding: { scale?, field } | { value } ; for `color`: { value: \"#rrggbb\" } or, on a candle, { condition: { value: up }, value: down }."
+          },
+          "entryKeys": [
+            "x",
+            "y",
+            "x2",
+            "y2",
+            "yOpen",
+            "open",
+            "yHigh",
+            "high",
+            "yLow",
+            "low",
+            "yClose",
+            "close",
+            "width",
+            "size",
+            "color"
+          ],
+          "doc": "Channel -> binding. The key set is closed; an unknown key is an error."
+        }
+      ],
+      "references": [
+        {
+          "path": "from",
+          "target": "data"
+        },
+        {
+          "path": "encoding.*.scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-mark-rect",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x0": {
+                  "dtype": "f32"
+                },
+                "x1": {
+                  "dtype": "f32"
+                },
+                "y0": {
+                  "dtype": "f32"
+                },
+                "y1": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "r",
+            "type": "rect",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x0"
+              },
+              "x2": {
+                "field": "x1"
+              },
+              "y": {
+                "field": "y0"
+              },
+              "y2": {
+                "field": "y1"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "scale.band@1",
+      "name": "scale.band",
+      "major": 1,
+      "category": "scale",
+      "doc": "An ordinal band scale over a `cat` column: each category gets an equal band of the range, in arrival order of its dictionary code.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The scale id channels refer to."
+        },
+        {
+          "name": "range",
+          "types": [
+            "string",
+            "array"
+          ],
+          "required": false,
+          "allowed": [
+            "width",
+            "height"
+          ],
+          "items": {
+            "name": "r",
+            "types": [
+              "number"
+            ],
+            "required": false,
+            "doc": ""
+          },
+          "doc": "`width` => [0,1]; `height` => [1,0] (screen y grows down); or an explicit [r0, r1] pair."
+        },
+        {
+          "name": "domain",
+          "types": [
+            "array"
+          ],
+          "required": false,
+          "items": {
+            "name": "d",
+            "types": [
+              "number"
+            ],
+            "required": false,
+            "doc": ""
+          },
+          "doc": "A literal [lo, hi] domain. Exclusive with `domainFrom`."
+        },
+        {
+          "name": "domainFrom",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "data",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The source id."
+            },
+            {
+              "name": "field",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "One column."
+            },
+            {
+              "name": "fields",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "f",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "Columns; this scale binds the first."
+            }
+          ],
+          "doc": "Auto-domain from a source's column(s), folded each build. Exclusive with `domain`."
+        }
+      ],
+      "references": [
+        {
+          "path": "domainFrom.data",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-scale-band",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "k": {
+                  "dtype": "cat"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "band",
+            "domainFrom": {
+              "data": "d",
+              "field": "k"
+            },
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "k"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "scale.linear@1",
+      "name": "scale.linear",
+      "major": 1,
+      "category": "scale",
+      "doc": "A continuous linear scale over numeric (f32/i32) columns. Its domain is either a literal [lo, hi] or the running union of one or more columns (`domainFrom`), re-folded in O(new rows) on every build; `nice` rounds that domain outward to tick-friendly bounds.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The scale id channels refer to."
+        },
+        {
+          "name": "range",
+          "types": [
+            "string",
+            "array"
+          ],
+          "required": false,
+          "allowed": [
+            "width",
+            "height"
+          ],
+          "items": {
+            "name": "r",
+            "types": [
+              "number"
+            ],
+            "required": false,
+            "doc": ""
+          },
+          "doc": "`width` => [0,1]; `height` => [1,0] (screen y grows down); or an explicit [r0, r1] pair."
+        },
+        {
+          "name": "domain",
+          "types": [
+            "array"
+          ],
+          "required": false,
+          "items": {
+            "name": "d",
+            "types": [
+              "number"
+            ],
+            "required": false,
+            "doc": ""
+          },
+          "doc": "A literal [lo, hi] domain. Exclusive with `domainFrom`."
+        },
+        {
+          "name": "domainFrom",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "data",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The source id."
+            },
+            {
+              "name": "field",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "One column."
+            },
+            {
+              "name": "fields",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "f",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "Several columns; the domain is their union."
+            }
+          ],
+          "doc": "Auto-domain from a source's column(s), folded each build. Exclusive with `domain`."
+        },
+        {
+          "name": "nice",
+          "types": [
+            "bool"
+          ],
+          "required": false,
+          "doc": "Round the auto-domain outward to nice bounds."
+        }
+      ],
+      "references": [
+        {
+          "path": "domainFrom.data",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-scale-linear",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sy",
+            "type": "linear",
+            "domainFrom": {
+              "data": "d",
+              "fields": [
+                "y"
+              ]
+            },
+            "range": "height",
+            "nice": true
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "scale.point@1",
+      "name": "scale.point",
+      "major": 1,
+      "category": "scale",
+      "doc": "An ordinal point scale over a `cat` column: each category maps to one evenly spaced point of the range (a band scale with zero bandwidth).",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The scale id channels refer to."
+        },
+        {
+          "name": "range",
+          "types": [
+            "string",
+            "array"
+          ],
+          "required": false,
+          "allowed": [
+            "width",
+            "height"
+          ],
+          "items": {
+            "name": "r",
+            "types": [
+              "number"
+            ],
+            "required": false,
+            "doc": ""
+          },
+          "doc": "`width` => [0,1]; `height` => [1,0] (screen y grows down); or an explicit [r0, r1] pair."
+        },
+        {
+          "name": "domain",
+          "types": [
+            "array"
+          ],
+          "required": false,
+          "items": {
+            "name": "d",
+            "types": [
+              "number"
+            ],
+            "required": false,
+            "doc": ""
+          },
+          "doc": "A literal [lo, hi] domain. Exclusive with `domainFrom`."
+        },
+        {
+          "name": "domainFrom",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "data",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The source id."
+            },
+            {
+              "name": "field",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "One column."
+            },
+            {
+              "name": "fields",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "f",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "Columns; this scale binds the first."
+            }
+          ],
+          "doc": "Auto-domain from a source's column(s), folded each build. Exclusive with `domain`."
+        }
+      ],
+      "references": [
+        {
+          "path": "domainFrom.data",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-scale-point",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "k": {
+                  "dtype": "cat"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "point",
+            "domainFrom": {
+              "data": "d",
+              "field": "k"
+            },
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "k"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "scale.time@1",
+      "name": "scale.time",
+      "major": 1,
+      "category": "scale",
+      "doc": "A time scale over an i64 epoch-ms `timestamp` column. Domain maths runs in f64 against a CPU-held base epoch, so positions never pass through an overflowing f32 epoch-ms. Binds the first `domainFrom` field.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The scale id channels refer to."
+        },
+        {
+          "name": "range",
+          "types": [
+            "string",
+            "array"
+          ],
+          "required": false,
+          "allowed": [
+            "width",
+            "height"
+          ],
+          "items": {
+            "name": "r",
+            "types": [
+              "number"
+            ],
+            "required": false,
+            "doc": ""
+          },
+          "doc": "`width` => [0,1]; `height` => [1,0] (screen y grows down); or an explicit [r0, r1] pair."
+        },
+        {
+          "name": "domain",
+          "types": [
+            "array"
+          ],
+          "required": false,
+          "items": {
+            "name": "d",
+            "types": [
+              "number"
+            ],
+            "required": false,
+            "doc": ""
+          },
+          "doc": "A literal [lo, hi] domain. Exclusive with `domainFrom`."
+        },
+        {
+          "name": "domainFrom",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "data",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The source id."
+            },
+            {
+              "name": "field",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "One column."
+            },
+            {
+              "name": "fields",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "f",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "Columns; this scale binds the first."
+            }
+          ],
+          "doc": "Auto-domain from a source's column(s), folded each build. Exclusive with `domain`."
+        }
+      ],
+      "references": [
+        {
+          "path": "domainFrom.data",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-scale-time",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "t": {
+                  "dtype": "timestamp"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "xt",
+            "type": "time",
+            "domainFrom": {
+              "data": "d",
+              "field": "t"
+            },
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "l",
+            "type": "line",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "xt",
+                "field": "t"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "source.columns@1",
+      "name": "source.columns",
+      "major": 1,
+      "category": "data",
+      "doc": "A data source declared as a table of typed columns (the v0 source). Each column is backed by its own buffer; the ingest feed appends that column's bytes to it. The source's id is what marks (`from`) and scales (`domainFrom.data`) refer to.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The source id marks and scales refer to."
+        },
+        {
+          "name": "kind",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "doc": "A free label describing the source (v0 manifests say `stream`). Not interpreted."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "rowKey",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "The column rows are keyed by; must be declared."
+            },
+            {
+              "name": "columns",
+              "types": [
+                "object"
+              ],
+              "required": true,
+              "entry": {
+                "name": "column",
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "fields": [
+                  {
+                    "name": "dtype",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "allowed": [
+                      "f32",
+                      "i32",
+                      "cat",
+                      "timestamp",
+                      "list"
+                    ],
+                    "doc": "Column dtype. Optional; f32 when omitted."
+                  },
+                  {
+                    "name": "from",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "doc": "Where the column is pivoted from, e.g. `rowKey` or `field:close`. Documentation for the ingest side; the engine does not interpret it."
+                  },
+                  {
+                    "name": "role",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "doc": "A free label (e.g. `time`). Not interpreted."
+                  }
+                ],
+                "doc": "One typed column: { dtype, from?, role? }."
+              },
+              "doc": "Column name -> column."
+            }
+          ],
+          "doc": "The §6.2 stream block: { rowKey?, columns }."
+        },
+        {
+          "name": "columns",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "entry": {
+            "name": "column",
+            "types": [
+              "object"
+            ],
+            "required": false,
+            "fields": [
+              {
+                "name": "dtype",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "allowed": [
+                  "f32",
+                  "i32",
+                  "cat",
+                  "timestamp",
+                  "list"
+                ],
+                "doc": "Column dtype. Optional; f32 when omitted."
+              },
+              {
+                "name": "from",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "Where the column is pivoted from, e.g. `rowKey` or `field:close`. Documentation for the ingest side; the engine does not interpret it."
+              },
+              {
+                "name": "role",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": "A free label (e.g. `time`). Not interpreted."
+              }
+            ],
+            "doc": "One typed column: { dtype, from?, role? }."
+          },
+          "doc": "Column name -> column (the flat form; use this or `stream.columns`, not both)."
+        }
+      ],
+      "references": [],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-source-columns",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "type": "columns",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.aggregate@1",
+      "name": "transform.aggregate",
+      "major": 1,
+      "category": "data",
+      "doc": "Groups the input by `groupBy` and reduces each group to one row: the group keys plus one column per measure in `ops`.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "aggregate",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "groupBy",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "g",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "The grouping columns."
+            },
+            {
+              "name": "ops",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "measure",
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "fields": [
+                  {
+                    "name": "agg",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "allowed": [
+                      "count",
+                      "sum",
+                      "mean",
+                      "min",
+                      "max",
+                      "median",
+                      "p50",
+                      "first",
+                      "last"
+                    ],
+                    "doc": "The reducer; count when omitted. first/last are typed as min/max."
+                  },
+                  {
+                    "name": "field",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "doc": "The input column."
+                  },
+                  {
+                    "name": "as",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "doc": "The output column."
+                  }
+                ],
+                "doc": "{ agg?, field?, as? }."
+              },
+              "doc": "The measures, one output column each."
+            }
+          ],
+          "doc": "{ groupBy?, ops? }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-aggregate",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "k": {
+                  "dtype": "cat"
+                },
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "g",
+            "in": "d",
+            "op": "aggregate",
+            "aggregate": {
+              "groupBy": [
+                "k"
+              ],
+              "ops": [
+                {
+                  "field": "y",
+                  "agg": "sum",
+                  "as": "total"
+                }
+              ]
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.bin@1",
+      "name": "transform.bin",
+      "major": 1,
+      "category": "data",
+      "doc": "Adds one column, `as`, holding the bucket each row's `field` falls in (fixed `step`, or at most `maxbins` nice buckets).",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "bin",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "field",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The input column."
+            },
+            {
+              "name": "as",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The bucket column name."
+            },
+            {
+              "name": "step",
+              "types": [
+                "number"
+              ],
+              "required": false,
+              "doc": "A fixed bucket width."
+            },
+            {
+              "name": "maxbins",
+              "types": [
+                "number"
+              ],
+              "required": false,
+              "integer": true,
+              "min": 1,
+              "max": 1000000,
+              "doc": "At most this many nice buckets (10 when neither `step` nor `maxbins` is given)."
+            }
+          ],
+          "doc": "{ field, as, step? | maxbins? }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-bin",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "b",
+            "in": "d",
+            "op": "bin",
+            "bin": {
+              "field": "x",
+              "maxbins": 5,
+              "as": "bucket"
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.customCompute@1",
+      "name": "transform.customCompute",
+      "major": 1,
+      "category": "data",
+      "doc": "A sandboxed WGSL compute kernel (§5.3). Its output columns are its declared output bindings; a kernel over any sandbox limit (workgroup size, bindings, output caps, ...) is refused at load, never partly run.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "customCompute",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "wgsl",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The kernel source; must carry a static @workgroup_size."
+            },
+            {
+              "name": "entryPoint",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "main when omitted."
+            },
+            {
+              "name": "sharedBytes",
+              "types": [
+                "number"
+              ],
+              "required": false,
+              "integer": true,
+              "min": 0,
+              "max": 4294967295,
+              "doc": "Workgroup memory bytes."
+            },
+            {
+              "name": "inputs",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "input",
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "fields": [
+                  {
+                    "name": "binding",
+                    "types": [
+                      "number"
+                    ],
+                    "required": false,
+                    "integer": true,
+                    "min": 0,
+                    "max": 4294967295,
+                    "doc": "The WGSL @binding index."
+                  },
+                  {
+                    "name": "name",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "doc": "The kernel's name for it (the column when omitted)."
+                  },
+                  {
+                    "name": "column",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "doc": "The input column it reads."
+                  },
+                  {
+                    "name": "dtype",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "allowed": [
+                      "f32",
+                      "f16",
+                      "i32",
+                      "u32"
+                    ],
+                    "doc": "f32 when omitted."
+                  }
+                ],
+                "doc": "One input binding."
+              },
+              "doc": "Input bindings."
+            },
+            {
+              "name": "outputs",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "output",
+                "types": [
+                  "object"
+                ],
+                "required": false,
+                "fields": [
+                  {
+                    "name": "binding",
+                    "types": [
+                      "number"
+                    ],
+                    "required": false,
+                    "integer": true,
+                    "min": 0,
+                    "max": 4294967295,
+                    "doc": "The WGSL @binding index."
+                  },
+                  {
+                    "name": "name",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "doc": "The output column name."
+                  },
+                  {
+                    "name": "column",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "doc": "Alias of `name`."
+                  },
+                  {
+                    "name": "dtype",
+                    "types": [
+                      "string"
+                    ],
+                    "required": false,
+                    "allowed": [
+                      "f32",
+                      "f16",
+                      "i32",
+                      "u32"
+                    ],
+                    "doc": "f32 when omitted."
+                  },
+                  {
+                    "name": "cap",
+                    "types": [
+                      "number"
+                    ],
+                    "required": false,
+                    "integer": true,
+                    "min": 0,
+                    "max": 4294967295,
+                    "doc": "The element cap of the output."
+                  },
+                  {
+                    "name": "capElements",
+                    "types": [
+                      "number"
+                    ],
+                    "required": false,
+                    "integer": true,
+                    "min": 0,
+                    "max": 4294967295,
+                    "doc": "Alias of `cap`."
+                  },
+                  {
+                    "name": "length",
+                    "types": [
+                      "number"
+                    ],
+                    "required": false,
+                    "integer": true,
+                    "min": 0,
+                    "max": 4294967295,
+                    "doc": "Alias of `cap`."
+                  },
+                  {
+                    "name": "variableCardinality",
+                    "types": [
+                      "bool"
+                    ],
+                    "required": false,
+                    "doc": "The kernel writes fewer than `cap` rows."
+                  }
+                ],
+                "doc": "One output binding."
+              },
+              "doc": "Output bindings; they are the output columns."
+            },
+            {
+              "name": "dispatch",
+              "types": [
+                "object"
+              ],
+              "required": false,
+              "fields": [
+                {
+                  "name": "x",
+                  "types": [
+                    "number"
+                  ],
+                  "required": false,
+                  "integer": true,
+                  "min": 0,
+                  "max": 4294967295,
+                  "doc": "x workgroups."
+                },
+                {
+                  "name": "y",
+                  "types": [
+                    "number"
+                  ],
+                  "required": false,
+                  "integer": true,
+                  "min": 0,
+                  "max": 4294967295,
+                  "doc": "y workgroups."
+                },
+                {
+                  "name": "z",
+                  "types": [
+                    "number"
+                  ],
+                  "required": false,
+                  "integer": true,
+                  "min": 0,
+                  "max": 4294967295,
+                  "doc": "z workgroups."
+                }
+              ],
+              "doc": "{ x, y, z } workgroups."
+            },
+            {
+              "name": "recomputePolicy",
+              "types": [
+                "object"
+              ],
+              "required": false,
+              "fields": [
+                {
+                  "name": "onHop",
+                  "types": [
+                    "number"
+                  ],
+                  "required": false,
+                  "integer": true,
+                  "min": 0,
+                  "max": 4294967295,
+                  "doc": "Recompute every N rows instead of every frame."
+                }
+              ],
+              "doc": "{ onHop }."
+            }
+          ],
+          "doc": "{ wgsl, entryPoint?, sharedBytes?, inputs?, outputs?, dispatch?, recomputePolicy? } (§5.3)."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-customCompute",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "k",
+            "in": "d",
+            "op": "customCompute",
+            "customCompute": {
+              "wgsl": "@group(0) @binding(0) var<storage, read> y : array<f32>;\n@group(0) @binding(1) var<storage, read_write> m : array<f32>;\n@compute @workgroup_size(64) fn main() { m[0] = y[0]; }\n",
+              "inputs": [
+                {
+                  "binding": 0,
+                  "column": "y",
+                  "dtype": "f32"
+                }
+              ],
+              "outputs": [
+                {
+                  "binding": 1,
+                  "name": "m",
+                  "dtype": "f32",
+                  "cap": 4096
+                }
+              ],
+              "dispatch": {
+                "x": 64,
+                "y": 1,
+                "z": 1
+              }
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.filter@1",
+      "name": "transform.filter",
+      "major": 1,
+      "category": "data",
+      "doc": "Keeps the rows of its input for which a predicate expression over the input's columns holds. The output has the input's columns.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "filter",
+          "types": [
+            "string",
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "expr",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "The predicate expression."
+            },
+            {
+              "name": "predicate",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "Alias of `expr`."
+            }
+          ],
+          "doc": "The predicate: a bare expression string, or { expr } / { predicate }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-filter",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "pos",
+            "in": "d",
+            "op": "filter",
+            "filter": {
+              "expr": "y > 0"
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.formula@1",
+      "name": "transform.formula",
+      "major": 1,
+      "category": "data",
+      "doc": "Adds one column, `as`, computed per row by an expression over the input's columns. The output is the input's columns plus `as`.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "formula",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "expr",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "An expression over the input's columns."
+            },
+            {
+              "name": "as",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The output column name."
+            }
+          ],
+          "doc": "{ expr, as }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-formula",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "dbl",
+            "in": "d",
+            "op": "formula",
+            "formula": {
+              "expr": "y*2",
+              "as": "y2"
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.join@1",
+      "name": "transform.join",
+      "major": 1,
+      "category": "data",
+      "doc": "Looks rows of a second dataset (`from`) up by key: each input row whose `on` column matches the right dataset's `key` gets the right row's `fields`, prefixed by `as`. The output is the input's columns plus the looked-up ones.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "join",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "from",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The right (lookup) dataset: a source or a transform."
+            },
+            {
+              "name": "key",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The right dataset's key column."
+            },
+            {
+              "name": "on",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "The left key column."
+            },
+            {
+              "name": "as",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "The prefix of the looked-up columns (the left key when omitted)."
+            },
+            {
+              "name": "fields",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "f",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "The right columns to bring over."
+            }
+          ],
+          "doc": "{ from, key, on?, as?, fields? }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        },
+        {
+          "path": "join.from",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-join",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "k": {
+                  "dtype": "cat"
+                },
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            },
+            {
+              "id": "meta",
+              "columns": {
+                "k": {
+                  "dtype": "cat"
+                },
+                "w": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "j",
+            "in": "d",
+            "op": "join",
+            "join": {
+              "from": "meta",
+              "key": "k",
+              "on": "k",
+              "fields": [
+                "w"
+              ]
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.lookup@1",
+      "name": "transform.lookup",
+      "major": 1,
+      "category": "data",
+      "doc": "Looks rows of a second dataset (`from`) up by key: each input row whose `on` column matches the right dataset's `key` gets the right row's `fields`, prefixed by `as`. The output is the input's columns plus the looked-up ones. (`lookup` is the same node as `join`.)",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "lookup",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "from",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The right (lookup) dataset: a source or a transform."
+            },
+            {
+              "name": "key",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The right dataset's key column."
+            },
+            {
+              "name": "on",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "The left key column."
+            },
+            {
+              "name": "as",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "The prefix of the looked-up columns (the left key when omitted)."
+            },
+            {
+              "name": "fields",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "items": {
+                "name": "f",
+                "types": [
+                  "string"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "The right columns to bring over."
+            }
+          ],
+          "doc": "{ from, key, on?, as?, fields? }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        },
+        {
+          "path": "lookup.from",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-lookup",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "k": {
+                  "dtype": "cat"
+                },
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            },
+            {
+              "id": "meta",
+              "columns": {
+                "k": {
+                  "dtype": "cat"
+                },
+                "w": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "j",
+            "in": "d",
+            "op": "lookup",
+            "lookup": {
+              "from": "meta",
+              "key": "k",
+              "on": "k",
+              "fields": [
+                "w"
+              ]
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.sample@1",
+      "name": "transform.sample",
+      "major": 1,
+      "category": "data",
+      "doc": "Downsamples an (x, y) series to at most `budget` rows while preserving its visual shape. The output has the input's columns.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "sample",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "x",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The x column."
+            },
+            {
+              "name": "y",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The y column."
+            },
+            {
+              "name": "budget",
+              "types": [
+                "number"
+              ],
+              "required": false,
+              "integer": true,
+              "min": 1,
+              "max": 4294967295,
+              "doc": "At most this many output rows (1000 when omitted)."
+            }
+          ],
+          "doc": "{ x, y, budget? }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-sample",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "ds",
+            "in": "d",
+            "op": "sample",
+            "sample": {
+              "x": "x",
+              "y": "y",
+              "budget": 500
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.sort@1",
+      "name": "transform.sort",
+      "major": 1,
+      "category": "data",
+      "doc": "Reorders the input's rows by a key column, or — with `as` — keeps the order and adds the rows' rank as a column. A global recompute: every row can move on every update.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "sort",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "field",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "The sort key column."
+            },
+            {
+              "name": "key",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "Alias of `field`."
+            },
+            {
+              "name": "order",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "ascending",
+                "descending"
+              ],
+              "doc": "ascending when omitted."
+            },
+            {
+              "name": "as",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "When given, add this rank column instead of reordering the rows."
+            }
+          ],
+          "doc": "{ field | key, order?, as? }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-sort",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "ranked",
+            "in": "d",
+            "op": "sort",
+            "sort": {
+              "field": "y",
+              "as": "rank"
+            },
+            "stream": {
+              "class": "globalRecompute",
+              "cadence": "perFrame"
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.stack@1",
+      "name": "transform.stack",
+      "major": 1,
+      "category": "data",
+      "doc": "Stacks `value` per series (`groupBy`), adding each row's lower and upper stacked bounds as columns (zero, normalize or wiggle baseline).",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "stack",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "value",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The value column."
+            },
+            {
+              "name": "groupBy",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "doc": "The series column."
+            },
+            {
+              "name": "offset",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "zero",
+                "normalize",
+                "wiggle"
+              ],
+              "doc": "zero when omitted."
+            }
+          ],
+          "doc": "{ value, groupBy?, offset? }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-stack",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "k": {
+                  "dtype": "cat"
+                },
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "st",
+            "in": "d",
+            "op": "stack",
+            "stack": {
+              "value": "y",
+              "groupBy": "k"
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "key": "transform.window@1",
+      "name": "transform.window",
+      "major": 1,
+      "category": "data",
+      "doc": "Adds one column, `as`, aggregating `field` over a trailing window of rows (mean = SMA, ema, sum, min, max). The output is the input's columns plus `as`.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The transform id; its output is a dataset marks (`from`) and scales (`domainFrom.data`) name like a source. Shares one namespace with the data sources."
+        },
+        {
+          "name": "in",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The input dataset: a data source or another transform, in any order (a cycle is an error)."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "object"
+          ],
+          "required": false,
+          "fields": [
+            {
+              "name": "class",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "incremental",
+                "windowed",
+                "globalRecompute",
+                "global",
+                "baseline"
+              ],
+              "doc": "The streaming class."
+            },
+            {
+              "name": "cadence",
+              "types": [
+                "string",
+                "object"
+              ],
+              "required": false,
+              "entry": {
+                "name": "n",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "doc": ""
+              },
+              "doc": "`perFrame`, `onHop`, ... or a cadence descriptor object of numbers (e.g. { debounceMs: 100 })."
+            }
+          ],
+          "doc": "The streaming class + cadence (§6.1 #4). A class-3 node (globalRecompute / global / baseline) whose cadence is not `perFrame` downgrades every mark drawing from it (a warning)."
+        },
+        {
+          "name": "window",
+          "types": [
+            "object"
+          ],
+          "required": true,
+          "fields": [
+            {
+              "name": "field",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The input column."
+            },
+            {
+              "name": "as",
+              "types": [
+                "string"
+              ],
+              "required": true,
+              "nonEmpty": true,
+              "doc": "The output column name."
+            },
+            {
+              "name": "agg",
+              "types": [
+                "string"
+              ],
+              "required": false,
+              "allowed": [
+                "mean",
+                "sum",
+                "min",
+                "max",
+                "ema"
+              ],
+              "doc": "The aggregate; mean when omitted."
+            },
+            {
+              "name": "frame",
+              "types": [
+                "array"
+              ],
+              "required": false,
+              "size": 2,
+              "items": {
+                "name": "f",
+                "types": [
+                  "number"
+                ],
+                "required": false,
+                "integer": true,
+                "min": -1000000,
+                "max": 0,
+                "doc": ""
+              },
+              "doc": "[-N, 0]: the window is the current row and the N before it (length N+1)."
+            },
+            {
+              "name": "window",
+              "types": [
+                "number"
+              ],
+              "required": false,
+              "integer": true,
+              "min": 1,
+              "max": 1000000,
+              "doc": "The window length in rows."
+            },
+            {
+              "name": "period",
+              "types": [
+                "number"
+              ],
+              "required": false,
+              "integer": true,
+              "min": 1,
+              "max": 1000000,
+              "doc": "Alias of `window`."
+            }
+          ],
+          "doc": "{ field, as, agg?, frame? | window? | period? }."
+        }
+      ],
+      "references": [
+        {
+          "path": "in",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-transform-window",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "transforms": [
+          {
+            "id": "sma",
+            "in": "d",
+            "op": "window",
+            "window": {
+              "field": "y",
+              "frame": [
+                -19,
+                0
+              ],
+              "agg": "mean",
+              "as": "sma20"
+            }
+          }
+        ],
+        "scales": [
+          {
+            "id": "s",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": "width"
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "field": "x"
+              },
+              "y": {
+                "field": "y"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

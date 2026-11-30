@@ -655,6 +655,34 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1709_validator_parity PRIVATE dc)
   add_test(NAME dc_enc1709_validator_parity COMMAND dc_enc1709_validator_parity)
 
+  # ENC-1692 — the GENERATED instruction catalogue (manifest-view-plan SPEC §2.1,
+  # D8). dc_manifest_catalogue writes docs/manifest/catalogue.{json,md} from the
+  # registry (run it via scripts/gen-manifest-catalogue.sh); dc_enc1692_catalogue
+  # is the drift test: the committed files must equal what the registry emits, and
+  # every committed example must pass Manifest::load AND ManifestValidator.
+  add_executable(dc_manifest_catalogue
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/manifest_catalogue.cpp"
+  )
+  target_link_libraries(dc_manifest_catalogue PRIVATE dc)
+  add_executable(dc_enc1692_catalogue
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1692_catalogue.cpp"
+  )
+  target_link_libraries(dc_enc1692_catalogue PRIVATE dc)
+  target_compile_definitions(dc_enc1692_catalogue PRIVATE
+    DC_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/..")
+  add_test(NAME dc_enc1692_catalogue COMMAND dc_enc1692_catalogue)
+  # The two NEGATIVE CONTROLS: the drift check run against a registry with one
+  # unit's doc / one param's schema changed. They pass only when the binary prints
+  # the drift line for catalogue.json (the exit code is not what is asserted).
+  add_test(NAME dc_enc1692_negctl_mutate_doc
+           COMMAND dc_enc1692_catalogue --negctl-mutate-doc)
+  set_tests_properties(dc_enc1692_negctl_mutate_doc PROPERTIES
+    PASS_REGULAR_EXPRESSION "DRIFT DETECTED: catalogue.json differs")
+  add_test(NAME dc_enc1692_negctl_mutate_schema
+           COMMAND dc_enc1692_catalogue --negctl-mutate-schema)
+  set_tests_properties(dc_enc1692_negctl_mutate_schema PROPERTIES
+    PASS_REGULAR_EXPRESSION "DRIFT DETECTED: catalogue.json differs")
+
   # ENC-620a (Epic ENC-620) — Manifest LOAD-TIME VALIDATOR: the four §6.1 anti-
   # nonsense checks run WITHOUT data (ref resolution; column-set + dtype inference
   # via each transform's inferSchema; channel↔scale↔dtype↔pipeline/format matrix;
