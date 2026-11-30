@@ -640,18 +640,39 @@ for (const h of [streamHost, colHost, vHost]) {
   h.dispose?.();
   h.delete?.();
 }
+
+// ---------------------------------------------------------------------------
 // 3e. follow.live@1 / follow.holdOnPan@1 + setViewportInput — ENC-1698
 //     (manifest-view-plan SPEC D5, D10, §5 Q8). The ticket's acceptance, run
-//     against the shipped module: with follow.live@1 an appended bucket moves
+//     against the shipped module: a live-stream manifest without follow.* fails
+//     naming follow.* (the schema says the stream is live, whichever of schema
+//     and manifest arrives second); with follow.live@1 an appended bucket moves
 //     the X window; with follow.holdOnPan@1 a pan freezes it and appends do not
-//     move it until reset; a pan does not re-encode (vertex-buffer bytes
-//     unchanged). The fourth item (a live-stream manifest without follow.*
-//     fails naming follow.*) needs a LIVE source, which only a stream schema
-//     makes (source.stream@1 / registerStreamSchema, ENC-1695); the browser
-//     module has no live source yet, so it is asserted natively
-//     (dc_enc1698_follow_viewport, section B) — LIMITATIONS.md DC-L-1698.
+//     move it until reset; a pan does not re-encode (render-store vertex bytes
+//     and their version unchanged).
 // ---------------------------------------------------------------------------
 console.log("\n[manifest] follow.* + setViewportInput (ENC-1698)");
+{
+  const noFollow = barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] });
+  delete noFollow.follow;
+  const h1 = new Module.DcEngineHost();
+  assert(h1.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, "live schema registers first");
+  const l1 = h1.loadManifest(JSON.stringify(noFollow));
+  assert(
+    !l1.ok && /follow\.\*/.test(l1.error) && /follow\.live@1/.test(l1.error) && /follow\.holdOnPan@1/.test(l1.error),
+    `a live-stream manifest without follow.* fails naming follow.* (${l1.error})`,
+  );
+  const h2 = new Module.DcEngineHost();
+  assert(h2.loadManifest(JSON.stringify(noFollow)).ok, "the same manifest loads while no schema says the stream is live");
+  const r2 = h2.registerStreamSchema(JSON.stringify(ohlcBarsSchema));
+  assert(!r2.ok && /follow\.\*/.test(r2.error), `...and the live schema arriving second is refused naming follow.* (${r2.error})`);
+  const r3 = h2.registerStreamSchema(JSON.stringify({ ...ohlcBarsSchema, live: false }));
+  assert(r3.ok, "a non-live schema for it registers (follow.* is required only when live)");
+  for (const h of [h1, h2]) {
+    h.dispose?.();
+    h.delete?.();
+  }
+}
 for (const m of ["setViewportInput", "viewportState", "getRenderBufferBytes", "renderBufferVersion"]) {
   assert(typeof host[m] === "function", `${m}() present`);
 }
