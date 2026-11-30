@@ -58,7 +58,7 @@ std::string manifestWith(const std::string& layoutJson, const std::string& guide
   if (!layoutJson.empty()) m += R"("layout":)" + layoutJson + ",";
   m += R"("scales":[
     {"id":"x","type":"linear","domainFrom":{"data":"s","field":"t"},"range":[-1,1]},
-    {"id":"y","type":"linear","domainFrom":{"data":"s","fields":["v","l","h"]},"range":[-1,1]},
+    {"id":"y","type":"linear","domainFrom":{"data":"s","field":"v"},"range":[-1,1]},
     {"id":"xc","type":"linear","domainFrom":{"data":"s","field":"t"},"range":[-0.9,0.9]},
     {"id":"yc","type":"linear","domainFrom":{"data":"s","fields":["l","h"]},"range":[-0.9,0.9]}],
   "marks":[

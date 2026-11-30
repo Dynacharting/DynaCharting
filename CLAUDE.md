@@ -172,7 +172,7 @@ source change.
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
 LIMITATIONS.md DC-L-1112).** The browser surface is **29 methods** on the single
 Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp`, and the module
-behind it holds **64 of `libdc.a`'s 176 translation units** (ENC-1693; it was 16
+behind it holds **66 of `libdc.a`'s 178 translation units** (ENC-1711; 64 of 176 at ENC-1693, 16
 of 148 at ENC-1112). Sixteen `core/src/` subsystems that hold archive members
 still contribute **zero** functions — `recipe/` (20 TUs), `interaction/` (13),
 `viewport/` (8), `session/`, `export/`, `layout/`, `anim/` and nine more. So the

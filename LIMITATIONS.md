@@ -1890,7 +1890,7 @@ None yet.
 
 ---
 
-## DC-L-1112 — The browser wasm contains 64 of the core's 176 translation units, and 16 whole subsystems are not in it at all 🔴
+## DC-L-1112 — The browser wasm contains 66 of the core's 178 translation units, and 16 whole subsystems are not in it at all 🔴
 
 > **Restamped by ENC-1693 (2026-11-30): the manifest layer is now IN the module.**
 > `manifestCatalogue` / `loadManifest` / `ingestColumns` (29 methods now, the 26 below plus those
@@ -2018,7 +2018,7 @@ bash packages/dc-wasm/scripts/wasm-census.sh \
      dc::EncodePass dc::markSpecOf Recipe dc::LinearScale dc::TableStore \
      dc::serializeScene dc::serializeChartState dc::DChartFileIO \
      dc::serializeSceneDocument dc::sceneToDocument
-#  -> since ENC-1693: 176 total, 64 extracted; 16 zero-code subsystems; EncodePass, markSpecOf,
+#  -> since ENC-1711: 178 total, 66 extracted (ENC-1693: 176, 64); 16 zero-code subsystems; EncodePass, markSpecOf,
 #     LinearScale, TableStore, serializeSceneDocument, sceneToDocument PRESENT; Recipe,
 #     serializeScene, serializeChartState, DChartFileIO ABSENT; exit 1 (an ABSENT answer, not a failure)
 #  (at d66e500, ENC-1112: 148 total, 16 extracted; 22 zero-code subsystems; first eight ABSENT)
@@ -2076,6 +2076,11 @@ census 8,935 functions, 16 of 175 extracted). After ENC-1693 the committed artif
 `sha256 0c0f073b…`, 5,437,968 B; the census gate printed `ok probe module == committed artifact`;
 the re-check above returned exactly the PRESENT/ABSENT split it now states, 16,972 functions,
 64 of 176 extracted; `validate-node.mjs` PASS.
+**Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — `layout.pane@1` added two
+archive members (`LayoutBox.cpp`, `instructions/LayoutPane.cpp`), both extracted: the artifact is
+`sha256 8eec47ff…`, 5,481,949 B (+43,981); the re-check above returned the same PRESENT/ABSENT
+split, 17,048 functions, **66 of 178** extracted, the same 16 zero-code subsystems (`core/src/layout/`
+is the unrelated legacy layout subsystem, still zero); `validate-node.mjs` PASS.
 **Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact
 with a buffer-delete hook in `DcEngineHost` (2,986,694 → 3,034,126 bytes; a `std::function`, its lambda and
 the in-frame snapshot/rollback): `wasm-census.sh` still reports **148 total, 16 extracted**, the probe relink equals the new

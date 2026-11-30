@@ -2,8 +2,17 @@
 #include "dc/manifest/LayoutBox.hpp"
 
 #include <cmath>
+#include <cstdio>
 
 namespace dc {
+
+namespace {
+std::string fmt(double v) {
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%g", v);
+  return buf;
+}
+}  // namespace
 
 const char* toString(GutterSide s) {
   switch (s) {
@@ -64,13 +73,17 @@ PlotBox computePlotBox(const LayoutPane& layout, int surfaceW, int surfaceH) {
   b.plot.yMax = b.pane.yMax - top * cy;  // y up: the top gutter lowers yMax
   b.plot.yMin = b.pane.yMin + bottom * cy;
 
-  if (!(b.plot.xMax > b.plot.xMin) || !(b.plot.yMax > b.plot.yMin)) {
+  // At least one whole surface pixel each way: a positive but sub-pixel plot box
+  // rounds to an empty scissor, which would draw nothing with no refusal.
+  const double plotWpx = (b.plot.xMax - b.plot.xMin) * surfaceW / 2.0;
+  const double plotHpx = (b.plot.yMax - b.plot.yMin) * surfaceH / 2.0;
+  if (!(plotWpx >= 1.0) || !(plotHpx >= 1.0)) {
     const double paneW = (b.pane.xMax - b.pane.xMin) * surfaceW / 2.0;
     const double paneH = (b.pane.yMax - b.pane.yMin) * surfaceH / 2.0;
-    b.reason = "the gutters (left " + std::to_string(left) + "px + right " +
-               std::to_string(right) + "px, top " + std::to_string(top) +
-               "px + bottom " + std::to_string(bottom) + "px) leave no plot area in a " +
-               std::to_string(paneW) + "x" + std::to_string(paneH) + "px pane";
+    b.reason = "the gutters (left " + fmt(left) + "px + right " + fmt(right) +
+               "px, top " + fmt(top) + "px + bottom " + fmt(bottom) +
+               "px) leave less than one pixel of plot area in a " + fmt(paneW) + "x" +
+               fmt(paneH) + "px pane";
     b.plot = b.pane;
     return b;
   }
