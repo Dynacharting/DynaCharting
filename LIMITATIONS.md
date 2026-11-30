@@ -1993,20 +1993,21 @@ a sticky X reference, as a fit does). What it does not do:
 **Re-check.**
 ```bash
 cmake --build build --target dc_enc1698_follow_viewport
-./build/core/dc_enc1698_follow_viewport | tail -1            # -> 63 passed, 0 failed
+./build/core/dc_enc1698_follow_viewport | tail -1            # -> 69 passed, 0 failed
 ./build/core/dc_enc1698_follow_viewport | grep 'DC-L-1698'   # (2): both refusals
-node packages/dc-wasm/scripts/validate-node.mjs | grep -A30 'ENC-1698' | grep -c PASS   # -> 28
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm         # 5943427 at ENC-1698
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A40 'ENC-1698' | grep -c PASS   # -> 37
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm         # 6153617 at ENC-1698
 ```
 
-**Working around it.** (1) none needed until a live stream exists; ENC-1695's acceptance should
-carry the browser half. (2) one X scale per pane: split marks on another X scale into their own
-manifest. (5) declare the X domain a bar wider than the window you want.
+**Working around it.** (1) register a stream's schema before validating a manifest that draws
+it, or give every manifest that draws a `source.stream@1` a follow policy. (2) one X scale per
+pane: split marks on another X scale into their own manifest. (5) declare the X domain a bar
+wider than the window you want.
 
-**Ticket.** ENC-1695 for (1); ENC-1717/ENC-1718 for (3). None for (2), (4), (5), (6), (7).
+**Ticket.** ENC-1717/ENC-1718 for (3). None for (1), (2), (4), (5), (6), (7).
 
-**Verified at** the ENC-1698 branch merged with `44bb322` (ENC-1710), 2026-11-30 — the re-check
-above: 63/63, the Node section PASS, 5,943,427 B.
+**Verified at** the ENC-1698 branch merged with `95b6213` (ENC-1695), 2026-11-30 — the re-check
+above: 69/69, the Node section PASS, 6,153,617 B.
 
 ---
 
