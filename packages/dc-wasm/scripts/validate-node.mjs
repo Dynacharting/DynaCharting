@@ -491,7 +491,7 @@ assert(
 //     (dc_enc1698_follow_viewport, section B) — LIMITATIONS.md DC-L-1698.
 // ---------------------------------------------------------------------------
 console.log("\n[manifest] follow.* + setViewportInput (ENC-1698)");
-for (const m of ["setViewportInput", "viewportState"]) {
+for (const m of ["setViewportInput", "viewportState", "getRenderBufferBytes", "renderBufferVersion"]) {
   assert(typeof host[m] === "function", `${m}() present`);
 }
 assert(
@@ -519,12 +519,16 @@ const bars = (from, n) => {
   return c;
 };
 const view = () => JSON.parse(host.viewportState());
-const candleBytes = () => {
+// The candle mark's compiled vertex buffer, read from the RENDER store (what
+// the renderer draws), with its content version.
+const candleBuffer = () => {
   const d = JSON.parse(host.getSceneDocument(false));
   const item = Object.entries(d.drawItems ?? {}).find(([id, x]) => Number(id) >= MANIFEST_BASE && x.pipeline === "instancedCandle@1")?.[1];
   const geo = item && d.geometries[String(item.geometryId)];
-  return geo ? readBuffer(geo.vertexBufferId) : new Uint8Array(0);
+  if (!geo) return { bytes: new Uint8Array(0), version: -1 };
+  return { bytes: Uint8Array.from(host.getRenderBufferBytes(geo.vertexBufferId)), version: host.renderBufferVersion(geo.vertexBufferId) };
 };
+const candleBytes = () => candleBuffer().bytes;
 
 // follow.live@1: appending a bucket moves the X window.
 assert(host.loadManifest(JSON.stringify(followManifest("follow.live@1"))).ok, "load follow.live@1");
@@ -537,16 +541,22 @@ vs = view();
 assert(vs.x1 === liveX1 + MIN && vs.x0 === t0 + 11 * MIN, `live: appending a bucket moves the X window by one bucket (x1 ${liveX1} -> ${vs.x1})`);
 
 // A pan does not re-encode: buffer bytes unchanged, the transform moves.
-const beforePan = candleBytes();
+const beforePanBuf = candleBuffer();
+const beforePan = beforePanBuf.bytes;
 const txBefore = JSON.parse(host.getSceneDocument(false)).transforms?.[String(MANIFEST_BASE + 0x00800000)]?.tx;
 const pan = host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.5 }));
 vs = view();
 assert(pan.ok && !vs.following && vs.x0 === t0 + 6 * MIN, `a pan moves the window to ${vs.x0}..${vs.x1} and stops following${pan.ok ? "" : ` — ${pan.error}`}`);
-const afterPan = candleBytes();
-assert(beforePan.length > 0 && bytesEqual(beforePan, afterPan), `a pan does not re-encode (candle buffer bytes unchanged, ${afterPan.length} B)`);
+const afterPanBuf = candleBuffer();
+const afterPan = afterPanBuf.bytes;
+assert(
+  beforePan.length > 0 && bytesEqual(beforePan, afterPan) && afterPanBuf.version === beforePanBuf.version,
+  `a pan does not re-encode (candle buffer bytes unchanged, ${afterPan.length} B; version ${beforePanBuf.version} -> ${afterPanBuf.version})`,
+);
 const txAfter = JSON.parse(host.getSceneDocument(false)).transforms?.[String(MANIFEST_BASE + 0x00800000)]?.tx;
 assert(txBefore !== undefined && txAfter !== txBefore, `...the fit transform's x offset moved (${txBefore} -> ${txAfter})`);
 assert(host.ingestColumns("ohlc", bars(22, 1)).ok && view().following && view().x1 === t0 + 22 * MIN, "live: the next append re-pins to the newest bar");
+assert(candleBuffer().version !== afterPanBuf.version, "(instrument) an append DOES re-encode: the render-buffer version moves");
 
 // follow.holdOnPan@1: a pan freezes the window; appends do not move it until reset.
 assert(host.loadManifest(JSON.stringify(followManifest("follow.holdOnPan@1"))).ok, "load follow.holdOnPan@1");
