@@ -140,6 +140,14 @@ struct ManifestModel {
     std::string stream;
     std::vector<std::string> streamFields;  // manifest order, excluding x
     std::string streamKind;  // when non-empty, the schema's `kind` must equal it
+    // ENC-1721 (SPEC D13) — how repeated records for one bucket are consumed.
+    // Declared on every source.stream@1 (no default, D5 style); None for any
+    // other source.
+    //   Append          — every record is a new row (ENC-1695's behaviour).
+    //   LatestPerBucket — a record whose x (the bucket ordinal) equals a held
+    //                     row's x REWRITES that row in place; last write wins.
+    enum class Consume { None, Append, LatestPerBucket };
+    Consume consume{Consume::None};
   };
 
   // ENC-1709 — one transform node, recorded by its unit's apply and resolved by the

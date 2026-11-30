@@ -580,7 +580,7 @@ for (const m of ["registerStreamSchema", "ingestFrame"]) {
 }
 const regd = streamHost.registerStreamSchema(JSON.stringify(ohlcBarsSchema));
 assert(regd.ok, `registerStreamSchema(treaty ohlc-bars golden) ok${regd.ok ? "" : ` — ${regd.error}`}`);
-const sLoad = streamHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] })));
+const sLoad = streamHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", consume: "append", stream: "bars", fields: ["o", "h", "l", "c"] })));
 assert(sLoad.ok, `loadManifest(source.stream@1 + mark.candle@1 + fit) ok${sLoad.ok ? "" : ` — ${sLoad.error}`}`);
 assert(
   colHost.loadManifest(JSON.stringify(barsView({ id: "bars", columns: { x: {}, o: {}, h: {}, l: {}, c: {} } }))).ok,
@@ -634,11 +634,74 @@ const notU8 = streamHost.ingestFrame([1, 2, 3]);
 assert(!notU8.ok && /Uint8Array/.test(notU8.error), `a non-Uint8Array frame is refused (${notU8.error})`);
 const vHost = new Module.DcEngineHost();
 assert(vHost.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, "schema registers on a third host");
-const vLoad = vHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c", "v"] })));
+const vLoad = vHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", consume: "append", stream: "bars", fields: ["o", "h", "l", "c", "v"] })));
 assert(!vLoad.ok && /'v'/.test(vLoad.error), `a manifest using field 'v' the schema lacks fails naming it (${vLoad.error})`);
 for (const h of [streamHost, colHost, vHost]) {
   h.dispose?.();
   h.delete?.();
+}
+
+// ---------------------------------------------------------------------------
+// 3d'. source.stream@1 `consume` — ENC-1721 (SPEC D13). The ticket's
+//      acceptance on the shipped module: 4 records for one bucket render ONE
+//      bar under latestPerBucket (and 4 under append), the drawn bar holds the
+//      last record's values (its candle6 bytes equal a host that only ever saw
+//      the final record, encoded against the same domain), and a stream source
+//      without `consume` fails naming it (no default).
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] source.stream@1 consume rule (ENC-1721)");
+{
+  const updates = (x) => [
+    [x, 90, 250, 89, 91], [x, 95, 96, 10, 95.5], [x, 98, 140, 97, 99], barRows[x],
+  ].map((r) => r.map(Math.fround));
+  const drawn = (h) => manifestView(h)[0];
+  const hosts = [];
+  const mk = (consume) => {
+    const h = new Module.DcEngineHost();
+    hosts.push(h);
+    assert(h.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, `schema registers (${consume})`);
+    const l = h.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", consume, stream: "bars", fields: ["o", "h", "l", "c"] })));
+    assert(l.ok, `loadManifest(consume: "${consume}") ok${l.ok ? "" : ` — ${l.error}`}`);
+    return h;
+  };
+  const latest = mk("latestPerBucket");
+  const ref = mk("latestPerBucket");
+  const app = mk("append");
+  for (const h of [latest, ref, app]) assert(h.ingestFrame(barFrame(1, barRows.slice(0, 11))).ok, "11 seed buckets ingest");
+  for (const u of updates(11)) {
+    assert(latest.ingestFrame(barFrame(1, [u])).ok, "latestPerBucket: an update record for bucket 11 ingests");
+    assert(app.ingestFrame(barFrame(1, [u])).ok, "append: an update record for bucket 11 ingests");
+  }
+  assert(ref.ingestFrame(barFrame(1, [barRows[11]])).ok, "reference: only the final record for bucket 11");
+  assert(drawn(latest)?.g.vertexCount === 12, `latestPerBucket draws 12 candles, one for bucket 11 (got ${drawn(latest)?.g.vertexCount})`);
+  assert(drawn(app)?.g.vertexCount === 15, `append draws 15 candles, all 4 records of bucket 11 (got ${drawn(app)?.g.vertexCount})`);
+  const shownOf = (v) => {
+    const f = new Float32Array(Uint8Array.from(v.bytes).buffer);
+    const t = v.t ?? { sx: 1, sy: 1, tx: 0, ty: 0 };
+    const out = [];
+    for (let i = 0; i < f.length; i += 6) {
+      out.push(t.sx * f[i] + t.tx);
+      for (let k = 1; k <= 4; k++) out.push(t.sy * f[i + k] + t.ty);
+    }
+    return out;
+  };
+  const a = shownOf(drawn(latest)), b = shownOf(drawn(ref));
+  const maxDiff = a.length === b.length ? Math.max(...a.map((v, i) => Math.abs(v - b[i]))) : Infinity;
+  assert(maxDiff < 1e-4, `latestPerBucket's shown bars === a host that saw only the final record (max |Δ| ${maxDiff}); the mixed records' 250 high left no trace in the fit`);
+  const noConsume = new Module.DcEngineHost();
+  hosts.push(noConsume);
+  const nc = noConsume.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] })));
+  assert(!nc.ok && /consume/.test(nc.error), `a stream source without consume fails naming it (${nc.error})`);
+  const streamUnit = JSON.parse(liveCatalogue).instructions.find((u) => u.key === "source.stream@1");
+  const consumeParam = streamUnit?.params?.find?.((p) => p.name === "consume");
+  assert(
+    consumeParam?.required === true && /latestPerBucket/.test(JSON.stringify(consumeParam)) && /append/.test(JSON.stringify(consumeParam)),
+    `the shipped catalogue documents source.stream@1's required consume param (${JSON.stringify(consumeParam)?.slice(0, 120)})`,
+  );
+  for (const h of hosts) {
+    h.dispose?.();
+    h.delete?.();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -653,7 +716,7 @@ for (const h of [streamHost, colHost, vHost]) {
 // ---------------------------------------------------------------------------
 console.log("\n[manifest] follow.* + setViewportInput (ENC-1698)");
 {
-  const noFollow = barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] });
+  const noFollow = barsView({ id: "bars", type: "stream", consume: "append", stream: "bars", fields: ["o", "h", "l", "c"] });
   delete noFollow.follow;
   const h1 = new Module.DcEngineHost();
   assert(h1.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, "live schema registers first");

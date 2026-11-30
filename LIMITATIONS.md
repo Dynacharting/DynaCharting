@@ -186,6 +186,9 @@ UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
 added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **211/263** with
 the gap UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block holds exactly
 52 `add_test(` (block at `2127-2777`). No Dawn build was made.
+**Restamped** on the ENC-1721 branch (base `c127091`), 2026-11-30 — ENC-1721 added one
+default-build test (`dc_enc1721_consume_rule`), taking the pair to **212/264** with the gap
+UNCHANGED at **52**; default `ctest` 212/212 green. No Dawn build was made.
 
 ---
 
@@ -1850,13 +1853,19 @@ The wasm grew 5,855,478 → 6,062,962 B (+207,484). It has four limits:
    kept (`streamSchema(id)->baseMs/periodMs`), but nothing turns `x` into epoch-ms. So a stream
    source's `x` column is `f32`, and a `scale.time@1` cannot bind it; use `scale.linear@1` over
    the ordinal. Applying the basis is for whichever ticket needs a time axis (ENC-1696).
-2. **Every record is appended.** A krn `Pack` tree can emit up to four records per bucket
+2. ~~**Every record is appended.** A krn `Pack` tree can emit up to four records per bucket
    (SPEC D13), and each one becomes its own row, so a bucket can draw more than once. Op 2
    (`updateRange`) is refused by name. The consume rule (`latestPerBucket` / `append`) is
-   ENC-1721.
+   ENC-1721.~~ — **struck 2026-11-30 (ENC-1721): FIXED by declaration.** Every
+   `source.stream@1` now declares `consume` (no default). Under `latestPerBucket` a repeated
+   bucket rewrites its row in place; only `append` still keeps every record. Op 2 is still
+   refused. What the fix costs is **DC-L-1721**.
 3. **The header's offset is not interpreted.** As with `applyDataBatch`'s APPEND, the record is
    appended at the end whatever offset it carries. A replay that overlaps records already
-   ingested (for example after a reconnect) therefore duplicates them.
+   ingested (for example after a reconnect) therefore duplicates them — **under `consume:
+   "append"` only** since ENC-1721. Under `latestPerBucket` the overlapping records rewrite the
+   buckets they name (keyed by `x`, not by the offset), so there is no duplicate, and an
+   identical replay changes no byte (`dc_enc1721_consume_rule` D).
 4. **A refused schema is not kept.** If the loaded manifest uses a field a schema lacks,
    `registerStreamSchema` fails and nothing is registered. A later manifest that would fit does
    not see the schema, so the producer must re-send it (the dataplane replays schemas to a joiner,
@@ -1873,9 +1882,61 @@ grep -n "updateRange" core/src/manifest/ManifestSceneBinding.cpp                
 krn (ENC-1720) so there is one record per bucket. (3): reload the manifest before a full replay.
 (4): re-send the schema after a manifest change.
 
-**Ticket.** (1): ENC-1696. (2): ENC-1721 (consume rule), ENC-1720 (emit policy). (3) and (4): None.
+**Ticket.** (1): ENC-1696. (2): fixed by ENC-1721 (consume rule); ENC-1720 (emit policy). (3)
+under `append`, and (4): None.
 
-**Verified at** the ENC-1695 branch (base `44bb322`), 2026-11-30, using the re-check above.
+**Verified at** the ENC-1695 branch (base `44bb322`), 2026-11-30, using the re-check above;
+items (2) and (3) restamped on the ENC-1721 branch (base `c127091`), 2026-11-30, by
+`dc_enc1721_consume_rule`.
+
+---
+
+## DC-L-1721 — `latestPerBucket` rewrites a bucket at O(N), not O(Δ); and it keys by `x` 🟡
+
+**Claim.** ENC-1721 added `source.stream@1`'s required `consume` param (SPEC D13). Under
+`latestPerBucket` a record whose `x` equals a held row's `x` rewrites that row in place, last
+write wins, including within one call. The picture equals a from-scratch ingest of the final
+data, and the fits keep no trace of a superseded record (`dc_enc1721_consume_rule` A and C; with
+the fold reset disabled, eight of its checks fail on the stale y fit). Five limits:
+
+1. **A rewrite that changes a byte costs a full refold and repack, O(N).** The scales'
+   auto-domains, the `fit.lifetime@1` fold and the discovered extent are running folds that only
+   widen (ENC-1710), so a rewritten row cannot be folded out of them. The binding re-loads the
+   same manifest and rebuilds from row 0, exactly as an ingest rollback already did. A **new**
+   bucket stays O(Δ), and a rewrite that changes nothing (an identical replay) costs nothing
+   extra. A krn `onUpdate` stream re-sends the newest bucket on every update, so under it
+   most frames pay O(N). Request `onBucketClose` (ENC-1720) to make every record a new bucket.
+2. **The key is the record's `x` lane, as f32 bits** (`-0` folded onto `+0`). Two buckets whose
+   ordinals round to the same f32 (beyond 2^24) are one bucket. The header offset is still not
+   read (DC-L-1695 (3)).
+3. **A new bucket whose `x` is older than the newest row is appended at the end**, as `append`
+   does; rows are not kept sorted by `x`. A line mark therefore joins it out of order.
+4. **A constant candle `width` is shown at a history-dependent size, and a rewrite resets it.**
+   Pre-existing (ENC-1698 view), seen here: a constant `width` is encoded as-is in the X
+   reference's units, and the view transform scales it. Appends keep the sticky reference, so
+   the shown half-width drifts down as discovered x grows (0.40 → 0.36 after one more bucket,
+   with plain `append`). A byte-changing rewrite re-anchors from scratch and snaps it back to
+   0.40, so under `onUpdate` the requested width alternates every bucket. The renderer resolves
+   a candle's width from the bar pitch (DC-L12), which hides it whenever the request is at or
+   over the pitch (the case in `dc_enc1721_consume_rule`, which compares lanes 0–4 and skips
+   lane 5 for this reason). Below the pitch it can be visible. The engine's x encode of a
+   constant size is the place to fix it, not the consume rule.
+5. **`ingestColumns` into a `latestPerBucket` source is refused** by name: columnar rows would
+   bypass the rule.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1721_consume_rule && ./build/core/dc_enc1721_consume_rule | tail -1   # OK (0 failures)
+grep -n "if (rewrote)" core/src/manifest/ManifestSceneBinding.cpp                                       # (1): the O(N) reload
+grep -n "bucketKey" core/src/manifest/ManifestSceneBinding.cpp                                          # (2): the key
+```
+
+**Working around it.** (1): `onBucketClose` from krn (ENC-1720). (2): keep ordinals under 2^24.
+(3): send buckets in order (embassy forwards krn's order).
+
+**Ticket.** (1): ENC-1720 (emit policy) removes the cost for streams that use it. (2), (3), (5): None. (4): None yet; raised on ENC-1721 for Nick.
+
+**Verified at** the ENC-1721 branch (base `c127091`), 2026-11-30, using the re-check above.
 
 ---
 
