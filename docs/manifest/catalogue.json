@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:63740c82df5d38f4",
+  "fingerprint": "fnv1a64:5f91ac07f7e88868",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -98,9 +98,374 @@
       "order": 50,
       "unknownStatus": "UnknownInstruction",
       "doc": "Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default."
+    },
+    {
+      "key": "axes",
+      "path": "axes",
+      "shape": "list",
+      "category": "guide",
+      "prefix": "axis",
+      "typeKey": "type",
+      "required": false,
+      "nonEmpty": false,
+      "order": 60,
+      "unknownStatus": "UnknownInstruction",
+      "doc": "Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane."
     }
   ],
   "instructions": [
+    {
+      "key": "axis.x@1",
+      "name": "axis.x",
+      "major": 1,
+      "category": "guide",
+      "modifier": false,
+      "doc": "An optional horizontal axis for one X scale: a spine along the plot box's bottom (or top) edge, a tick and label per nice value of the visible domain, and an optional title under the labels. It reserves its gutter in the pane's layout box, so it needs layout.pane@1. scale.time gives time ticks labelled in the ISO grammar (date-time when the view crosses a UTC day); scale.linear gives numeric ticks. Labels that would overlap are thinned. Sizes are layout px and scale with the pixel ratio.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "nonEmpty": true,
+          "doc": "Optional node id."
+        },
+        {
+          "name": "scale",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The X scale (scale.linear or scale.time) it labels: one some mark binds on x / x2. scale.time gives time ticks."
+        },
+        {
+          "name": "side",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "allowed": [
+            "bottom",
+            "top"
+          ],
+          "doc": "`bottom` (default) or `top`."
+        },
+        {
+          "name": "title",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "nonEmpty": true,
+          "doc": "Axis title, centred under (or over) the labels."
+        },
+        {
+          "name": "size",
+          "types": [
+            "number"
+          ],
+          "required": false,
+          "min": 1,
+          "max": 2000,
+          "doc": "Gutter height for ticks + labels, layout px. Default tick + one label line (19 at fontPx 11). A title adds its own line."
+        },
+        {
+          "name": "fontPx",
+          "types": [
+            "number"
+          ],
+          "required": false,
+          "min": 4,
+          "max": 200,
+          "doc": "Label and title height, layout px. Default 11."
+        },
+        {
+          "name": "ticks",
+          "types": [
+            "number"
+          ],
+          "required": false,
+          "integer": true,
+          "min": 1,
+          "max": 50,
+          "doc": "Target tick count (a hint; ticks land on nice values). Default 5."
+        },
+        {
+          "name": "tickColor",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "doc": "Spine + tick colour, \"#rrggbb[aa]\"."
+        },
+        {
+          "name": "labelColor",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "doc": "Label + title colour, \"#rrggbb[aa]\"."
+        }
+      ],
+      "references": [
+        {
+          "path": "scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-axis-x",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "t": {
+                  "dtype": "timestamp"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "layout": {
+          "type": "pane"
+        },
+        "scales": [
+          {
+            "id": "xt",
+            "type": "time",
+            "domainFrom": {
+              "data": "d",
+              "field": "t"
+            },
+            "range": [
+              -1,
+              1
+            ]
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": [
+              -1,
+              1
+            ]
+          }
+        ],
+        "marks": [
+          {
+            "id": "l",
+            "type": "line",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "xt",
+                "field": "t"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "lifetime",
+            "scale": "sy"
+          }
+        ],
+        "axes": [
+          {
+            "type": "x",
+            "scale": "xt",
+            "title": "Time (UTC)"
+          }
+        ]
+      }
+    },
+    {
+      "key": "axis.y@1",
+      "name": "axis.y",
+      "major": 1,
+      "category": "guide",
+      "modifier": false,
+      "doc": "An optional vertical axis for one Y scale: a spine along the plot box's left (or right) edge, a tick and label per nice value of the domain the plot box shows (through the scale and its fit, so it follows the fit), and an optional title. It reserves its gutter in the pane's layout box, so it needs layout.pane@1; with no axis the gutter is zero. Numeric ticks for scale.linear, time ticks for scale.time (the scale type decides; a column's `role` is not read). Sizes are layout px and scale with the pixel ratio.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "nonEmpty": true,
+          "doc": "Optional node id."
+        },
+        {
+          "name": "scale",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The Y scale (scale.linear or scale.time) it labels: one some mark binds on a y channel. A fitted scale's axis follows its fit."
+        },
+        {
+          "name": "side",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "allowed": [
+            "left",
+            "right"
+          ],
+          "doc": "`left` (default) or `right`."
+        },
+        {
+          "name": "title",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "nonEmpty": true,
+          "doc": "Axis title. Drawn horizontally in its own band of the TOP gutter, over the axis (text is never rotated)."
+        },
+        {
+          "name": "size",
+          "types": [
+            "number"
+          ],
+          "required": false,
+          "min": 1,
+          "max": 2000,
+          "doc": "Gutter width for ticks + labels, layout px. Default 64; a label wider than this is not drawn and is reported."
+        },
+        {
+          "name": "fontPx",
+          "types": [
+            "number"
+          ],
+          "required": false,
+          "min": 4,
+          "max": 200,
+          "doc": "Label and title height, layout px. Default 11."
+        },
+        {
+          "name": "ticks",
+          "types": [
+            "number"
+          ],
+          "required": false,
+          "integer": true,
+          "min": 1,
+          "max": 50,
+          "doc": "Target tick count (a hint; ticks land on nice values). Default 5."
+        },
+        {
+          "name": "tickColor",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "doc": "Spine + tick colour, \"#rrggbb[aa]\"."
+        },
+        {
+          "name": "labelColor",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "doc": "Label + title colour, \"#rrggbb[aa]\"."
+        }
+      ],
+      "references": [
+        {
+          "path": "scale",
+          "target": "scale"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-axis-y",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "layout": {
+          "type": "pane"
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domain": [
+              0,
+              1
+            ],
+            "range": [
+              -1,
+              1
+            ]
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": [
+              -1,
+              1
+            ]
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "lifetime",
+            "scale": "sy"
+          }
+        ],
+        "axes": [
+          {
+            "type": "y",
+            "scale": "sy",
+            "title": "Price"
+          }
+        ]
+      }
+    },
     {
       "key": "coords.cartesian@1",
       "name": "coords.cartesian",

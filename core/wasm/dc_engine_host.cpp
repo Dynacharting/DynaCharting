@@ -178,6 +178,9 @@ public:
     atlas_.setAtlasSize(512);
     atlas_.setGlyphPx(48);
     cp_.setGlyphAtlas(&atlas_);
+    // ENC-1696 — manifest guides (axis labels/titles) lay their text out with
+    // this same atlas, so the textSDF@1 backend uploads one atlas for both.
+    manifest_.setGlyphAtlas(&atlas_);
   }
 
   ~DcEngineHost() { dispose(); }
@@ -423,6 +426,14 @@ public:
       renderMessage_ = "render: invalid size";
       return -1;
     }
+    // ENC-1711 — a manifest's layout box resolves its pixel gutters against the
+    // surface it is drawn on. O(1) when the size is unchanged or no `layout` is
+    // declared; a refusal (an open beginFrame) leaves the last box and is retried
+    // on the next render. ENC-1696: recorded BEFORE the renderer is required, so
+    // the size a caller renders at is known to the layout (and the axes drawn
+    // into it) even where no WebGPU adapter exists — node, a headless check.
+    manifest_.setSurfaceSize(w, h);
+
     if (!ensureRenderer()) return -2;  // renderMessage_ set by ensureRenderer
 
     // Re-sync ALL non-empty ingest buffers into the store before the walk, in
@@ -430,12 +441,6 @@ public:
     // without going through applyDataBatch. Cheap (setCpuData over a handful of
     // buffers); guarantees the render store mirrors ingest state.
     syncAllBuffers();
-
-    // ENC-1711 — a manifest's layout box resolves its pixel gutters against the
-    // surface it is drawn on. O(1) when the size is unchanged or no `layout` is
-    // declared; a refusal (an open beginFrame) leaves the last box and is retried
-    // on the next render.
-    manifest_.setSurfaceSize(w, h);
 
     dc::Stats s = renderer_->render(scene_, store_, w, h);
     lastWidth_ = w;
@@ -611,6 +616,19 @@ public:
     std::uint32_t size = ingest_.getBufferSize(id);
     return emscripten::val(emscripten::typed_memory_view(size, data));
   }
+  // ENC-1696 — the bytes the RENDERER reads for `bufferId` (the render store),
+  // copied. getBufferBytes reads the ingest store, which never holds compiled
+  // output: a manifest's mark and axis buffers (and setTextGeometry's glyphs)
+  // are written straight to the render store, so they read as empty there.
+  // This is how a caller checks where a manifest axis actually put its ticks
+  // and labels. A copy (not a typed_memory_view), so it is safe to hold.
+  emscripten::val getRenderBufferBytes(double bufferId) const {
+    auto id = static_cast<dc::Id>(bufferId);
+    const std::uint8_t* data = store_.getCpuData(id);
+    const std::uint32_t size = data ? store_.getCpuDataSize(id) : 0;
+    emscripten::val view = emscripten::val(emscripten::typed_memory_view(size, data));
+    return emscripten::val::global("Uint8Array").call<emscripten::val>("from", view);
+  }
   double bufferSize(double bufferId) const {
     return static_cast<double>(
         ingest_.getBufferSize(static_cast<dc::Id>(bufferId)));
@@ -722,6 +740,35 @@ public:
       cols.push_back(std::move(c));
     }
     return toControlResult(manifest_.ingestColumns(sourceId, cols));
+  }
+
+  // ENC-1696 — device px per layout px (pass window.devicePixelRatio). A
+  // manifest's gutters, axis fonts and line widths are layout px, so its axes
+  // keep their size on a high-DPI canvas. Default 1. { ok } or { ok:false,
+  // error } for a ratio outside (0, 16].
+  DcControlResult setPixelRatio(double ratio) {
+    return toControlResult(manifest_.setPixelRatio(ratio));
+  }
+
+  // ENC-1696 — what the last manifest guide (axis) redraw reported, as a JSON
+  // array of strings: a tick label that did not fit its gutter and was not
+  // drawn, or no font loaded (labels and titles wait for loadFont). "[]" when
+  // all is well. Furniture never fails an ingest; this is where it says so.
+  std::string guideWarnings() const {
+    std::string out = "[";
+    bool first = true;
+    for (const auto& w : manifest_.guideWarnings()) {
+      if (!first) out += ",";
+      first = false;
+      out += "\"";
+      for (char c : w) {
+        if (c == '"' || c == '\\') { out += '\\'; out += c; }
+        else if (static_cast<unsigned char>(c) < 0x20) out += ' ';
+        else out += c;
+      }
+      out += "\"";
+    }
+    return out + "]";
   }
 
 private:
@@ -866,5 +913,9 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       // ENC-1693 — the manifest layer.
       .function("manifestCatalogue", &DcEngineHost::manifestCatalogue)
       .function("loadManifest", &DcEngineHost::loadManifest)
-      .function("ingestColumns", &DcEngineHost::ingestColumns);
+      .function("ingestColumns", &DcEngineHost::ingestColumns)
+      // ENC-1696 — manifest axes: high-DPI sizing, and what they could not draw.
+      .function("setPixelRatio", &DcEngineHost::setPixelRatio)
+      .function("guideWarnings", &DcEngineHost::guideWarnings)
+      .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes);
 }
