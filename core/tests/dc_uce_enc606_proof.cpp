@@ -162,7 +162,7 @@ static const char* kManifest = R"JSON(
         "color":{"condition":{"value":"#26a69a"},"value":"#ef5350"} } },
     { "id":"smaLine","type":"line","from":"ohlc","pipeline":"line2d@1",
       "encoding":{ "x":{"scale":"xt","field":"t"},"y":{"scale":"yp","field":"sma20"},
-        "color":{"value":"#ffb300"},"strokeWidth":{"value":1.5} } }
+        "color":{"value":"#ffb300"} } }
   ]
 }
 )JSON";
