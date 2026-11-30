@@ -554,9 +554,7 @@ ManifestResult ManifestSceneBinding::reconcile() {
                              ver->second == store_.getCpuDataVersion(ids.buffer);
       const bool intact =
           di && di->geometryId == ids.geometry && di->layerId == layerId() &&
-          di->pipeline == md.pipeline &&
-          di->transformId == (manifest_->model().layout.declared ? transformId() : 0) &&
-          scene_.getLayer(layerId()) && g &&
+          di->pipeline == md.pipeline && scene_.getLayer(layerId()) && g &&
           g->vertexBufferId == ids.buffer && g->indexBufferId == 0 &&
           scene_.getBuffer(ids.buffer) && bytesOurs;
       if (intact) continue;
@@ -692,7 +690,12 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
       styled.name = live->name;
       styled.pipeline = live->pipeline;
       styled.geometryId = live->geometryId;
-      styled.transformId = live->transformId;
+      // The transform is re-asserted every ingest, not trusted: the plot-box
+      // transform under a layout (ENC-1711), else none; applyFitTransforms()
+      // below then moves a fitted mark onto its fit transform (ENC-1697). So a
+      // control-path attachTransform on a manifest draw item does not persist,
+      // and reconcile() need not treat one as damage (it moves no byte).
+      styled.transformId = layout ? transformId() : 0;
       *live = styled;
     }
   }
