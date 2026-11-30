@@ -481,52 +481,6 @@ void Manifest::refoldScales(const BufferByteSource& src) {
   }
 }
 
-<<<<<<< HEAD
-  // 1a) ENC-1698: the view window (discovered space, follow pin, clamp), and the
-  //     X reference the marks are encoded against. While the view is not in
-  //     force the reference is the X scale's own domain (the pre-ENC-1698
-  //     encode). In force, the previous reference is kept while it still
-  //     resolves the window — so a pan or zoom over discovered space is a
-  //     transform write — and re-anchored to the window otherwise.
-  updateView(src, /*rescan=*/true);
-  Domain viewRestore{};
-  ManifestModel::ScaleEntry* viewScale = nullptr;
-  if (!view_.xScaleId.empty()) {
-    viewScale = &model_.scales[model_.scaleById.at(view_.xScaleId)];
-    const Domain dom = viewScale->scale->domain();
-    viewRestore = dom;
-    const double w0 = std::min(view_.x0, view_.x1);
-    const double w1 = std::max(view_.x0, view_.x1);
-    if (view_.active && w1 > w0) {
-      if (!view_.anchored || !spanHolds(view_.ref0, view_.ref1, w0, w1)) {
-        view_.ref0 = w0;
-        view_.ref1 = w1;
-      }
-      view_.anchored = true;
-      viewScale->scale->setDomain(view_.ref0, view_.ref1);
-    } else if (!dom.empty && dom.max > dom.min) {
-      view_.ref0 = dom.min;
-      view_.ref1 = dom.max;
-      view_.anchored = true;
-    } else {
-      view_.anchored = false;
-      viewScale = nullptr;  // nothing to restore
-    }
-  }
-  updateViewTransform();
-  // The X scale encodes against the reference for this build only: everything
-  // else (the default window, ticks later) reads the scale's own domain.
-  struct RestoreDomain {
-    ManifestModel::ScaleEntry* e;
-    Domain d;
-    ~RestoreDomain() {
-      if (e) e->scale->setDomain(d);
-    }
-  } restoreView{viewScale, viewRestore};
-
-  // 1b) ENC-1697: run the fits (after the x scales folded — their domains are the
-  //     default visible window). A fitted scale encodes against its reference.
-=======
 Encoding Manifest::encodingOf(const ManifestModel::MarkEntry& md) const {
   Encoding enc;
   for (const auto& cd : md.channels) {
@@ -556,12 +510,50 @@ std::vector<double> Manifest::mappingKeyOf(const ManifestModel::MarkEntry& md) c
   return key;
 }
 
+// ENC-1698: the view window (discovered space, follow pin, clamp), and the X
+// reference the marks are encoded against. While the view is not in force the
+// reference is the X scale's own domain (the pre-ENC-1698 encode). In force, the
+// previous reference is kept while it still resolves the window — so a pan or
+// zoom over discovered space is a transform write, and (ENC-1710) an append
+// keeps the X mapping key, so it stays an O(Δ) append — and is re-anchored to
+// the window otherwise. The X scale carries the reference only until the
+// returned guard dies: everything else reads the scale's own domain.
+Manifest::DomainRestore Manifest::prepareViewEncode(const BufferByteSource& src) {
+  updateView(src, /*rescan=*/true);
+  ManifestModel::ScaleEntry* viewScale = nullptr;
+  Domain restore{};
+  if (!view_.xScaleId.empty()) {
+    viewScale = &model_.scales[model_.scaleById.at(view_.xScaleId)];
+    const Domain dom = viewScale->scale->domain();
+    restore = dom;
+    const double w0 = std::min(view_.x0, view_.x1);
+    const double w1 = std::max(view_.x0, view_.x1);
+    if (view_.active && w1 > w0) {
+      if (!view_.anchored || !spanHolds(view_.ref0, view_.ref1, w0, w1)) {
+        view_.ref0 = w0;
+        view_.ref1 = w1;
+      }
+      view_.anchored = true;
+      viewScale->scale->setDomain(view_.ref0, view_.ref1);
+    } else if (!dom.empty && dom.max > dom.min) {
+      view_.ref0 = dom.min;
+      view_.ref1 = dom.max;
+      view_.anchored = true;
+    } else {
+      view_.anchored = false;
+      viewScale = nullptr;  // nothing to restore
+    }
+  }
+  updateViewTransform();
+  return DomainRestore(viewScale, restore);
+}
+
 ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
   if (ManifestResult c = checkBuildable(); !c.ok()) return c;
   refoldScales(src);
+  const DomainRestore restoreView = prepareViewEncode(src);  // ENC-1698
   // ENC-1697: run the fits (after the x scales folded — their domains are the
   // default visible window). A fitted scale encodes against its reference.
->>>>>>> origin/main
   runFits(src);
 
   // Run the encode pass per mark, allocating ids densely off firstId.
@@ -603,6 +595,7 @@ ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& sto
                                 Id firstId) {
   if (ManifestResult c = checkBuildable(); !c.ok()) return c;
   refoldScales(src);
+  const DomainRestore restoreView = prepareViewEncode(src);  // ENC-1698, as build()
   // ENC-1697: exactly as build(). A fitted scale's domain is its sticky
   // reference, so its mappingKey moves — and its marks repack — only when the
   // fit re-anchors (kFitMaxRatio); an ordinary fit change is a transform.

@@ -357,6 +357,25 @@ class Manifest {
   // The x half of the transform from view_.ref to the window.
   void updateViewTransform();
 
+  // ENC-1698 — puts back a scale's own domain when an encode that ran against
+  // the view's X reference ends (prepareViewEncode).
+  class DomainRestore {
+   public:
+    DomainRestore(ManifestModel::ScaleEntry* e, const Domain& d) : e_(e), d_(d) {}
+    DomainRestore(const DomainRestore&) = delete;
+    DomainRestore& operator=(const DomainRestore&) = delete;
+    ~DomainRestore() {
+      if (e_) e_->scale->setDomain(d_);
+    }
+
+   private:
+    ManifestModel::ScaleEntry* e_;
+    Domain d_;
+  };
+  // updateView(rescan) + choose the X reference + set it on the X scale for
+  // the encode that follows (build() and update() alike).
+  DomainRestore prepareViewEncode(const BufferByteSource& src);
+
   // The parsed schema (control plane), filled by the instruction units.
   ManifestModel model_;
 
@@ -372,6 +391,9 @@ class Manifest {
 
   ViewState view_;         // ENC-1698
   ViewInputState input_;   // ENC-1698
+  // ENC-1698 — rows of each x field ("source\nfield") already folded into the
+  // discovered extent, so an append folds only its new rows (O(Δ), ENC-1710).
+  std::unordered_map<std::string, std::size_t> extentRows_;
   std::string viewError_;  // why there is no view X scale ("" when there is one)
 };
 
