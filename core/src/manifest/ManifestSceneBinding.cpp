@@ -472,6 +472,26 @@ ManifestResult ManifestSceneBinding::ingestColumns(
 ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged) {
   const ViewInputState viewBefore = manifest_->viewInput();  // ENC-1698
   std::vector<std::pair<Id, std::size_t>> before;
+  // ENC-1721: latestPerBucket rewrites of held rows, applied BEFORE the appends
+  // (they address rows that existed before this call). The old bytes are kept,
+  // in order, so a failure restores them in reverse.
+  struct Undo {
+    Id bufferId;
+    std::size_t offset;
+    std::uint8_t bytes[4];
+  };
+  std::vector<Undo> undo;
+  bool rewrote = false;  // some held row's bytes actually changed
+  for (auto& s : staged) {
+    for (const auto& w : s.rewrites) {
+      auto& dst = columns_[w.bufferId];
+      Undo u{w.bufferId, w.offset, {}};
+      std::memcpy(u.bytes, dst.data() + w.offset, 4);
+      if (std::memcmp(u.bytes, w.bytes, 4) != 0) rewrote = true;
+      std::memcpy(dst.data() + w.offset, w.bytes, 4);
+      undo.push_back(u);
+    }
+  }
   for (auto& s : staged) {
     for (auto& [id, bytes] : s.columns) {
       auto& dst = columns_[id];
@@ -481,17 +501,49 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
     rows_[s.sourceId].count += s.rows;
   }
 
+  // ENC-1721: a rewritten row invalidates every running O(Δ) fold (the scales'
+  // auto-domains, the lifetime fits, the discovered extent all only ever widen)
+  // and every packed vertex of that row. Fold from row 0 on a fresh load of the
+  // same manifest — the rollback below does exactly this — and repack. The
+  // result is what one full build over the rewritten columns draws. The old
+  // manifest is kept until the rebuild is known to have written something, so
+  // a refusal before any write leaves the view exactly as it was. A rewrite
+  // that changes no byte (a replay of a bucket already held, unchanged) is not
+  // a rewrite and costs nothing extra. LIMITATIONS.md DC-L-1721.
+  std::unique_ptr<Manifest> prev;
+  if (rewrote) {
+    auto fresh = std::make_unique<Manifest>();
+    if (fresh->load(json_).ok()) {
+      if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
+      fresh->setViewInput(viewBefore);
+      prev = std::move(manifest_);
+      manifest_ = std::move(fresh);
+    } else {
+      manifest_->resetIncremental();  // unreachable (json_ loaded before)
+    }
+  }
+
   ManifestResult r = rebuild();
   if (!r.ok()) {
     // Reverse order: a column staged twice (two frames for one source are
     // merged before staging, so this is defensive) unwinds to its first size.
     for (auto it = before.rbegin(); it != before.rend(); ++it)
       columns_[it->first].resize(it->second);
+    for (auto it = undo.rbegin(); it != undo.rend(); ++it)
+      std::memcpy(columns_[it->bufferId].data() + it->offset, it->bytes, 4);
     for (auto& s : staged) rows_[s.sourceId].count -= s.rows;
     // ENC-1710: refused by reconcile() before any scale folded or any byte was
     // written — the view is still the previous one, so leave it be (a re-load
     // and rebuild would meet the same refusal and unwire everything).
-    if (refusedBeforeWrite_) return r;
+    if (refusedBeforeWrite_) {
+      if (prev) {
+        // ENC-1721: its folds are still valid. reconcile() may have dropped a
+        // damaged mark (and reset only the fresh manifest), so repack next time.
+        manifest_ = std::move(prev);
+        manifest_->resetIncremental();
+      }
+      return r;
+    }
     // The scales' running domains have already folded the rejected rows, and a
     // domain over a column restored to 0 rows is never reset (the reducer skips
     // a null column). Re-load the same manifest so every scale starts clean,
@@ -735,10 +787,52 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     if (g.rows == 0) continue;
     StagedRows s;
     s.sourceId = g.src->id;
-    s.rows = g.rows;
-    for (std::size_t c = 0; c < g.src->columns.size(); ++c)
-      s.columns.emplace_back(g.src->columns[c].bufferId, std::move(g.cols[c]));
     records += g.rows;
+    if (g.src->consume != ManifestModel::Source::Consume::LatestPerBucket) {
+      s.rows = g.rows;
+      for (std::size_t c = 0; c < g.src->columns.size(); ++c)
+        s.columns.emplace_back(g.src->columns[c].bufferId, std::move(g.cols[c]));
+      staged.push_back(std::move(s));
+      continue;
+    }
+    // ENC-1721 — latestPerBucket: a record whose x is a bucket already held
+    // rewrites that row (in place, last write wins); one whose x is new to the
+    // source appends a row, and a later record for that same new bucket in
+    // this call rewrites the staged row. The index is not touched here: the
+    // new rows are indexed lazily on the next call, so a rolled-back call
+    // leaves nothing to undo.
+    const std::size_t ncol = g.src->columns.size();
+    const std::size_t xcol = g.src->columnByName.at("x");
+    const BucketIndex& idx = bucketIndex(*g.src);
+    std::unordered_map<std::uint32_t, std::size_t> fresh;  // key -> staged row
+    s.columns.resize(ncol);
+    for (std::size_t c = 0; c < ncol; ++c) s.columns[c].first = g.src->columns[c].bufferId;
+    for (std::size_t r = 0; r < g.rows; ++r) {
+      float xf;
+      std::memcpy(&xf, g.cols[xcol].data() + 4 * r, 4);
+      const std::uint32_t key = bucketKey(xf);
+      auto hit = idx.rowOf.find(key);
+      if (hit != idx.rowOf.end()) {
+        for (std::size_t c = 0; c < ncol; ++c) {
+          StagedRows::Rewrite w;
+          w.bufferId = g.src->columns[c].bufferId;
+          w.offset = 4 * hit->second;
+          std::memcpy(w.bytes, g.cols[c].data() + 4 * r, 4);
+          s.rewrites.push_back(w);
+        }
+        continue;
+      }
+      auto [it, isNew] = fresh.emplace(key, s.rows);
+      if (isNew) {
+        for (std::size_t c = 0; c < ncol; ++c)
+          s.columns[c].second.insert(s.columns[c].second.end(), g.cols[c].data() + 4 * r,
+                                     g.cols[c].data() + 4 * r + 4);
+        ++s.rows;
+      } else {
+        for (std::size_t c = 0; c < ncol; ++c)
+          std::memcpy(s.columns[c].second.data() + 4 * it->second, g.cols[c].data() + 4 * r, 4);
+      }
+    }
     staged.push_back(std::move(s));
   }
   if (!staged.empty()) {
