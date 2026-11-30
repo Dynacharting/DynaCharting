@@ -186,9 +186,13 @@ UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
 added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **211/263** with
 the gap UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block holds exactly
 52 `add_test(` (block at `2127-2777`). No Dawn build was made.
-**Restamped** on the ENC-1721 branch (base `c127091`), 2026-11-30 — ENC-1721 added one
-default-build test (`dc_enc1721_consume_rule`), taking the pair to **212/264** with the gap
-UNCHANGED at **52**; default `ctest` 212/212 green. No Dawn build was made.
+**Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — ENC-1696
+added one default-build test (`dc_enc1696_axes`), taking the pair to **212/264** with the gap
+UNCHANGED at **52**; default `ctest` 212/212 green. The `DC_HAS_DAWN` block (guard at line 2141)
+still holds exactly 52 `add_test(`. No Dawn build was made.
+**Restamped** on the ENC-1721 branch (merged with `main` at `36ea9bd`), 2026-11-30 — ENC-1721
+added one default-build test (`dc_enc1721_consume_rule`), taking the pair to **213/265** with
+the gap UNCHANGED at **52**; default `ctest` 213/213 green. No Dawn build was made.
 
 ---
 
@@ -997,6 +1001,11 @@ unchanged. (1) is retired by the ENC-1253 measurement above; (2) is retired for 
 views by the ENC-1273 measurement above, and its remainder moved to DC-L-1273. (2)'s tick-count
 and domain observations are carried forward from the ENC-1252 measurement over CDP.
 
+**Note, ENC-1696 (2026-11-30).** On the **manifest** path the engine now draws the axis itself:
+`axis.x@1` / `axis.y@1` emit `lineAA@1` spines + ticks and `textSDF@1` labels in the layout gutter,
+in the C++ core and the shipped wasm (DC-L-1696). That does not touch this entry's subject — the
+showcase views and their DOM `AxisOverlay` are recipe/control-path and unchanged (D7).
+
 ---
 
 ## DC-L17 — A candle body has a 2 px floor, so a doji is not zero-height on screen 🟡
@@ -1735,6 +1744,13 @@ format-string rows — the rung-string assertions were removed from a scratch co
 prove the ladder rows are not vacuous. **Nothing renderer-side was exercised**: `dc_gpu`,
 `dc_json_host` and `dc_live_server` were never compiled (DC-L01).
 
+**Note, ENC-1696 (2026-11-30): a third emitter, which DOES select by domain.** The manifest
+`axis.x@1` labels a `scale.time@1` axis in `chooseTimeFormat`'s grammar and applies `time.ts`'s
+promotion rule itself: a sub-day grid whose visible domain crosses a UTC day reads
+`%Y-%m-%d %H:%M` (`%…:%S` under a minute), asserted by `dc_enc1696_axes` E2. It formats from f64
+epoch-ms, not `formatTimestamp`'s f32 epoch-seconds. Point (1) above still holds for the
+`chooseTimeFormat` / `AxisRecipe` path, which is unchanged.
+
 **Workspace gate.** `specs/2026-09-19-chart-quality-bar/recheck.sh` pins the *old* behaviour on
 purpose, and **two of its rows go RED** once this merges — which is the mechanism working, not a
 regression. Both cite lines 1-20 of this header: `'chooseTimeFormat'` (the symbol is now at line
@@ -2154,6 +2170,10 @@ four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
 **Restamped** on the ENC-1710 branch (merged with `main` at `316c585`), 2026-11-30 — native test
 PASS, the node block PASS, the four symbols PRESENT; the module is now **5,855,478 B**
 (+95,363 B over `main`'s 5,760,115 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
+**Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — native test
+PASS, the node block PASS, the four symbols PRESENT; the module is now **6,421,260 B** (+267,643 B
+over `main`'s 6,153,617 for the axis units, the guide drawing, `computeNiceTicks64` and the three
+new exports, **DC-L-1696**). Limits (2)–(5) unchanged.
 
 ---
 
@@ -2203,7 +2223,72 @@ furniture pane after the manifest pane, at `FULL_CLIP_REGION`, as `useEngineAxis
 **Ticket.** ENC-1696 (the first reserving unit) owns (1) and (3); exporting `layoutRefusal()` is
 None yet.
 
+**Restamped by ENC-1696 (2026-11-30): (1) and (3) are FIXED; (2) is narrowed.**
+(1) A reservation is now in **layout (CSS) px**: `computePlotBox` takes a pixel ratio
+(`ManifestSceneBinding::setPixelRatio`, wasm `setPixelRatio(window.devicePixelRatio)`), and a
+gutter of N layout px is N x ratio surface px. The ratio defaults to **1**, where the arithmetic is
+byte-identical to ENC-1711's (`2.0 * 1.0 / W` == `2.0 / W`), so a caller that never sets it sees
+no change. (3) `axis.x@1` / `axis.y@1` draw in their own guide pane (`kIdBase+4`, region = the
+layout pane, no clear colour), created by the binding after the manifest pane (DC-L-1696).
+(2) `DcEngineHost::render(w,h)` now records the size **before** it needs a WebGPU adapter, so the
+layout resolves in node and on a box with no adapter too; a manifest that reserves still has no
+plot box until the first `render()`.
+
 **Verified at** the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — both re-checks above PASS.
+**Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — both
+re-checks above PASS unchanged (ratio 1).
+
+---
+
+## DC-L-1696 — A manifest axis's gutter is sized at load, its y title is horizontal, and its text is ASCII 🟡
+
+**Claim.** ENC-1696 added `axis.x@1` / `axis.y@1` (`core/src/manifest/instructions/AxisV1.cpp`):
+optional axes that reserve their gutter in `layout.pane@1`'s box and draw a spine, ticks and
+labels (`lineAA@1` + `textSDF@1`) there, regenerated by `ManifestSceneBinding::refreshGuides` from
+the current view (`dc/manifest/Guide.hpp`). What they do not do:
+
+1. **The gutter is sized at load, not from the labels.** Loading is data-free, so a y axis's
+   width is its `size` param (default **64** layout px), never the widest label. A label that does
+   not fit is **not drawn** and `guideWarnings()` names it and `size`; it is never drawn over the
+   plot or clipped half-way. An x axis's default band is tick + one label line (19 px at
+   `fontPx` 11).
+2. **No text is rotated.** `textSDF@1` draws axis-aligned glyph quads, so a y title is a
+   horizontal run in its **own band of the TOP gutter** (one label line + 3 px), over the axis —
+   not a vertical title beside it. Two titled y axes stack two top bands.
+3. **Titles are printable ASCII.** `layoutText` walks bytes, so a UTF-8 title would draw as
+   mojibake; `loadManifest` refuses one by name instead.
+4. **Labels need a font, and no default one exists.** Until `loadFont`, an axis draws its spine
+   and ticks only and `guideWarnings()` says so; the first `render()` after a font arrives draws
+   the labels.
+5. **Day-and-longer time steps are epoch-modular**, because the ticks come from
+   `TimeScale::ticks`: a "week" is aligned to the epoch (a Thursday) and a "month" is 30 days, not
+   a calendar month. Sub-day grids (the minute/hour bars this path is for) are exact.
+6. **Guides are rebuilt, not appended.** Every ingest, fit change, resize or ratio change deletes
+   and re-creates the axis draw items (O(ticks), a handful of objects) — unlike the marks, which
+   ENC-1710 made O(Δ).
+7. **No gridlines.** They would be a separate guide unit. (The x axis DOES follow ENC-1698's
+   pan / zoom / follow window: `GuideContext::toPane` / `visibleDomain` apply the view's x
+   transform, asserted by `dc_enc1696_axes` C5.)
+8. **A column's `role` is not read (SPEC D14, decided here).** Time vs numeric ticks is decided
+   by the bound scale's type (`scale.time@1` -> time); `role` stays a free label in the vocabulary.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1696_axes && ./build/core/dc_enc1696_axes
+#  -> PASSED: 64px left gutter => plot xMin -0.84 at 800x600; ticks + glyphs inside it; y title
+#     top band 18px; ratio 2 => xMin -0.68, glyphs 2x; 12px gutter => labels dropped + warned
+node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/axis.x@1 \/ axis.y@1 (ENC-1696)/,/\[surface\]/p'
+#  -> the same acceptance against the shipped wasm (getRenderBufferBytes)
+```
+
+**Working around it.** (1) Give `size` from the widest label you expect, or read
+`guideWarnings()`. (2) Put a short unit in the title. (3) Transliterate. (4) `loadFont` before the
+first render. (5) Use a sub-day grid, or accept epoch-aligned weeks.
+
+**Ticket.** None for (1)–(6); (7) is an unticketed `guide.grid` unit.
+
+**Verified at** the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — both
+re-checks above PASS; default `ctest` 212/212.
 
 ---
 
@@ -2436,6 +2521,14 @@ archive members (`LayoutBox.cpp`, `instructions/LayoutPane.cpp`), both extracted
 `sha256 c3209ca4…`, 5,483,691 B (+45,723); the re-check above returned the same PRESENT/ABSENT
 split, 17,049 functions, **66 of 178** extracted, the same 16 zero-code subsystems (`core/src/layout/`
 is the unrelated legacy layout subsystem, still zero); `validate-node.mjs` PASS.
+**Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — the axis
+units (`AxisV1.cpp`, `AxisX.cpp`, `AxisY.cpp`) and `Guide.cpp` are new archive members and all
+are extracted: the artifact is `sha256 0cf22a39…`, 6,421,260 B; **80 of 192** extracted, 19,690
+defined functions, the same 16 zero-code subsystems (`recipe/` still 20 TUs, zero: `AxisRecipe`
+is **not** what draws a manifest axis); the host now has **37** methods (ENC-1696 adds `setPixelRatio` and `guideWarnings`;
+`getRenderBufferBytes` is ENC-1698's, which this ticket reuses). `dc::detail::registerAxisXV1`/`registerAxisYV1`,
+`ManifestSceneBinding::refreshGuides`, `computeNiceTicks64`, `computeNiceTimeTicks` and
+`TimeScale::ticks` PRESENT; `validate-node.mjs` PASS.
 **Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact
 with a buffer-delete hook in `DcEngineHost` (2,986,694 → 3,034,126 bytes; a `std::function`, its lambda and
 the in-frame snapshot/rollback): `wasm-census.sh` still reports **148 total, 16 extracted**, the probe relink equals the new

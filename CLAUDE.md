@@ -65,17 +65,17 @@ ctest --test-dir build -R dc_d1_1_smoke              # run a single test by name
 The **default** build (no `-DDC_FETCH_DAWN`) builds `dc` + the pure-logic tests only — no renderer, fast, and needs no graphics API. To get the renderer + render/golden tests, opt into Dawn (see below).
 
 > **A green default `ctest` proves nothing about the renderer (LIMITATIONS.md DC-L01).** The
-> default configure registers **212** of the repo's **264** tests; the other **52** — every
+> default configure registers **213** of the repo's **265** tests; the other **52** — every
 > Dawn render and golden-parity test, the tier-0 check below, and every test that knows which
 > way up the renderer draws (ENC-1432) — plus `dc_gpu`, `dc_json_host` and the four headless
 > servers are excluded at *configure* time, so nothing
 > reports them as missing. "200/200 passed" is compatible with the renderer being completely
 > broken. Verify with
-> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (212) against
-> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (264). The pair moves as tests are added
+> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (213) against
+> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (265). The pair moves as tests are added
 > (188/231 before ENC-984, 189/232 before ENC-995, 190/233 before ENC-1249, 190/236 before
 > ENC-1257, 191/238 before ENC-1251 and before ENC-1253, 193/240 measured at `f907f93` under
-> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1721); the **gap** is the number that
+> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721); the **gap** is the number that
 > matters — it sat at **47** from ENC-1257 through ENC-1265, and **ENC-1432 moved it to 52** by
 > adding `dc_parity_origin` plus four Dawn-only negative controls. It is still exactly the
 > `DC_HAS_DAWN` block, every time: read the *difference*, not the left-hand number.
@@ -100,6 +100,16 @@ and committing the result; `ctest -R dc_enc1692_catalogue` fails otherwise, prin
 differing line. The JSON carries a `fingerprint` that moves with any vocabulary change: it is what
 a consumer (forum, ENC-1703) records as the catalogue version a manifest was authored against.
 The AI grammar card (`ContextKit`) takes its instruction list from the same generator.
+
+**Manifest axes are engine geometry, drawn from the current view (ENC-1696, LIMITATIONS.md
+DC-L-1696).** `axis.x@1` / `axis.y@1` reserve their gutter in `layout.pane@1`'s box at load and
+are redrawn by `ManifestSceneBinding::refreshGuides` (lineAA@1 ticks, textSDF@1 labels, in a guide
+pane at `kIdBase+4`) through the generic hook in `core/include/dc/manifest/Guide.hpp` — a new
+gutter guide is a unit, not a binding edit. Gutters and fonts are layout px: pass the canvas's
+`devicePixelRatio` to `setPixelRatio`. Labels need `loadFont`; what an axis could not draw is in
+`guideWarnings()`. Compiled bytes (marks, axes) live in the RENDER store: read them with
+`getRenderBufferBytes` (a live view: copy it), never `getBufferBytes` (the ingest store), or a
+check passes on nothing.
 
 CMake options: `DC_BUILD_TESTS` (default ON), `DC_WARNINGS_AS_ERRORS` (default OFF), `DC_FETCH_DAWN` (default OFF — see below).
 
@@ -183,11 +193,11 @@ bash scripts/check-wasm-size.sh   # ok   wasm size 5483691 B (5.48 MB) of budget
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
-LIMITATIONS.md DC-L-1112).** The browser surface is **35 methods** on the single
+LIMITATIONS.md DC-L-1112).** The browser surface is **37 methods** on the single
 Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (31 before ENC-1698 added
-`setViewportInput`, `viewportState`, `getRenderBufferBytes`, `renderBufferVersion`), and the
-module behind it holds **76 of `libdc.a`'s 188 translation units** (ENC-1698; 73 of 185 at
-ENC-1695, 71 of 183 at ENC-1697, 66 of 178 at
+`setViewportInput`, `viewportState`, `getRenderBufferBytes`, `renderBufferVersion`, and ENC-1696
+`setPixelRatio`, `guideWarnings`), and the module holds **80 of `libdc.a`'s 192 translation units** (ENC-1696; 76 of 188 at
+ENC-1698, 73 of 185 at ENC-1695, 71 of 183 at ENC-1697, 66 of 178 at
 ENC-1711, 64 of 176 at ENC-1693, 16 of 148 at ENC-1112). Sixteen `core/src/` subsystems that hold archive members
 still contribute **zero** functions — `recipe/` (20 TUs), `interaction/` (13),
 `viewport/` (8), `session/`, `export/`, `layout/`, `anim/` and nine more. So the
