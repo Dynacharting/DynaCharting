@@ -189,6 +189,9 @@ public:
     atlas_.setAtlasSize(512);
     atlas_.setGlyphPx(48);
     cp_.setGlyphAtlas(&atlas_);
+    // ENC-1696 — manifest guides (axis labels/titles) lay their text out with
+    // this same atlas, so the textSDF@1 backend uploads one atlas for both.
+    manifest_.setGlyphAtlas(&atlas_);
   }
 
   ~DcEngineHost() { dispose(); }
@@ -434,6 +437,14 @@ public:
       renderMessage_ = "render: invalid size";
       return -1;
     }
+    // ENC-1711 — a manifest's layout box resolves its pixel gutters against the
+    // surface it is drawn on. O(1) when the size is unchanged or no `layout` is
+    // declared; a refusal (an open beginFrame) leaves the last box and is retried
+    // on the next render. ENC-1696: recorded BEFORE the renderer is required, so
+    // the size a caller renders at is known to the layout (and the axes drawn
+    // into it) even where no WebGPU adapter exists — node, a headless check.
+    manifest_.setSurfaceSize(w, h);
+
     if (!ensureRenderer()) return -2;  // renderMessage_ set by ensureRenderer
 
     // Re-sync ALL non-empty ingest buffers into the store before the walk, in
@@ -441,12 +452,6 @@ public:
     // without going through applyDataBatch. Cheap (setCpuData over a handful of
     // buffers); guarantees the render store mirrors ingest state.
     syncAllBuffers();
-
-    // ENC-1711 — a manifest's layout box resolves its pixel gutters against the
-    // surface it is drawn on. O(1) when the size is unchanged or no `layout` is
-    // declared; a refusal (an open beginFrame) leaves the last box and is retried
-    // on the next render.
-    manifest_.setSurfaceSize(w, h);
 
     dc::Stats s = renderer_->render(scene_, store_, w, h);
     lastWidth_ = w;
@@ -735,6 +740,35 @@ public:
     return toControlResult(manifest_.ingestColumns(sourceId, cols));
   }
 
+  // ENC-1696 — device px per layout px (pass window.devicePixelRatio). A
+  // manifest's gutters, axis fonts and line widths are layout px, so its axes
+  // keep their size on a high-DPI canvas. Default 1. { ok } or { ok:false,
+  // error } for a ratio outside (0, 16].
+  DcControlResult setPixelRatio(double ratio) {
+    return toControlResult(manifest_.setPixelRatio(ratio));
+  }
+
+  // ENC-1696 — what the last manifest guide (axis) redraw reported, as a JSON
+  // array of strings: a tick label that did not fit its gutter and was not
+  // drawn, or no font loaded (labels and titles wait for loadFont). "[]" when
+  // all is well. Furniture never fails an ingest; this is where it says so.
+  std::string guideWarnings() const {
+    std::string out = "[";
+    bool first = true;
+    for (const auto& w : manifest_.guideWarnings()) {
+      if (!first) out += ",";
+      first = false;
+      out += "\"";
+      for (char c : w) {
+        if (c == '"' || c == '\\') { out += '\\'; out += c; }
+        else if (static_cast<unsigned char>(c) < 0x20) out += ' ';
+        else out += c;
+      }
+      out += "\"";
+    }
+    return out + "]";
+  }
+
   // ENC-1698 — move the manifest view's X window locally (SPEC D5, D10; §5 Q5):
   // {"op":"pan","dx":f} | {"op":"zoom","factor":k,"anchor":a} | {"op":"reset"},
   // fractions of the current window (a drag of p px over a w px plot box is
@@ -953,6 +987,9 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("manifestCatalogue", &DcEngineHost::manifestCatalogue)
       .function("loadManifest", &DcEngineHost::loadManifest)
       .function("ingestColumns", &DcEngineHost::ingestColumns)
+      // ENC-1696 — manifest axes: high-DPI sizing, and what they could not draw.
+      .function("setPixelRatio", &DcEngineHost::setPixelRatio)
+      .function("guideWarnings", &DcEngineHost::guideWarnings)
       // ENC-1695 — streams bound by bufferId.
       .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
       .function("ingestFrame", &DcEngineHost::ingestFrame)

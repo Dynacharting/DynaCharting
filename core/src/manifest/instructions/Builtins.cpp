@@ -3,6 +3,7 @@
 // other file changes (SPEC §2.1).
 #include "Builtins.hpp"
 
+#include "AxisV1.hpp"
 #include "FitV1.hpp"
 #include "FollowV1.hpp"
 #include "TransformV0.hpp"
@@ -123,6 +124,7 @@ void registerV0Sections(InstructionRegistry& r) {
 void registerBuiltinInstructions(InstructionRegistry& r) {
   registerV0Sections(r);
   registerFitSection(r);  // ENC-1697
+  registerAxesSection(r);  // ENC-1696
   registerFollowSection(r);  // ENC-1698
 
   registerSourceColumnsV1(r);
@@ -152,6 +154,8 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerFitLifetimeV1(r);
   registerFitFixedV1(r);
   registerFitIncludeZeroV1(r);
+  registerAxisXV1(r);
+  registerAxisYV1(r);
   registerFollowLiveV1(r);       // ENC-1698
   registerFollowHoldOnPanV1(r);  // ENC-1698
 }

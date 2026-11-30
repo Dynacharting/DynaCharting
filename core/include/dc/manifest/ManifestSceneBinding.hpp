@@ -56,6 +56,7 @@ namespace dc {
 
 class CommandProcessor;
 class CpuBufferStore;
+class GlyphAtlas;
 class Scene;
 
 class ManifestSceneBinding {
@@ -69,6 +70,10 @@ class ManifestSceneBinding {
   // ENC-1697: fit transforms are kIdBase + kTransformOffset + i (i = fit index),
   // far above the marks' dense range.
   static constexpr Id kTransformOffset = 0x00800000ull;
+  // ENC-1696: guide (axis) objects are kIdBase + kGuideOffset + 8*i + k (i =
+  // guide index; k = 0..2 its lineAA buffer / geometry / draw item, 3..5 its
+  // textSDF ones). Their pane + layer are kIdBase+4 / kIdBase+5.
+  static constexpr Id kGuideOffset = 0x00400000ull;
 
   // One column of an ingestColumns call: the column name and its values as
   // doubles (what crosses the JS boundary). Converted to the column's dtype.
@@ -172,6 +177,28 @@ class ManifestSceneBinding {
   // beginFrame transaction is open.
   ManifestResult setSurfaceSize(int widthPx, int heightPx);
 
+  // ENC-1696 — device px per layout px (a canvas's devicePixelRatio). Gutters,
+  // axis fonts and line widths are layout px, so they keep their size on a
+  // high-DPI surface. Default 1. Must be finite and in (0, 16]. Like a resize:
+  // O(1) for the marks (one transform + one region), and the guides are redrawn.
+  ManifestResult setPixelRatio(double ratio);
+  double pixelRatio() const { return pixelRatio_; }
+
+  // ENC-1696 — the glyph atlas guide labels and titles are laid out with (the
+  // host's own, which its textSDF@1 backend uploads). Without one — or before a
+  // font is loaded into it — guides draw their spines and ticks but no text, and
+  // guideWarnings() says so; the text appears on the first render after a font
+  // arrives.
+  void setGlyphAtlas(GlyphAtlas* atlas) { atlas_ = atlas; }
+
+  // ENC-1696 — what the last guide redraw reported (a label that did not fit its
+  // gutter, no font loaded). Empty when all is well.
+  const std::vector<std::string>& guideWarnings() const { return guideWarnings_; }
+  // The guides' draw items (lineAA@1 spines/ticks, textSDF@1 labels/titles).
+  const std::vector<Id>& guideDrawItemIds() const { return guideItems_; }
+  Id guidePaneId() const { return idBase_ + 4; }
+  Id guideLayerId() const { return idBase_ + 5; }
+
   // ENC-1711 — the current layout box (LayoutBox.hpp). `fits` is false, and
   // `layoutRefusal()` names why, when the reserved gutters leave no plot area at
   // the current surface size: the manifest's marks are then NOT drawn (rather
@@ -271,6 +298,9 @@ class ManifestSceneBinding {
   ManifestResult applyLayout(const Manifest& m);
   ManifestResult checkReadableColumns(const Manifest& m) const;
   ManifestResult refuseInFrame(const char* who) const;
+  ManifestResult relayout(bool force);
+  ManifestResult refreshGuides();
+  void unwireGuides();
   void unwireMarks();
   bool command(const std::string& json, std::string* err);
 
@@ -305,6 +335,15 @@ class ManifestSceneBinding {
   bool hasXWindow_{false};
   double xWindow0_{0.0};
   double xWindow1_{0.0};
+  // ENC-1696 — guides.
+  double pixelRatio_{1.0};
+  GlyphAtlas* atlas_{nullptr};
+  bool guidePaneCreated_{false};
+  bool guidesWantFont_{false};  // the last redraw had text it could not draw
+  std::vector<Id> guideItems_;
+  std::vector<Id> guideGeometries_;
+  std::vector<Id> guideBuffers_;
+  std::vector<std::string> guideWarnings_;
   // ENC-1698 — the base transform (transformId()) carries the view window even
   // without a layout box: set from load when a follow policy is declared, and
   // the first time a viewport input puts the window in force. Sticky until the

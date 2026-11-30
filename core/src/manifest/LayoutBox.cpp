@@ -42,8 +42,55 @@ ClipRect PlotBox::gutter(GutterSide s) const {
   return g;
 }
 
-PlotBox computePlotBox(const LayoutPane& layout, int surfaceW, int surfaceH) {
+double PlotBox::clipPerPxX() const {
+  return surfaceW > 0 ? 2.0 * pixelRatio / surfaceW : 0.0;
+}
+double PlotBox::clipPerPxY() const {
+  return surfaceH > 0 ? 2.0 * pixelRatio / surfaceH : 0.0;
+}
+
+ClipRect PlotBox::band(const LayoutPane& layout, std::size_t index) const {
+  ClipRect r = pane;
+  GutterSide side = GutterSide::Left;
+  double before = 0.0;  // px of earlier reservations on the same side
+  double px = 0.0;
+  if (index < layout.reservations.size()) {
+    side = layout.reservations[index].side;
+    px = layout.reservations[index].px;
+    for (std::size_t i = 0; i < index; ++i)
+      if (layout.reservations[i].side == side) before += layout.reservations[i].px;
+  }
+  if (!fits) px = before = 0.0;
+  const double cx = clipPerPxX();
+  const double cy = clipPerPxY();
+  switch (side) {
+    case GutterSide::Left:
+      r.xMax = plot.xMin - before * cx;
+      r.xMin = r.xMax - px * cx;
+      break;
+    case GutterSide::Right:
+      r.xMin = plot.xMax + before * cx;
+      r.xMax = r.xMin + px * cx;
+      break;
+    case GutterSide::Top:
+      r.yMin = plot.yMax + before * cy;
+      r.yMax = r.yMin + px * cy;
+      break;
+    case GutterSide::Bottom:
+      r.yMax = plot.yMin - before * cy;
+      r.yMin = r.yMax - px * cy;
+      break;
+  }
+  return r;
+}
+
+PlotBox computePlotBox(const LayoutPane& layout, int surfaceW, int surfaceH,
+                       double pixelRatio) {
   PlotBox b;
+  if (!(pixelRatio > 0.0) || !std::isfinite(pixelRatio)) pixelRatio = 1.0;
+  b.surfaceW = surfaceW > 0 ? surfaceW : 0;
+  b.surfaceH = surfaceH > 0 ? surfaceH : 0;
+  b.pixelRatio = pixelRatio;
   b.pane = layout.region;
   b.plot = layout.region;
   double total = 0.0;
@@ -61,9 +108,10 @@ PlotBox computePlotBox(const LayoutPane& layout, int surfaceW, int surfaceH) {
     return b;
   }
 
-  // One surface pixel is 2/W clip units across and 2/H up.
-  const double cx = 2.0 / surfaceW;
-  const double cy = 2.0 / surfaceH;
+  // One layout pixel is pixelRatio surface pixels: 2*r/W clip units across and
+  // 2*r/H up (ENC-1696; r = 1 is ENC-1711's surface-pixel arithmetic exactly).
+  const double cx = b.clipPerPxX();
+  const double cy = b.clipPerPxY();
   const double left = b.gutterPx[static_cast<std::size_t>(GutterSide::Left)];
   const double right = b.gutterPx[static_cast<std::size_t>(GutterSide::Right)];
   const double top = b.gutterPx[static_cast<std::size_t>(GutterSide::Top)];
@@ -82,7 +130,8 @@ PlotBox computePlotBox(const LayoutPane& layout, int surfaceW, int surfaceH) {
     const double paneH = (b.pane.yMax - b.pane.yMin) * surfaceH / 2.0;
     b.reason = "the gutters (left " + fmt(left) + "px + right " + fmt(right) +
                "px, top " + fmt(top) + "px + bottom " + fmt(bottom) +
-               "px) leave less than one pixel of plot area in a " + fmt(paneW) + "x" +
+               "px" + (pixelRatio != 1.0 ? " at pixel ratio " + fmt(pixelRatio) : "") +
+               ") leave less than one pixel of plot area in a " + fmt(paneW) + "x" +
                fmt(paneH) + "px pane";
     b.plot = b.pane;
     return b;
