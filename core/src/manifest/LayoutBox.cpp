@@ -80,7 +80,7 @@ PlotBox computePlotBox(const LayoutPane& layout, int surfaceW, int surfaceH) {
 
 TransformParams plotBoxTransform(const PlotBox& box) {
   TransformParams t;
-  t.sx = static_cast<float>((box.plot.xMax - box.plot.xMin) / 2.0);
+  t.sx = static_cast<float>((box.pane.xMax - box.pane.xMin) / 2.0);  // MUTATION
   t.sy = static_cast<float>((box.plot.yMax - box.plot.yMin) / 2.0);
   t.tx = static_cast<float>((box.plot.xMax + box.plot.xMin) / 2.0);
   t.ty = static_cast<float>((box.plot.yMax + box.plot.yMin) / 2.0);
