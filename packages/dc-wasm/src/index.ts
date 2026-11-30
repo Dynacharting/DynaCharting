@@ -15,6 +15,8 @@ export type {
   TransformParams,
   EngineHostOptions,
   ControlRejection,
+  ManifestOp,
+  ManifestOutcome,
 } from "./EngineHost";
 
 // ENC-778 (Canvas & Tabs Redesign): capture the current framebuffer as a
