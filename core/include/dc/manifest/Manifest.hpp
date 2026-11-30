@@ -231,6 +231,11 @@ class Manifest {
 
   EncodePass encodePass_;
   std::vector<CompiledMark> compiled_;
+
+  std::vector<FitState> fitStates_;  // parallel to model_.fits
+  bool hasXWindow_{false};
+  double xWindow0_{0.0};
+  double xWindow1_{0.0};
 };
 
 }  // namespace dc
