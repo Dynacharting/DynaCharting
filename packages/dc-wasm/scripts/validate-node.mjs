@@ -503,10 +503,10 @@ delete noAxisManifest.axes;
 const badAxis = host.loadManifest(JSON.stringify({ ...axisManifest, layout: undefined }));
 assert(!badAxis.ok && /layout\.pane@1/.test(badAxis.error), `an axis without layout.pane@1 is refused naming it (${badAxis.error})`);
 
-function axisView(manifest) {
+async function axisView(manifest) {
   const ok = host.loadManifest(JSON.stringify(manifest));
   assert(ok.ok, `loadManifest(${manifest.id}${manifest.axes ? " + axes" : ""}) ok${ok.ok ? "" : ` — ${ok.error}`}`);
-  host.render(AW, AH); // records the surface size (returns -2: no WebGPU in node)
+  await host.render(AW, AH); // records the surface size (resolves -2: no WebGPU in node; ASYNCIFY makes it a promise)
   const ing = host.ingestColumns("ohlc", { t: cols.t, open: cols.open, high: cols.high, low: cols.low, close: cols.close });
   assert(ing.ok, `ingest ok${ing.ok ? "" : ` — ${ing.error}`}`);
   const doc = JSON.parse(host.getSceneDocument(false));
@@ -527,7 +527,7 @@ const inside = (f, stride, r) => {
   return "";
 };
 
-const withAxis = axisView(axisManifest);
+const withAxis = await axisView(axisManifest);
 const gutterW = (64 * 2) / AW; // 64 layout px at pixel ratio 1
 const titleH = ((Math.ceil(11 * 1.3) + 3) * 2) / AH; // the y title's top band
 assert(
@@ -555,7 +555,7 @@ assert(labelOut === "", `axis.y@1: every tick-label glyph is inside the left gut
 assert(titleGlyphs === "Price".length, `axis.y@1: the title's ${titleGlyphs} glyphs sit in the top gutter`);
 assert(host.guideWarnings() === "[]", `axis.y@1: no guide warnings (${host.guideWarnings()})`);
 
-const noAxis = axisView(noAxisManifest);
+const noAxis = await axisView(noAxisManifest);
 assert(noAxis.guides.length === 0, `without axis.y@1: zero axis draw items (got ${noAxis.guides.length})`);
 assert(
   noAxis.pane && noAxis.pane.clipXMin === -1 && noAxis.pane.clipXMax === 1 && noAxis.pane.clipYMin === -1 && noAxis.pane.clipYMax === 1,
@@ -566,7 +566,7 @@ assert(!noAxis.doc.panes?.[String(MANIFEST_BASE + 4)], "without axis.y@1: no gui
 // High-DPI: at pixel ratio 2 the same 64 layout px are 128 device px.
 const pr = host.setPixelRatio(2);
 assert(pr.ok, `setPixelRatio(2) ok${pr.ok ? "" : ` — ${pr.error}`}`);
-const hidpi = axisView(axisManifest);
+const hidpi = await axisView(axisManifest);
 assert(hidpi.pane && Math.abs(hidpi.pane.clipXMin - (-1 + 2 * gutterW)) < 1e-6, `pixel ratio 2: the gutter is 128 device px (${hidpi.pane?.clipXMin})`);
 assert(!host.setPixelRatio(0).ok, "setPixelRatio(0) refused");
 host.setPixelRatio(1);
