@@ -772,6 +772,10 @@ private:
   DcEngineStats stats_{};
   std::uint64_t ingestedBytesAccum_{0};
   std::uint64_t droppedBytesAccum_{0};
+
+  // ENC-1693 — declared LAST: it holds references to cp_, scene_ and store_,
+  // and is destroyed first.
+  dc::ManifestSceneBinding manifest_{cp_, scene_, store_};
 };
 
 }  // namespace
@@ -819,5 +823,9 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("listResources", &DcEngineHost::listResources)
       .function("getBufferBytes", &DcEngineHost::getBufferBytes)
       .function("bufferSize", &DcEngineHost::bufferSize)
-      .function("getSceneDocument", &DcEngineHost::getSceneDocument);
+      .function("getSceneDocument", &DcEngineHost::getSceneDocument)
+      // ENC-1693 — the manifest layer.
+      .function("manifestCatalogue", &DcEngineHost::manifestCatalogue)
+      .function("loadManifest", &DcEngineHost::loadManifest)
+      .function("ingestColumns", &DcEngineHost::ingestColumns);
 }
