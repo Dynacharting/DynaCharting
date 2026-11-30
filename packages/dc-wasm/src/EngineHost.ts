@@ -447,6 +447,110 @@ export class EngineHost {
     this.enqueueData(batch);
   }
 
+  // -------------------- manifest path (ENC-1743) --------------------
+  // The wasm manifest API (ENC-1693/1695), behind the SAME render guard as
+  // applyControl/enqueueData: touching the core while an ASYNCIFY render is
+  // suspended aborts the runtime, and mutating the scene mid-frame is unsafe.
+  // Each call runs now when the core is ready, no render is in flight and no
+  // earlier manifest call is still queued; otherwise it is queued and runs, in
+  // arrival order, when the render resolves (outcome → onManifestResult).
+  // This path is separate from the recipe path's queues (SPEC D7).
+
+  /** Register one StreamSchema (the `schema` object of a stream-schema frame, as JSON). */
+  registerStreamSchema(json: string): ManifestOutcome {
+    return this.manifestCall({ op: "registerStreamSchema", json });
+  }
+
+  /**
+   * Load (replace) the manifest view. A refusal carries the engine's message,
+   * which names the refused instruction / param, and leaves the previous view.
+   */
+  loadManifest(json: string): ManifestOutcome {
+    return this.manifestCall({ op: "loadManifest", json });
+  }
+
+  /**
+   * Ingest one binary dataplane frame on the manifest path. A frame whose
+   * bufferId no registered schema names is counted and dropped (not an error).
+   */
+  ingestFrame(frame: ArrayBuffer | Uint8Array): ManifestOutcome {
+    const bytes = frame instanceof Uint8Array ? frame : new Uint8Array(frame);
+    return this.manifestCall({ op: "ingestFrame", bytes });
+  }
+
+  /** Remove the manifest view, its stream schemas and its scene objects. */
+  clearManifest(): ManifestOutcome {
+    return this.manifestCall({ op: "clearManifest" });
+  }
+
+  /** Draw items in the core's scene (recipe + manifest). 0 before ready. */
+  drawItemCount(): number {
+    if (!this.ready || !this.core || this.rendering) return 0;
+    return this.core.drawItemCount();
+  }
+
+  private manifestCall(op: PendingManifestOp): ManifestOutcome {
+    if (this.ready && this.core && !this.rendering && this.pendingManifest.length === 0) {
+      const out = this.runManifestOp(this.core, op, false);
+      this.frameDirty = true;
+      return out;
+    }
+    if (op.op === "ingestFrame") {
+      if (this.pendingManifestFrames >= this.MAX_QUEUE) {
+        this.droppedBatches++;
+        return { op: op.op, ok: false, error: "manifest frame queue full: frame dropped", deferred: false };
+      }
+      this.pendingManifestFrames++;
+    }
+    this.pendingManifest.push(op);
+    this.frameDirty = true;
+    return { op: op.op, ok: true, error: "", deferred: true };
+  }
+
+  private runManifestOp(core: DcEngineHostInstance, op: PendingManifestOp, deferred: boolean): ManifestOutcome {
+    let out: ManifestOutcome;
+    switch (op.op) {
+      case "registerStreamSchema":
+      case "loadManifest": {
+        const r = core[op.op](op.json);
+        out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
+        break;
+      }
+      case "ingestFrame": {
+        const r = core.ingestFrame(op.bytes);
+        out = {
+          op: op.op,
+          ok: r.ok,
+          error: r.ok ? "" : r.error,
+          deferred,
+          ingestedRecords: r.ingestedRecords,
+          droppedFrames: r.droppedFrames,
+        };
+        break;
+      }
+      case "clearManifest":
+        core.clearManifest();
+        out = { op: op.op, ok: true, error: "", deferred };
+        break;
+    }
+    if (deferred) {
+      if (this.onManifestResult) this.onManifestResult(out);
+      else if (!out.ok) {
+        this.lastErrors.push({ code: "CONTROL_REJECTED", message: out.error, details: out.op });
+        console.warn(`[dc-wasm] ${out.op} rejected: ${out.error}`);
+      }
+    }
+    return out;
+  }
+
+  private drainManifest(): void {
+    if (!this.core || this.pendingManifest.length === 0) return;
+    const ops = this.pendingManifest;
+    this.pendingManifest = [];
+    this.pendingManifestFrames = 0;
+    for (const op of ops) this.runManifestOp(this.core, op, true);
+  }
+
   // -------------------- textures (ENC-532) --------------------
   /**
    * Upload CPU pixels for a logical textureId so the texturedQuad@1 pipeline can
@@ -1016,7 +1120,8 @@ export class EngineHost {
     if (
       this.pendingTextures.length === 0 &&
       this.pendingControl.length === 0 &&
-      this.dataQueue.length === 0
+      this.dataQueue.length === 0 &&
+      this.pendingManifest.length === 0
     )
       return;
     if (this.pendingTextures.length > 0) {
@@ -1039,6 +1144,7 @@ export class EngineHost {
       this.dataQueue = [];
       for (const batch of batches) this.core.applyDataBatch(new Uint8Array(batch));
     }
+    this.drainManifest();
     this.frameDirty = true;
   }
 
