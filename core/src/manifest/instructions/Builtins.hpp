@@ -15,6 +15,18 @@ void registerBuiltinInstructions(InstructionRegistry& r);
 
 // ----- data -----
 void registerSourceColumnsV1(InstructionRegistry& r);   // source.columns@1
+// ----- data: transforms (ENC-1709) -----
+void registerTransformFilterV1(InstructionRegistry& r);    // transform.filter@1
+void registerTransformFormulaV1(InstructionRegistry& r);   // transform.formula@1
+void registerTransformWindowV1(InstructionRegistry& r);    // transform.window@1
+void registerTransformBinV1(InstructionRegistry& r);       // transform.bin@1
+void registerTransformAggregateV1(InstructionRegistry& r); // transform.aggregate@1
+void registerTransformSortV1(InstructionRegistry& r);      // transform.sort@1
+void registerTransformStackV1(InstructionRegistry& r);     // transform.stack@1
+void registerTransformSampleV1(InstructionRegistry& r);    // transform.sample@1
+void registerTransformJoinV1(InstructionRegistry& r);      // transform.join@1
+void registerTransformLookupV1(InstructionRegistry& r);    // transform.lookup@1
+void registerTransformCustomComputeV1(InstructionRegistry& r);  // transform.customCompute@1
 // ----- layout -----
 void registerCoordsCartesianV1(InstructionRegistry& r); // coords.cartesian@1
 // ----- scale -----

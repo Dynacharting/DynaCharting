@@ -87,7 +87,7 @@ ManifestResult applyV0Scale(const InstructionNode& node, ManifestModel& m,
     if (!src) {
       return {ManifestStatus::DanglingRef,
               node.where + ": domainFrom.data '" + dataId +
-                  "' does not resolve to a data source"};
+                  "' does not resolve to a data source or transform"};
     }
     std::vector<std::string> fields;
     auto fIt = from.FindMember("field");
@@ -102,7 +102,7 @@ ManifestResult applyV0Scale(const InstructionNode& node, ManifestModel& m,
     for (const auto& f : fields) {
       auto cit = src->columnByName.find(f);
       if (cit == src->columnByName.end()) {
-        return {ManifestStatus::DanglingRef,
+        return {ManifestStatus::UnknownColumn,
                 node.where + ": domainFrom field '" + f +
                     "' is not a column of source '" + dataId + "'"};
       }

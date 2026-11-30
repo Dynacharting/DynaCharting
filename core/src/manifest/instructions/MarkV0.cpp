@@ -111,9 +111,17 @@ ManifestResult applyV0Mark(const InstructionNode& node, ManifestModel& m,
   if (!src) {
     return {ManifestStatus::DanglingRef,
             node.where + ": from '" + decl.from +
-                "' does not resolve to a data source"};
+                "' does not resolve to a data source or transform"};
   }
   decl.tableId = src->tableId;
+  // §6.1 #4 streaming-class coherence: the producing transform says when a mark
+  // drawing from it cannot render every frame. A warning, not a failure.
+  if (!src->cadenceNote.empty()) {
+    m.notes.push_back({decl.id, "marks['" + decl.id + "'].from",
+                       "mark '" + decl.id + "' draws from " + src->cadenceNote +
+                           ": the mark cannot render perFrame off it — "
+                           "DOWNGRADED to the producer's cadence"});
+  }
 
   // pipeline: explicit key, else the mark's default. ENC-993: a line DEFAULTS to
   // lineAA@1, so a manifest pinning "line2d@1" opts out and must resolve to it.
@@ -210,7 +218,7 @@ ManifestResult applyV0Mark(const InstructionNode& node, ManifestModel& m,
     // §6.1 #1: field must resolve to a column of the mark's source.
     auto cit = src->columnByName.find(cd.field);
     if (cit == src->columnByName.end()) {
-      return {ManifestStatus::DanglingRef,
+      return {ManifestStatus::UnknownColumn,
               node.where + " channel '" + key + "': field '" + cd.field +
                   "' is not a column of source '" + decl.from + "'"};
     }

@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **199** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **200** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "199/199 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "200/200 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,15 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 251  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 199  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 252  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 200  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2007-2657` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 199 outside, 251 total. (It was `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
+`core/CMakeLists.txt:2021-2671` — verified by counting, not assumed: 52 `add_test(` inside that
+one block, 200 outside, 252 total. (It was `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
-374, 391 and 2007, and the first three contain **no** `add_test` at all, so the "fourth hit"
+374, 391 and 2021, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
 
 **Target-level gap: 51 executables**, and the breakdown matters because two of the things people
@@ -154,6 +154,10 @@ was made, so the executable counts are carried forward from ENC-1432.
 default-build test (`dc_enc1691_instruction_registry`), taking the pair to **199/251** with the
 gap UNCHANGED at **52**; default `ctest` 199/199 green. The `DC_HAS_DAWN` block moved to
 `2007-2657` and still holds exactly 52 `add_test(`. No Dawn build was made.
+**Restamped** on the ENC-1709 branch (base `d113b65`), 2026-11-30 — ENC-1709 added one
+default-build test (`dc_enc1709_validator_parity`), taking the pair to **200/252** with the
+gap UNCHANGED at **52**; default `ctest` 200/200 green. The `DC_HAS_DAWN` block moved to
+`2021-2671` and still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
@@ -527,10 +531,13 @@ reason than "the engine has no layout".
 
 **Three independent proofs of unreachability:**
 
-1. **No op-string dispatch.** The literal `"treemap"` occurs exactly once in the whole repo —
-   its own accessor. `ManifestValidator::buildNode` (`core/src/manifest/ManifestValidator.cpp:776`)
-   dispatches `filter, formula, window, bin, aggregate, sort, stack, sample, join/lookup,
-   customCompute` and no hierarchy op.
+1. **No op-string dispatch.** The literal `"treemap"` occurs in no dispatch — only its own
+   accessor (and an absence assertion in `dc_engine_host.sections.test.ts`). Since ENC-1709 the
+   manifest's transform ops are registered instruction units (`core/src/manifest/instructions/Transform*.cpp`):
+   `transform.{filter, formula, window, bin, aggregate, sort, stack, sample, join, lookup,
+   customCompute}@1` and no hierarchy op. (Before ENC-1709 the same list lived in
+   `ManifestValidator::buildNode`, which no longer exists.) Exposing one is now one new unit file
+   plus one line in `Builtins.cpp`.
 2. **`createTransform` is a different concept entirely** — affine 2D
    (`core/src/commands/CommandProcessor.cpp:619`, `:644`), with no `op` field. Passing
    `{"cmd":"createTransform","op":"treemap"}` returns `ok:true` and silently creates an identity
@@ -547,7 +554,8 @@ otherwise unused.
 **Re-check.**
 ```bash
 grep -rn '"treemap"' core packages --include='*.cpp' --include='*.hpp' --include='*.ts' \
-  | grep -v node_modules                                                   # 1 hit: its own op()
+  | grep -v node_modules            # 2 hits: its own op() + an absence assertion in a wasm test
+ls core/src/manifest/instructions/ | grep '^Transform'   # the registered ops; no hierarchy op
 strings packages/dc-wasm/wasm/dc_engine_host.wasm | grep -ci treemap       # 0
 # non-test, non-self includers of each layout header:
 for h in CollisionSolver LayoutGrid Anchor LayoutInteraction PaneLayout LayoutManager; do
@@ -580,6 +588,11 @@ mark them explicitly as internal/unshipped.
 all 17 `transform/transforms/` and all 5 `layout/` TUs are among the 132 `libdc.a` members
 wasm-ld never extracts. A rebuild that adds one export does not resurrect unreachable code —
 only a reference does.
+**Restamped** on the ENC-1709 branch (base `d113b65`), 2026-11-30 — proof 1 rewritten: the op
+dispatch it cited (`ManifestValidator::buildNode`) became registered transform units, still with
+no hierarchy op. The `"treemap"` grep now finds **2** hits, the second
+`packages/dc-wasm/wasm/dc_engine_host.sections.test.ts:108`, a test asserting `treemap` is
+ABSENT from the wasm (it predates ENC-1709). The `strings` and includer rows were not re-run.
 
 ---
 
@@ -704,7 +717,7 @@ own PR had to fix in five other entries.
 **Claim.** `ArcOptions` — the polar centre and the chord count for `Mark::Arc` — is a
 **defaulted parameter that no production caller ever passes**. Both call sites,
 `Manifest::build` and `InteractionRuntime::compileAll`, stop at `lineStyle`. So every `arc`
-mark authored through a manifest (`"type":"arc"`, `ManifestValidator.cpp:260`) is pinned to
+mark the encode pass draws (`Mark::Arc`; no manifest instruction reaches it — see the ENC-1709 restamp) is pinned to
 `polar.centerX/centerY = 0,0`, and there is no manifest key that moves it.
 
 Worse, `polarToClip` maps `(theta, r)` to `cx + r*cos(theta), cy + r*sin(theta)` in **clip**
@@ -771,6 +784,11 @@ is unchanged and no chart uses `"arc"`. The registry did not add an `arc` unit: 
 `Manifest::load` never accepted `"type":"arc"` (only `ManifestValidator` does), so under the
 registry a manifest arc is an unknown instruction (`mark.arc@1`) — still true that no manifest
 key moves the centre. The render measurement is carried forward.
+**Restamped** on the ENC-1709 branch (base `d113b65`), 2026-11-30 — greps 1, 3 and 4 re-run,
+unchanged. ENC-1709 put `ManifestValidator` on the same registry, so it no longer knows
+`"arc"` either: **neither** manifest front-end accepts an arc mark (`mark.arc@1` is an unknown
+instruction in both). The claim survives at the `EncodePass` level, which is where both call
+sites still pass no `ArcOptions`; a `mark.arc@1` unit would have to surface them.
 
 ## DC-L12 — A candle6 `halfWidth` is a request, not the rendered width 🟡
 
@@ -1697,6 +1715,44 @@ directory has to follow; it is not this repo's to edit (ENC-1384).
 
 ---
 
+
+## DC-L-1709 — A manifest's `transforms` load and validate, and `Manifest::build` refuses to draw them 🟡
+
+**Claim.** Since ENC-1709 the eleven transform ops (`transform.{filter, formula, window, bin,
+aggregate, sort, stack, sample, join, lookup, customCompute}@1`) are registered instruction units,
+so `Manifest::load` and `ManifestValidator` both ACCEPT a manifest whose marks draw `from` a
+transform, or whose scale auto-domains over one (`domainFrom.data`). They are typed data-free —
+each unit runs the real ENC-616 node's `inferSchema` (or the customCompute sandbox) — but
+**nothing on the manifest path executes them**: `Manifest::build` never builds a `TransformDag`,
+so a transform's output dataset has no bytes. `build()` therefore refuses, naming the mark or
+scale and the transform (`TransformNotExecuted`), instead of drawing an empty frame.
+
+**Why it bites.** "The validator says it is valid" is no longer "it renders" for exactly this one
+case. Two of the three ContextKit few-shot anchors (candle + SMA, bin → aggregate → rect) are in
+it. Before ENC-1709 those same manifests were refused at **load** (`UnknownTopLevelKey`
+'transforms'), so nothing that used to render stopped rendering.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1691_instruction_registry dc_uce_manifest_validate
+./build/core/dc_enc1691_instruction_registry 2>&1 | grep 'refused at build'
+# -> two PASS lines: the transform anchors load, and build() refuses them naming the transform
+grep -n 'TransformNotExecuted' core/src/manifest/Manifest.cpp   # the two refusals in build()
+grep -rn 'TransformDag' core/src/manifest/                      # -> (no output)
+```
+
+**Working around it.** Run the transform yourself (`TransformDag`, `StreamingScheduler`) and feed
+its output into a manifest SOURCE, or point the mark at the transform's input source.
+
+**Ticket.** None. Executing transforms in `Manifest::build` (a `TransformDag` per manifest, its
+outputs ingested as the derived tables `finalizeTransforms` already defines) is new capability,
+outside SPEC `specs/2026-11-30-manifest-view-plan` §6.
+
+**Verified at** the ENC-1709 branch (base `d113b65`), 2026-11-30 — the re-check above run after
+the port: both anchor PASS lines print, two `TransformNotExecuted` returns in `build()`, no
+`TransformDag` under `core/src/manifest/`.
+
+---
 
 ## DC-L-1112 — The browser wasm contains 16 of the core's 148 translation units, and 22 whole subsystems are not in it at all 🔴
 
