@@ -271,8 +271,8 @@ merged main, independently of the implementing agent.
 effect on any rendered pixel**. The item draws in its flat base colour. This is true of the
 native Dawn renderer, not merely of the WASM build.
 
-**Where it dies.** The command parses (`core/src/commands/CommandProcessor.cpp:190` →
-`:1326`; they were `:171`/`:1275` before ENC-1680 inserted a buffer-delete hook above both) and the state is stored on the DrawItem (`core/include/dc/scene/Types.hpp:130-136`:
+**Where it dies.** The command parses (`core/src/commands/CommandProcessor.cpp:199` →
+`:1345`; they were `:171`/`:1275` before ENC-1680 inserted a buffer-delete hook above both) and the state is stored on the DrawItem (`core/include/dc/scene/Types.hpp:130-136`:
 `gradientType`, `gradientAngle`, `gradientColor0/1`, `gradientCenter`, `gradientRadius`). It is
 then faithfully round-tripped by the serializer, the reconciler and the scene document — and
 read by **no renderer backend at all**. All 13 Dawn backends live under `core/src/gpu/`
@@ -1849,9 +1849,9 @@ functions and 0 matching `EncodePass`, `markSpecOf`, `Recipe`, `Manifest`, `Tabl
 197/197 with `dc_gpu`, `dc_json_host` and the headless servers excluded at configure time
 (DC-L01).
 **Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact
-with a buffer-delete hook in `DcEngineHost` (2,986,694 → 3,007,422 bytes; a `std::function` and its
-lambda): `wasm-census.sh` still reports **148 total, 16 extracted**, the probe relink equals the new
-artifact after stripping `name`, and 8,831 defined functions. The TU set is unchanged.
+with a buffer-delete hook in `DcEngineHost` (2,986,694 → 3,034,126 bytes; a `std::function`, its lambda and
+the in-frame snapshot/rollback): `wasm-census.sh` still reports **148 total, 16 extracted**, the probe relink equals the new
+artifact after stripping `name`, and 8,935 defined functions. The TU set is unchanged.
 
 ---
 
