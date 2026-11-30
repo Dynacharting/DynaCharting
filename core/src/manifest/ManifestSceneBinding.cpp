@@ -221,16 +221,26 @@ ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
 }
 
 ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
-  if (widthPx == surfaceW_ && heightPx == surfaceH_) return {};
+  const bool sameSize = widthPx == surfaceW_ && heightPx == surfaceH_;
   if (!hasLayout()) {
     surfaceW_ = widthPx;
     surfaceH_ = heightPx;
     return {};
   }
+  // The control path may have deleted the reserved pane (taking the marks' draw
+  // items with it) or the plot-box transform (leaving the marks unmapped under
+  // the plot-box scissor). The host calls this every render, so repair it here
+  // rather than waiting for the next ingest.
+  const bool healthy = scene_.getPane(paneId()) && scene_.getTransform(transformId());
+  if (sameSize && healthy) return {};
   // Refused BEFORE the size is recorded, so the next call retries the change.
   if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
   surfaceW_ = widthPx;
   surfaceH_ = heightPx;
+  if (!healthy) {
+    unwireMarks();
+    return wire(*manifest_);
+  }
   const bool fitted = box_.fits;
   const PlotBox next = computePlotBox(manifest_->model().layout, surfaceW_, surfaceH_);
   if (next.fits == fitted) return applyLayout(*manifest_);  // O(1): region + transform
@@ -264,8 +274,11 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   }
 
   // Accepted: the new manifest replaces the old one, with no rows yet. Over
-  // empty columns every mark has 0 vertices, so wire() creates nothing and
-  // cannot fail; the marks appear on the first ingest that gives them rows.
+  // empty columns every mark has 0 vertices, so wire() creates no mark objects;
+  // the marks appear on the first ingest that gives them rows. ENC-1711: wire()
+  // also applies the layout box, whose pane and transform were both created
+  // above, so its only remaining failure is a setPaneRegion / setTransform on
+  // ids this binding has just verified it owns.
   unwireMarks();
   manifest_ = std::move(next);
   json_ = jsonText;

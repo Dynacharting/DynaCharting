@@ -58,7 +58,7 @@ std::string manifestWith(const std::string& layoutJson, const std::string& guide
   if (!layoutJson.empty()) m += R"("layout":)" + layoutJson + ",";
   m += R"("scales":[
     {"id":"x","type":"linear","domainFrom":{"data":"s","field":"t"},"range":[-1,1]},
-    {"id":"y","type":"linear","domainFrom":{"data":"s","fields":["v","l","h"]},"range":[-1,1]},
+    {"id":"y","type":"linear","domainFrom":{"data":"s","field":"v"},"range":[-1,1]},
     {"id":"xc","type":"linear","domainFrom":{"data":"s","field":"t"},"range":[-0.9,0.9]},
     {"id":"yc","type":"linear","domainFrom":{"data":"s","fields":["l","h"]},"range":[-0.9,0.9]}],
   "marks":[
@@ -404,6 +404,75 @@ int main() {
     h.mb.clear();
     check(h.scene.transformIds().empty() && h.scene.paneIds().empty(),
           "clear: the plot-box transform and the pane are gone");
+  }
+
+  // ---- 5b) vertical gutters + a sub-pane: the y half of the map (review) ------
+  {
+    Host h;
+    h.mb.setSurfaceSize(800, 600);
+    const std::string guides =
+        R"([{"id":"t","type":"testGutter","side":"top","px":30},)"
+        R"({"id":"b","type":"testGutter","side":"bottom","px":60}])";
+    // A pane in the upper-right quarter-ish: x [0, 1], y [-0.5, 1].
+    auto r = h.mb.load(manifestWith(
+        R"({"type":"pane","region":{"clipXMin":0,"clipXMax":1,"clipYMin":-0.5,"clipYMax":1}})",
+        guides));
+    if (!r.ok()) std::printf("    load: %s\n", r.message.c_str());
+    check(r.ok() && h.mb.ingestColumns("s", rows(12)).ok(),
+          "vertical: sub-pane + 30px top + 60px bottom loads and ingests");
+    const dc::PlotBox& b = h.mb.plotBox();
+    // 1px = 2/600 clip units vertically: top 30px -> 0.1, bottom 60px -> 0.2.
+    check(b.fits && near(b.plot.yMax, 0.9) && near(b.plot.yMin, -0.3) &&
+              near(b.plot.xMin, 0.0) && near(b.plot.xMax, 1.0) && paneRegionIs(h, b.plot),
+          "vertical: plot box y [-0.3, 0.9] (top lowers yMax by 30px, bottom raises yMin "
+          "by 60px), x == the pane, region == plot box");
+    const dc::Transform* t = h.scene.getTransform(h.mb.transformId());
+    check(t && near(t->params.sy, 0.6) && near(t->params.ty, 0.3) && near(t->params.sx, 0.5) &&
+              near(t->params.tx, 0.5),
+          "vertical: transform sy 0.6 / ty 0.3 / sx 0.5 / tx 0.5");
+    Extent e;
+    int n = 0;
+    check(sceneExtent(h, e, &n) && n == 3 && insideRect(e, b.plot) &&
+              near(e.yMax, 0.9, 1e-5) && near(e.yMin, -0.3, 1e-5) && near(e.xMin, 0.0, 1e-5),
+          "vertical: the data's y extremes land exactly on the plot box's top and bottom");
+  }
+
+  // ---- 5c) the control path deletes the transform / the pane (review) --------
+  {
+    Host h;
+    h.mb.setSurfaceSize(800, 600);
+    check(h.mb.load(manifestWith(R"({"type":"pane"})", leftGuide(40))).ok() &&
+              h.mb.ingestColumns("s", rows(12)).ok(),
+          "repair: layout manifest loaded with rows");
+    const std::string delT =
+        R"({"cmd":"delete","id":)" + std::to_string(h.mb.transformId()) + "}";
+    check(h.cp.applyJsonText(delT).ok && !h.scene.getTransform(h.mb.transformId()),
+          "repair: control path deleted the plot-box transform");
+    Extent e;
+    int n = 0;
+    check(h.mb.setSurfaceSize(800, 600).ok() && h.scene.getTransform(h.mb.transformId()) &&
+              sceneExtent(h, e, &n) && n == 3 && near(e.xMin, -0.9, 1e-5),
+          "repair: the next same-size setSurfaceSize restores it; marks mapped again");
+    const std::string delP = R"({"cmd":"delete","id":)" + std::to_string(h.mb.paneId()) + "}";
+    check(h.cp.applyJsonText(delP).ok && !h.scene.getPane(h.mb.paneId()),
+          "repair: control path deleted the manifest pane (and its draw items)");
+    Extent e2;
+    check(h.mb.setSurfaceSize(800, 600).ok() && h.scene.getPane(h.mb.paneId()) &&
+              h.mb.drawItemIds().size() == 3 && sceneExtent(h, e2, &n) && n == 3 &&
+              paneRegionIs(h, h.mb.plotBox().plot),
+          "repair: the next setSurfaceSize recreates the pane and re-wires the 3 marks");
+  }
+
+  // ---- 5d) a sub-pixel plot box is refused, not drawn as an empty scissor -----
+  {
+    dc::LayoutPane p;
+    p.declared = true;
+    p.reservations.push_back({dc::GutterSide::Left, 799.6, "test"});
+    const dc::PlotBox b = dc::computePlotBox(p, 800, 600);
+    check(!b.fits && b.reason.find("left 799.6px") != std::string::npos,
+          "sub-pixel: 0.4px of plot width does not fit, named [" + b.reason + "]");
+    p.reservations[0].px = 799.0;
+    check(dc::computePlotBox(p, 800, 600).fits, "sub-pixel: exactly 1px of plot width fits");
   }
 
   // ---- 11) a reservation before the size is known waits -----------------------

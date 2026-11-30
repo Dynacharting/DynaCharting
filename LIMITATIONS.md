@@ -1819,7 +1819,7 @@ cmake --build build --target dc_enc1693_manifest_scene && ./build/core/dc_enc169
 #  -> ENC-1693 PASS (scene == compile output byte for byte; every refusal named; D7 pane survives)
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/\[manifest\]/,/\[surface\]/p'
 #  -> manifestCatalogue() === committed catalogue.json; +2 draw items; candle 20 -> 21 instances
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5481949 (5437968 at ENC-1693)
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5483691 (5437968 at ENC-1693)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh \
   dc::Manifest::load dc::EncodePass::compile dc::catalogueJson dc::ManifestSceneBinding::ingestColumns
 #  -> all PRESENT, exit 0
@@ -1835,7 +1835,7 @@ units would be a second vocabulary, which D8 forbids).
 **Verified at** the ENC-1693 branch (base `2316a52`), 2026-11-30 — the re-check above: native
 test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT.
 **Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — native test PASS, the node
-block PASS, the four symbols PRESENT; the module is now **5,481,949 B** (+43,981 B for
+block PASS, the four symbols PRESENT; the module is now **5,483,691 B** (+45,723 B for
 `layout.pane@1`, the layout box and `setSurfaceSize`, DC-L-1711). Limits (1)–(5) unchanged.
 
 ---
@@ -1858,7 +1858,7 @@ Three things about it will surprise the first instruction that reserves (ENC-169
    Until the first `render()`, a manifest with a non-zero reservation has no plot box: its marks
    are not wired (`drawItemCount()` does not grow) and `layoutRefusal()` says the size is not
    known. Zero reservations need no size. The same refusal-and-no-marks applies when the gutters
-   are wider than the pane; the marks reappear on the first size that fits. Neither refusal is
+   leave less than one pixel of plot area; the marks reappear on the first size that fits. Neither refusal is
    on the wasm surface yet — the native `layoutRefusal()` is not exported.
 3. **One pane per manifest, and its scissor IS the plot box.** The binding sets the manifest
    pane's region to the plot box and attaches one transform (`kIdBase+3`, pane-local clip → plot
@@ -2078,8 +2078,8 @@ the re-check above returned exactly the PRESENT/ABSENT split it now states, 16,9
 64 of 176 extracted; `validate-node.mjs` PASS.
 **Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — `layout.pane@1` added two
 archive members (`LayoutBox.cpp`, `instructions/LayoutPane.cpp`), both extracted: the artifact is
-`sha256 8eec47ff…`, 5,481,949 B (+43,981); the re-check above returned the same PRESENT/ABSENT
-split, 17,048 functions, **66 of 178** extracted, the same 16 zero-code subsystems (`core/src/layout/`
+`sha256 c3209ca4…`, 5,483,691 B (+45,723); the re-check above returned the same PRESENT/ABSENT
+split, 17,049 functions, **66 of 178** extracted, the same 16 zero-code subsystems (`core/src/layout/`
 is the unrelated legacy layout subsystem, still zero); `validate-node.mjs` PASS.
 **Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact
 with a buffer-delete hook in `DcEngineHost` (2,986,694 → 3,034,126 bytes; a `std::function`, its lambda and
