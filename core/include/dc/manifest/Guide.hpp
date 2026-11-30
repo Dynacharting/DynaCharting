@@ -43,9 +43,10 @@ class Manifest;
 // Which axis of the pane a scale places values along.
 enum class GuideDir : std::uint8_t { X = 0, Y = 1 };
 
+// Alignment of a text run's DRAWN BOX (the union of its glyph quads — exactly
+// what lands on screen) against its anchor point.
 enum class TextAlignH : std::uint8_t { Left, Center, Right };
-// Vertical anchor of a text run: its top, its visual middle, or its baseline.
-enum class TextAlignV : std::uint8_t { Top, Middle, Baseline };
+enum class TextAlignV : std::uint8_t { Top, Middle, Bottom };
 
 // One run of text, anchored at (x, y) in canvas clip units.
 struct GuideText {
@@ -53,7 +54,7 @@ struct GuideText {
   double x{0.0};
   double y{0.0};
   TextAlignH alignH{TextAlignH::Left};
-  TextAlignV alignV{TextAlignV::Baseline};
+  TextAlignV alignV{TextAlignV::Bottom};
   double fontPx{11.0};  // the run's ascent-to-descent height, in LAYOUT px
 };
 
