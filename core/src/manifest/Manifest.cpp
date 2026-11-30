@@ -253,6 +253,14 @@ bool Manifest::refit(const BufferByteSource& src) {
                  std::max(view_.x0, view_.x1))) {
     stale = true;  // the X reference no longer resolves the window: re-encode
   }
+  // Review fix: a view that just went inactive (a reset with no follow policy)
+  // shows the X scale's own domain with an identity transform, so bytes encoded
+  // against a moved reference would be drawn in the wrong place: re-encode.
+  if (!view_.active && view_.anchored && !view_.xScaleId.empty()) {
+    const ManifestModel::ScaleEntry* xs = model_.scaleEntry(view_.xScaleId);
+    const Domain& dom = xs->scale->domain();
+    if (!dom.empty && (dom.min != view_.ref0 || dom.max != view_.ref1)) stale = true;
+  }
   updateViewTransform();
   const bool fitStale = runFits(src);
   return stale || fitStale;
@@ -317,7 +325,9 @@ void Manifest::updateView(const BufferByteSource& src, bool rescan) {
           for (std::size_t i = done; i < n; ++i)
             fold(ts ? static_cast<double>(tcol[i]) : static_cast<double>(fcol[i]));
           done = n;
-          rows = std::max(rows, n);
+          // Review fix: the SUM over x fields, so an append to any source (not
+          // just the largest) is a growth that re-pins follow.live@1.
+          rows += n;
         }
         if (shrank) break;
       }
@@ -414,10 +424,14 @@ ManifestResult Manifest::viewportInput(const ViewportInput& in) {
     if (!std::isfinite(in.dx)) {
       return fail(ManifestStatus::BadParam, "setViewportInput: pan 'dx' must be finite");
     }
+    if (in.dx == 0.0) return {};  // a click, not a pan: nothing moves
     input_.touched = true;
     input_.width = w;
     input_.x0 = view_.x0 + in.dx * w;
-    input_.following = false;  // live resumes on the next append; holdOnPan on reset
+    // A pan back in time stops following (live resumes on the next append,
+    // holdOnPan on reset). A pan toward newer x while pinned cannot leave the
+    // newest edge (the clamp holds it there), so it keeps following.
+    if (!(view_.following && in.dx > 0.0)) input_.following = false;
     return {};
   }
   // Zoom.
