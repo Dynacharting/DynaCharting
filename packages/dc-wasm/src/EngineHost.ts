@@ -363,7 +363,7 @@ export class EngineHost {
       this.core.applyDataBatch(new Uint8Array(batch));
     }
     this.dataQueue = [];
-    // mutated
+    this.drainManifest();
     this.frameDirty = true;
   }
 
@@ -511,7 +511,7 @@ export class EngineHost {
       this.ready &&
       this.core &&
       !this.rendering &&
-      true &&
+      !this.drainingManifest &&
       this.pendingManifest.length === 0
     ) {
       const out = this.runManifestOp(this.core, op, false);
