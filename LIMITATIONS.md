@@ -186,6 +186,9 @@ UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
 added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **211/263** with
 the gap UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block holds exactly
 52 `add_test(` (block at `2127-2777`). No Dawn build was made.
+**Restamped** on the ENC-1721 branch (base `c127091`), 2026-11-30 — ENC-1721 added one
+default-build test (`dc_enc1721_consume_rule`), taking the pair to **212/264** with the gap
+UNCHANGED at **52**; default `ctest` 212/212 green. No Dawn build was made.
 
 ---
 
