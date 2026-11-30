@@ -314,6 +314,10 @@ ManifestResult ManifestSceneBinding::ingestColumns(
   if (!r.ok()) {
     for (auto& [id, size] : before) columns_[id].resize(size);
     rows_[sourceId].count -= n;
+    // ENC-1710: refused by reconcile() before any scale folded or any byte was
+    // written — the view is still the previous one, so leave it be (a re-load
+    // and rebuild would meet the same refusal and unwire everything).
+    if (refusedBeforeWrite_) return r;
     // The scales' running domains have already folded the rejected rows, and a
     // domain over a column restored to 0 rows is never reset (the reducer skips
     // a null column). Re-load the same manifest so every scale starts clean,
@@ -357,7 +361,11 @@ BufferByteSource ManifestSceneBinding::columnSource() const {
 // deleted and re-created on an append.
 ManifestResult ManifestSceneBinding::rebuild() {
   // Nothing may reach the store until the scene is known to be ours and intact.
-  if (ManifestResult r = reconcile(); !r.ok()) return r;
+  refusedBeforeWrite_ = false;
+  if (ManifestResult r = reconcile(); !r.ok()) {
+    refusedBeforeWrite_ = true;
+    return r;
+  }
   ManifestResult r = manifest_->update(columnSource(), store_, idBase_ + 16);
   if (!r.ok()) return r;
   return sync(*manifest_);
