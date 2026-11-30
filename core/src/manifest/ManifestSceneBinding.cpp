@@ -356,9 +356,75 @@ BufferByteSource ManifestSceneBinding::columnSource() const {
 // patches the scene's vertex counts. Ids are stable, so no scene object is
 // deleted and re-created on an append.
 ManifestResult ManifestSceneBinding::rebuild() {
+  // Nothing may reach the store until the scene is known to be ours and intact.
+  if (ManifestResult r = reconcile(); !r.ok()) return r;
   ManifestResult r = manifest_->update(columnSource(), store_, idBase_ + 16);
   if (!r.ok()) return r;
   return sync(*manifest_);
+}
+
+// Mark i's ids, exactly as Manifest::build/update allocate them off idBase+16.
+ManifestSceneBinding::MarkIds ManifestSceneBinding::markIds(std::size_t i) const {
+  const Id first = idBase_ + 16 + 3 * static_cast<Id>(i);
+  return MarkIds{first, first + 1, first + 2};
+}
+
+// ENC-1710 — runs BEFORE update() writes to the store. An incremental update
+// appends onto bytes it packed earlier, so those bytes and the scene objects
+// around them must still be ours and unedited:
+//   * a wired mark whose draw item, geometry or buffer is gone, whose draw item
+//     was re-bound or moved off our layer, or whose store bytes were changed by
+//     anyone else since sync() (the store version moved: a host's
+//     buffer-deleted hook, a control-path applyDataBatch / bufferKeepLast on our
+//     id …) is dropped — what is left of it deleted NOW, so a host hook that
+//     empties the store fires before the repack, not after — and every mark is
+//     repacked;
+//   * a mark not yet wired must find all three of its ids free: a control-path
+//     object squatting on one is refused by name before a byte is written, so a
+//     refused ingest changes nothing that was visible (not even the squatter's
+//     render-store bytes).
+ManifestResult ManifestSceneBinding::reconcile() {
+  const auto& marks = manifest_->model().marks;
+  bool lost = false;
+  for (std::size_t i = 0; i < marks.size(); ++i) {
+    const std::string& markId = marks[i].id;
+    const MarkIds ids = markIds(i);
+    if (wired_.count(markId)) {
+      const DrawItem* di = scene_.getDrawItem(ids.drawItem);
+      auto ver = storeVersion_.find(ids.buffer);
+      const bool intact =
+          di && di->geometryId == ids.geometry && di->layerId == layerId() &&
+          scene_.getLayer(layerId()) && scene_.getGeometry(ids.geometry) &&
+          scene_.getBuffer(ids.buffer) && ver != storeVersion_.end() &&
+          ver->second == store_.getCpuDataVersion(ids.buffer);
+      if (intact) continue;
+      command(R"({"cmd":"delete","id":)" + std::to_string(ids.drawItem) + "}", nullptr);
+      command(R"({"cmd":"delete","id":)" + std::to_string(ids.geometry) + "}", nullptr);
+      command(R"({"cmd":"delete","id":)" + std::to_string(ids.buffer) + "}", nullptr);
+      store_.setCpuData(ids.buffer, nullptr, 0);
+      auto drop = [](std::vector<Id>& v, Id id) {
+        v.erase(std::remove(v.begin(), v.end(), id), v.end());
+      };
+      drop(drawItems_, ids.drawItem);
+      drop(geometries_, ids.geometry);
+      drop(buffers_, ids.buffer);
+      storeVersion_.erase(ids.buffer);
+      wired_.erase(markId);
+      lost = true;
+    } else {
+      for (Id id : {ids.drawItem, ids.geometry, ids.buffer}) {
+        if (scene_.getDrawItem(id) || scene_.getGeometry(id) || scene_.getBuffer(id) ||
+            scene_.getPane(id) || scene_.getLayer(id)) {
+          return fail(ManifestStatus::DuplicateId,
+                      "manifest mark '" + markId + "': id " + std::to_string(id) +
+                          " in the reserved manifest range is held by a control-path "
+                          "object; nothing was written");
+        }
+      }
+    }
+  }
+  if (lost) manifest_->resetIncremental();
+  return {};
 }
 
 ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
@@ -389,26 +455,11 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
     // via writeRange, or a repack via setCpuData). They are compiled output,
     // not ingest data, so the host's syncAllBuffers() (an ingest mirror) never
     // overwrites them — the same rule setTextGeometry's glyph bytes follow.
+    // reconcile() already dropped any mark of ours that was not intact, so a
+    // mark is either wired and whole, or not wired with its ids free.
     const std::uint32_t bytes = store_.getCpuDataSize(bufId);
 
-    // The control path may have deleted any of our objects since the last
-    // ingest; a missing one is re-created rather than trusted from a flag.
-    const bool present = wired_.count(cm.id) && scene_.getDrawItem(diId) &&
-                         scene_.getGeometry(geoId) && scene_.getBuffer(bufId);
-    if (!present) {
-      if (wired_.count(cm.id)) {
-        // Partially deleted: drop what is left of this mark and re-create it.
-        command(R"({"cmd":"delete","id":)" + std::to_string(diId) + "}", nullptr);
-        command(R"({"cmd":"delete","id":)" + std::to_string(geoId) + "}", nullptr);
-        command(R"({"cmd":"delete","id":)" + std::to_string(bufId) + "}", nullptr);
-        auto drop = [](std::vector<Id>& v, Id id) {
-          v.erase(std::remove(v.begin(), v.end(), id), v.end());
-        };
-        drop(drawItems_, diId);
-        drop(geometries_, geoId);
-        drop(buffers_, bufId);
-        wired_.erase(cm.id);
-      }
+    if (!wired_.count(cm.id)) {
       if (ManifestResult pl = ensurePaneLayer(); !pl.ok()) return pl;
       const bool ok =
           command(R"({"cmd":"createBuffer","id":)" + std::to_string(bufId) +
@@ -431,7 +482,7 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
                   &err);
       if (!ok) {
         unwireMarks();
-        if (manifest_) manifest_->resetIncremental();
+        manifest_->resetIncremental();
         return fail(ManifestStatus::DuplicateId,
                     "manifest mark '" + cm.id + "': cannot wire into the scene: " + err);
       }
@@ -441,6 +492,9 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
       if (Geometry* live = scene_.getGeometryMutable(geoId)) live->vertexCount = g.vertexCount;
       if (Buffer* b = scene_.getBufferMutable(bufId)) b->byteLength = bytes;
     }
+    // What reconcile() compares on the next ingest: anyone else touching these
+    // bytes moves the version.
+    storeVersion_[bufId] = store_.getCpuDataVersion(bufId);
 
     // The compiled style (color / colorUp / colorDown, and whatever else the
     // encode resolved) — keep the scene's own binding fields. Re-applied on
@@ -473,6 +527,7 @@ void ManifestSceneBinding::unwireMarks() {
   geometries_.clear();
   buffers_.clear();
   wired_.clear();
+  storeVersion_.clear();
 }
 
 void ManifestSceneBinding::clear() {

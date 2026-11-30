@@ -129,7 +129,15 @@ class ManifestSceneBinding {
     std::size_t count{0};
   };
 
+  struct MarkIds {
+    Id geometry{0};
+    Id drawItem{0};
+    Id buffer{0};
+  };
+  MarkIds markIds(std::size_t markIndex) const;
+
   ManifestResult rebuild();
+  ManifestResult reconcile();
   ManifestResult sync(const Manifest& m);
   ManifestResult ensurePaneLayer();
   ManifestResult checkReadableColumns(const Manifest& m) const;
@@ -153,6 +161,10 @@ class ManifestSceneBinding {
   std::vector<Id> geometries_;
   std::vector<Id> buffers_;
   std::unordered_set<std::string> wired_;  // mark ids with scene objects
+  // ENC-1710: each wired vertex buffer's render-store version as sync() left it.
+  // A different version at the next ingest means someone else edited the bytes
+  // an incremental append would build on (reconcile()).
+  std::unordered_map<Id, std::uint64_t> storeVersion_;
 };
 
 }  // namespace dc

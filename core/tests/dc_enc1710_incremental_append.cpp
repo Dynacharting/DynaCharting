@@ -21,7 +21,13 @@
 //      of (1) is not the instrument being blind.
 //   6. Scale::mappingKey sees every input map() reads (time base epoch, ordinal
 //      codes) — a key that missed one would keep stale bytes silently.
+//   7. The control path editing the manifest's scene between ingests (deleting
+//      its pane, layer, a draw item or a vertex buffer; re-binding a draw item;
+//      squatting on a reserved id) never leaves the store differing from a full
+//      build — on a host wired like dc_engine_host, whose buffer-deleted hook
+//      empties the render store.
 #include "dc/commands/CommandProcessor.hpp"
+#include "dc/ingest/IngestProcessor.hpp"
 #include "dc/manifest/ManifestSceneBinding.hpp"
 #include "dc/scene/ResourceRegistry.hpp"
 #include "dc/scene/Scene.hpp"
@@ -139,16 +145,34 @@ Cols rowsXYZ(std::size_t from, const std::vector<double>& ys) {
   return c;
 }
 
+// Wired the way core/wasm/dc_engine_host.cpp wires its CommandProcessor: an
+// IngestProcessor, and the ENC-1680 hook that re-mirrors a buffer into the
+// render store whenever a command changes its ingest bytes — so a control-path
+// `delete` of a buffer EMPTIES its render-store bytes, exactly as in the browser.
+// (Without the hook a review-found regression passed here and failed in wasm.)
 struct Host {
   dc::Scene scene;
   dc::ResourceRegistry reg;
   dc::CommandProcessor cp{scene, reg};
+  dc::IngestProcessor ingest;
   enc1710::ProbeStore store;
   dc::ManifestSceneBinding mb{cp, scene, store};
+  Host() {
+    cp.setIngestProcessor(&ingest);
+    cp.setBufferBytesChangedHook([this](dc::Id id) {
+      const auto* data = ingest.getBufferData(id);
+      const auto size = ingest.getBufferSize(id);
+      if (data && size > 0)
+        store.setCpuData(id, data, size);
+      else
+        store.setCpuData(id, nullptr, 0);
+    });
+  }
 };
 
 // (2): the store and the scene equal ONE full build over the same columns.
 bool equalsFullBuild(Host& h, std::string* why) {
+  why->clear();
   dc::Manifest ref;
   if (!ref.load(h.mb.manifestJson()).ok()) return *why = "reference load", false;
   if (!ref.build(h.mb.columnSource(), dc::ManifestSceneBinding::kIdBase + 16).ok())
@@ -181,6 +205,23 @@ bool equalsFullBuild(Host& h, std::string* why) {
   return true;
 }
 
+// Runs the comparison and returns its verdict as a (bool, reason) pair packed so
+// the reason exists before check() builds its message (argument evaluation order
+// is unspecified, so `check(equalsFullBuild(h, &why), msg + why)` printed an
+// empty reason).
+struct Verdict {
+  bool ok;
+  std::string why;
+};
+Verdict fullBuildDiff(Host& h, std::string*) {
+  std::string why;
+  const bool ok = equalsFullBuild(h, &why);
+  return {ok, why};
+}
+void check(const Verdict& v, const std::string& msg) {
+  check(v.ok, msg + (v.why.empty() ? "" : " [" + v.why + "]"));
+}
+
 const dc::CompiledMark* markOf(Host& h, const std::string& id) {
   return h.mb.manifest()->compiledMark(id);
 }
@@ -202,7 +243,7 @@ int main() {
     n = 1000;
     check(r.ok() && h.mb.rowCount("s") == 1000, "first ingest: 1000 rows");
     std::string why;
-    check(equalsFullBuild(h, &why), "first ingest: store == full build " + why);
+    check(fullBuildDiff(h, &why), "first ingest: store == full build ");
     bool allRepacked = true;
     for (const auto& cm : h.mb.manifest()->compiledMarks()) allRepacked &= cm.repacked;
     check(allRepacked, "first ingest: every mark is packed whole (nothing was packed yet)");
@@ -242,7 +283,7 @@ int main() {
                   "B at +" + std::to_string(h.store.firstDirty(vb)) + " (want " +
                   std::to_string(want) + "B at +" + std::to_string(wantAt) + ")");
       }
-      check(equalsFullBuild(h, &why), tag + "store + scene == full build " + why);
+      check(fullBuildDiff(h, &why), tag + "store + scene == full build ");
       bool same = h.mb.drawItemIds() == idsBefore;
       for (const auto& cm : h.mb.manifest()->compiledMarks()) {
         same &= h.scene.getDrawItem(cm.result.drawItem.id) == items[cm.id];
@@ -264,7 +305,7 @@ int main() {
               h.store.touched(vb) == static_cast<std::uint64_t>(n) * 24u,
           "negative control: after resetIncremental the append touches the whole "
           "candle buffer (" + std::to_string(h.store.touched(vb)) + "B)");
-    check(equalsFullBuild(h, &why), "negative control: still == full build " + why);
+    check(fullBuildDiff(h, &why), "negative control: still == full build ");
   }
 
   // ---------------------------------------------------------------------- (4)
@@ -280,7 +321,7 @@ int main() {
           "auto-y: an append inside the domain keeps both marks incremental");
     check(h.store.touched(markOf(h, "auto")->result.geometry.vertexBufferId) == 3u * 8u,
           "auto-y: ... touching 3 points");
-    check(equalsFullBuild(h, &why), "auto-y: == full build " + why);
+    check(fullBuildDiff(h, &why), "auto-y: == full build ");
 
     h.store.settle();
     check(h.mb.ingestColumns("s", rowsXYZ(7, {75})).ok(), "auto-y: 1 row widening to 75");
@@ -290,12 +331,120 @@ int main() {
           "auto-y: a widened domain repacks the mark that reads it (8 points)");
     check(!f->repacked && h.store.touched(f->result.geometry.vertexBufferId) == 8u,
           "auto-y: ... and only that one: the literal-domain mark appends 1 point");
-    check(equalsFullBuild(h, &why), "auto-y: after the repack == full build " + why);
+    check(fullBuildDiff(h, &why), "auto-y: after the repack == full build ");
 
     h.store.settle();
     check(h.mb.ingestColumns("s", rowsXYZ(8, {60})).ok(), "auto-y: 1 row back inside");
     check(!markOf(h, "auto")->repacked, "auto-y: incremental again once the domain holds");
-    check(equalsFullBuild(h, &why), "auto-y: == full build " + why);
+    check(fullBuildDiff(h, &why), "auto-y: == full build ");
+  }
+
+  // ---------------------------------------------------------------------- (7)
+  // The control path edits the manifest's scene between ingests (review of
+  // bf4deff). Each case: 100 rows, one control-path command, then two appends —
+  // the store must equal a full build after BOTH (a corrupted prefix that an
+  // incremental append keeps building on would pass the first and fail neither
+  // visibly, so check every step), with the manifest's draw items rewired.
+  {
+    struct Case {
+      const char* name;
+      std::string (*cmd)(const Host&);
+    };
+    const std::vector<Case> cases = {
+        {"delete the manifest pane",
+         [](const Host& h) {
+           return R"({"cmd":"delete","id":)" + std::to_string(h.mb.paneId()) + "}";
+         }},
+        {"delete the manifest layer",
+         [](const Host& h) {
+           return R"({"cmd":"delete","id":)" + std::to_string(h.mb.layerId()) + "}";
+         }},
+        {"delete a manifest draw item",
+         [](const Host& h) {
+           return R"({"cmd":"delete","id":)" +
+                  std::to_string(h.mb.manifest()->compiledMark("candles")->result.drawItem.id) +
+                  "}";
+         }},
+        {"delete a manifest vertex buffer",
+         [](const Host& h) {
+           return R"({"cmd":"delete","id":)" +
+                  std::to_string(
+                      h.mb.manifest()->compiledMark("candles")->result.geometry.vertexBufferId) +
+                  "}";
+         }},
+    };
+    for (const Case& c : cases) {
+      Host h;
+      std::string why;
+      const std::string tag = std::string("control path: ") + c.name + ": ";
+      check(h.mb.load(kAllMarks).ok() && h.mb.ingestColumns("s", rowsAll(0, 100)).ok(),
+            tag + "load + 100 rows");
+      const auto r0 = h.cp.applyJsonText(c.cmd(h));
+      check(r0.ok, tag + "command applied");
+      std::size_t n = 100;
+      for (int step = 0; step < 2; ++step) {
+        const auto r = h.mb.ingestColumns("s", rowsAll(n, 5));
+        n += 5;
+        if (!r.ok()) std::printf("    %s\n", r.message.c_str());
+        check(r.ok() && h.mb.drawItemIds().size() == 5,
+              tag + "append " + std::to_string(step + 1) + " ok, 5 draw items wired");
+        check(fullBuildDiff(h, &why), tag + "append " + std::to_string(step + 1) + ": store == full build ");
+      }
+      // ... and once recovered it is incremental again.
+      h.store.settle();
+      check(h.mb.ingestColumns("s", rowsAll(n, 1)).ok() &&
+                !h.mb.manifest()->compiledMark("candles")->repacked &&
+                h.store.touched(
+                    h.mb.manifest()->compiledMark("candles")->result.geometry.vertexBufferId) ==
+                    24u,
+            tag + "the next append is a 24B tail again");
+    }
+
+    // A control-path re-bind of a manifest draw item onto another geometry does
+    // not survive the next ingest: the manifest owns its draw items.
+    {
+      Host h;
+      std::string why;
+      check(h.mb.load(kAllMarks).ok() && h.mb.ingestColumns("s", rowsAll(0, 50)).ok(),
+            "rebind: load + 50 rows");
+      const auto* candle = h.mb.manifest()->compiledMark("candles");
+      const auto* dots = h.mb.manifest()->compiledMark("dots");
+      const dc::Id di = candle->result.drawItem.id;
+      const dc::Id otherGeo = dots->result.geometry.id;
+      check(h.cp.applyJsonText(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(di) +
+                               R"(,"pipeline":"points@1","geometryId":)" +
+                               std::to_string(otherGeo) + "}")
+                .ok,
+            "rebind: control path re-binds the candle draw item to the dots geometry");
+      check(h.mb.ingestColumns("s", rowsAll(50, 3)).ok(), "rebind: append 3");
+      const dc::DrawItem* live = h.scene.getDrawItem(di);
+      check(live && live->geometryId == candle->result.geometry.id &&
+                live->pipeline == "instancedCandle@1",
+            "rebind: the candle draw item is the manifest's again");
+      check(fullBuildDiff(h, &why), "rebind: store == full build ");
+    }
+
+    // A control-path object squatting on a reserved id: the ingest is refused
+    // by name and the squatter's render-store bytes are untouched.
+    {
+      Host h;
+      check(h.mb.load(kAllMarks).ok(), "squatter: load");
+      const dc::Id squat = dc::ManifestSceneBinding::kIdBase + 16 + 2;  // candles' buffer
+      check(h.cp.applyJsonText(R"({"cmd":"createBuffer","id":)" + std::to_string(squat) +
+                               R"(,"byteLength":4})")
+                .ok,
+            "squatter: control path creates a buffer on the candles' reserved id");
+      const std::uint8_t marker[4] = {0xde, 0xad, 0xbe, 0xef};
+      h.store.setCpuData(squat, marker, 4);
+      const auto r = h.mb.ingestColumns("s", rowsAll(0, 10));
+      check(!r.ok() && r.message.find(std::to_string(squat)) != std::string::npos &&
+                h.mb.rowCount("s") == 0,
+            "squatter: ingest refused, naming the id (" + r.message + ")");
+      check(h.store.getCpuDataSize(squat) == 4 &&
+                std::memcmp(h.store.getCpuData(squat), marker, 4) == 0,
+            "squatter: its render-store bytes are untouched");
+      check(h.mb.drawItemIds().empty(), "squatter: no manifest draw item was wired");
+    }
   }
 
   // ---------------------------------------------------------------------- (6)
