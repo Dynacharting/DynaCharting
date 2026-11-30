@@ -722,6 +722,16 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1695_source_stream PRIVATE dc)
   add_test(NAME dc_enc1695_source_stream COMMAND dc_enc1695_source_stream)
 
+  # ENC-1717 — discovered space (manifest-view-plan SPEC D10, §2.3): per-source
+  # discovered extents, out-of-order region ingest (re-encoding only the rows from
+  # the insertion point) and bounded eviction, in ManifestSceneBinding. Proves a
+  # region before the head == the same rows in order, byte for byte.
+  add_executable(dc_enc1717_discovered_space
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1717_discovered_space.cpp"
+  )
+  target_link_libraries(dc_enc1717_discovered_space PRIVATE dc)
+  add_test(NAME dc_enc1717_discovered_space COMMAND dc_enc1717_discovered_space)
+
   # ENC-1711 — `layout.pane@1`, the pane layout box: plot box + gutters
   # (manifest-view-plan SPEC §3 (e), D6). dc_enc1711_test_gutter_unit.cpp is a
   # TEST-ONLY unit (`guide.testGutter@1`) linked as an object file and
