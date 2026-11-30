@@ -2012,7 +2012,7 @@ region once there is a source for it. (5) evict back to the sorted part.
 
 **Ticket.** ENC-1718 for (1) and (2). None for (3)–(7).
 
-**Verified at** the ENC-1717 branch on `c127091`, 2026-11-30 — the re-check above.
+**Verified at** the ENC-1717 branch merged with `main` at `36ea9bd`, 2026-11-30 — the re-check above.
 
 ---
 
