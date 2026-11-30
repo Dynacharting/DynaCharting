@@ -240,6 +240,154 @@ assert(compactJson.length < docJson.length, `compact document is smaller (${comp
 assert(JSON.parse(compactJson).drawItems["3"].pipeline === "triSolid@1", "compact document still carries the pipeline binding");
 
 // ---------------------------------------------------------------------------
+// 3c. The manifest layer — ENC-1693 (manifest-view-plan SPEC §3 (c), D1/D8).
+//     manifestCatalogue() must be the committed docs/manifest/catalogue.json
+//     BYTE FOR BYTE (the engine says what it accepts, and it is what forum
+//     vendors); loadManifest() accepts a v0 manifest and refuses unknown input
+//     by name; ingestColumns() feeds columns and the compiled marks become draw
+//     items in the SAME scene render() walks. The control-path scene built
+//     above must be untouched by all of it (D7).
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] manifestCatalogue / loadManifest / ingestColumns (ENC-1693)");
+
+const { readFileSync } = await import("node:fs");
+const committedCatalogue = readFileSync(
+  resolve(here, "../../../docs/manifest/catalogue.json"),
+  "utf8",
+);
+for (const m of ["manifestCatalogue", "loadManifest", "ingestColumns"]) {
+  assert(typeof host[m] === "function", `${m}() present on the module`);
+}
+const liveCatalogue = host.manifestCatalogue();
+assert(
+  liveCatalogue === committedCatalogue,
+  `manifestCatalogue() === committed docs/manifest/catalogue.json (${liveCatalogue.length} vs ${committedCatalogue.length} chars)`,
+);
+assert(
+  JSON.parse(liveCatalogue).format === "dc-manifest-catalogue/1",
+  "catalogue format is dc-manifest-catalogue/1",
+);
+
+const controlDrawItems = host.drawItemCount();
+const controlBuffers = host.bufferCount();
+const controlBytes10 = readBuffer(10);
+
+const candleManifest = {
+  version: "dc-manifest/1",
+  id: "enc1693-candles",
+  data: {
+    sources: [
+      {
+        id: "ohlc",
+        columns: {
+          t: { dtype: "timestamp" },
+          open: { dtype: "f32" },
+          high: { dtype: "f32" },
+          low: { dtype: "f32" },
+          close: { dtype: "f32" },
+        },
+      },
+    ],
+  },
+  scales: [
+    { id: "xt", type: "time", domainFrom: { data: "ohlc", field: "t" }, range: "width" },
+    { id: "yp", type: "linear", domainFrom: { data: "ohlc", fields: ["low", "high"] }, range: "height" },
+  ],
+  marks: [
+    {
+      id: "candles",
+      type: "candle",
+      from: "ohlc",
+      pipeline: "instancedCandle@1",
+      encoding: {
+        x: { scale: "xt", field: "t" },
+        yOpen: { scale: "yp", field: "open" },
+        yClose: { scale: "yp", field: "close" },
+        yHigh: { scale: "yp", field: "high" },
+        yLow: { scale: "yp", field: "low" },
+        width: { value: 0.4 },
+      },
+    },
+    {
+      id: "closeLine",
+      type: "line",
+      from: "ohlc",
+      pipeline: "line2d@1",
+      encoding: { x: { scale: "xt", field: "t" }, y: { scale: "yp", field: "close" } },
+    },
+  ],
+};
+
+// Unknown is an error, never ignored (D8) — and the error names it.
+const badManifest = structuredClone(candleManifest);
+badManifest.marks[0].encoding.strokeWidth = { value: 2 };
+const bad1 = host.loadManifest(JSON.stringify(badManifest));
+assert(!bad1.ok && /strokeWidth/.test(bad1.error), `unknown encoding key refused by name (${bad1.error})`);
+const bad2 = host.loadManifest("{ not json");
+assert(!bad2.ok && /^BadJson:/.test(bad2.error), `invalid JSON refused (${bad2.error})`);
+
+const loaded = host.loadManifest(JSON.stringify(candleManifest));
+assert(loaded.ok, `loadManifest(v0 candle + line) ok${loaded.ok ? "" : ` — ${loaded.error}`}`);
+
+const N = 20;
+const t0 = 1700000000000;
+const cols = { t: [], open: new Float32Array(N), high: new Float32Array(N), low: new Float32Array(N), close: new Float32Array(N) };
+for (let i = 0; i < N; i++) {
+  const base = 100 + 5 * Math.sin(0.4 * i);
+  const c = base + (i % 3 === 0 ? 1.5 : -1.2);
+  cols.t.push(t0 + 60000 * i);
+  cols.open[i] = base;
+  cols.close[i] = c;
+  cols.high[i] = Math.max(base, c) + 1;
+  cols.low[i] = Math.min(base, c) - 1;
+}
+
+const missing = host.ingestColumns("ohlc", { t: cols.t, open: cols.open });
+assert(!missing.ok && /'high' is missing/.test(missing.error), `a missing column is refused by name (${missing.error})`);
+const unknownSrc = host.ingestColumns("nope", cols);
+assert(!unknownSrc.ok && /'nope'/.test(unknownSrc.error), `an unknown source is refused by name (${unknownSrc.error})`);
+
+const ing = host.ingestColumns("ohlc", cols);
+assert(ing.ok, `ingestColumns(ohlc, ${N} rows) ok${ing.ok ? "" : ` — ${ing.error}`}`);
+const manifestDrawItems = host.drawItemCount() - controlDrawItems;
+assert(manifestDrawItems === 2, `drawItemCount() grew by 2 manifest draw items (got +${manifestDrawItems})`);
+assert(host.drawItemCount() > 0, `drawItemCount() > 0 (${host.drawItemCount()})`);
+
+const mdoc = JSON.parse(host.getSceneDocument(false));
+const MANIFEST_BASE = 0x70000000;
+const mItems = Object.entries(mdoc.drawItems ?? {}).filter(([id]) => Number(id) >= MANIFEST_BASE);
+const pipelines = mItems.map(([, d]) => d.pipeline).sort();
+assert(
+  JSON.stringify(pipelines) === JSON.stringify(["instancedCandle@1", "line2d@1"]),
+  `manifest draw items bound to instancedCandle@1 + line2d@1 (got ${JSON.stringify(pipelines)})`,
+);
+const candleItem = mItems.find(([, d]) => d.pipeline === "instancedCandle@1")?.[1];
+const candleGeo = candleItem && mdoc.geometries[String(candleItem.geometryId)];
+assert(candleGeo?.vertexCount === N && candleGeo?.format === "candle6", `candle geometry: ${N} candle6 instances (got ${candleGeo?.vertexCount} ${candleGeo?.format})`);
+const lineItem = mItems.find(([, d]) => d.pipeline === "line2d@1")?.[1];
+const lineGeo = lineItem && mdoc.geometries[String(lineItem.geometryId)];
+assert(lineGeo?.vertexCount === 2 * (N - 1), `line geometry: ${2 * (N - 1)} vertices (got ${lineGeo?.vertexCount})`);
+
+// A second ingest appends and REPLACES the draw items (no scene-object leak).
+const more = host.ingestColumns("ohlc", {
+  t: [t0 + 60000 * N],
+  open: [100],
+  high: [102],
+  low: [99],
+  close: [101],
+});
+assert(more.ok, "a second ingest (1 row) ok");
+const mdoc2 = JSON.parse(host.getSceneDocument(false));
+const candleGeo2 = mdoc2.geometries[String(candleItem?.geometryId)];
+assert(candleGeo2?.vertexCount === N + 1, `candle geometry grew to ${N + 1} (got ${candleGeo2?.vertexCount})`);
+assert(host.drawItemCount() - controlDrawItems === 2, "still exactly 2 manifest draw items after the rebuild");
+
+// D7: the control-path scene from steps 1-3 is untouched.
+assert(host.bufferCount() >= controlBuffers, "control-path buffers still present");
+assert(bytesEqual(readBuffer(10), controlBytes10), "control-path buffer 10 bytes unchanged");
+assert(mdoc2.drawItems["3"]?.pipeline === "triSolid@1", "control-path drawItem 3 unchanged");
+
+// ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert
 //    the methods exist on the surface (the browser harness validates pixels).
 // ---------------------------------------------------------------------------
@@ -256,4 +404,4 @@ if (failures > 0) {
   console.error(`\nENC-506 dc-wasm node validation FAILED (${failures} assertion(s))`);
   process.exit(1);
 }
-console.log("\nENC-506 @repo/dc-wasm node core+ingest validation PASS (incl. ENC-984 getSceneDocument)");
+console.log("\nENC-506 @repo/dc-wasm node core+ingest validation PASS (incl. ENC-984 getSceneDocument, ENC-1693 manifest layer)");

@@ -1,0 +1,133 @@
+// ENC-1693 — the manifest layer wired into a host Scene (manifest-view-plan SPEC
+// specs/2026-11-30-manifest-view-plan/SPEC.md §3 (c), decisions D1 + D8).
+//
+// WHAT THIS IS
+// ------------
+// Manifest::load + Manifest::build already turn a `dc-manifest/1` document plus
+// column bytes into EncodeResults (Geometry + DrawItem + pipeline-exact bytes).
+// Nothing put those results into a Scene that a renderer walks: the only callers
+// were tests, each with its own hand-rolled `wireMark` lambda. This class is that
+// wiring, written once, so the browser host (`core/wasm/dc_engine_host.cpp`'s
+// loadManifest / ingestColumns) and a native ctest exercise the SAME code — the
+// wasm host is gated on EMSCRIPTEN and cannot be tested by `ctest`, this can.
+//
+// It owns:
+//   * the Manifest (schema, scales, marks) of the currently loaded view;
+//   * the COLUMN BYTES of every declared source, in its own store. They are NOT
+//     in the host's IngestProcessor: that store caps each buffer at 4 MiB and
+//     evicts from the front, which would cut a 4-byte f32 column and an 8-byte
+//     timestamp column by different row counts and desynchronise the table.
+//   * the scene objects it created, all in a reserved id range (kIdBase…), so it
+//     can tear them down without touching anything the recipe/control path made
+//     (D7: this is a new path built alongside, never through, the old one).
+//
+// REBUILD MODEL (deliberately the simple one): every successful ingest re-runs
+// Manifest::build over the whole table and REPLACES the manifest's draw items,
+// geometries and vertex buffers. That is O(rows) per ingest; O(Δ) append through
+// EncodePass::compileInto is ENC-1710.
+//
+// FAILURE MODEL: a call that fails changes nothing that was visible. A rejected
+// load keeps the previous view; a rejected ingest appends no bytes. Every error
+// names what it refused (D8: unknown is an error, never ignored).
+#pragma once
+
+#include "dc/ids/Id.hpp"
+#include "dc/manifest/Manifest.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace dc {
+
+class CommandProcessor;
+class CpuBufferStore;
+class Scene;
+
+class ManifestSceneBinding {
+ public:
+  // The reserved id range. The pane is kIdBase+1, its layer kIdBase+2, and the
+  // compiled marks' geometry / draw item / vertex buffer ids are allocated
+  // densely from kIdBase+16 (three per mark). Kept below 2^31 so a JS caller
+  // holding ids as numbers, or a u32 field, never truncates one. A control-path
+  // object already holding one of these ids makes loadManifest fail by name.
+  static constexpr Id kIdBase = 0x70000000ull;
+
+  // One column of an ingestColumns call: the column name and its values as
+  // doubles (what crosses the JS boundary). Converted to the column's dtype.
+  struct ColumnValues {
+    std::string name;
+    std::vector<double> values;
+  };
+
+  // `cp` creates/deletes the scene objects (so they are registered exactly as a
+  // control command would register them); `scene` gives the draw items their
+  // compiled style; `store` receives the vertex bytes the renderer reads.
+  ManifestSceneBinding(CommandProcessor& cp, Scene& scene, CpuBufferStore& store,
+                       Id idBase = kIdBase);
+  ~ManifestSceneBinding();
+
+  ManifestSceneBinding(const ManifestSceneBinding&) = delete;
+  ManifestSceneBinding& operator=(const ManifestSceneBinding&) = delete;
+
+  // Parse + validate `jsonText` through the instruction registry, compile it
+  // over empty columns (so a structurally undrawable manifest — §6.1 check 3 —
+  // fails here, not on the first ingest), and replace the current view with it.
+  // Over empty columns no mark has vertices, so no draw item exists until the
+  // first ingest gives a mark rows (bindDrawItem refuses a 0-vertex geometry).
+  // On failure the previous view, its data and its scene objects are untouched.
+  ManifestResult load(const std::string& jsonText);
+
+  // Append rows to source `sourceId`. Every declared column of the source must
+  // be given, no undeclared one may be, and all must have the same length.
+  // Values are checked against the column dtype before any byte is appended:
+  // i32 / timestamp must be integral and in range; `cat` and `list` columns are
+  // refused (no dictionary / offsets path yet — LIMITATIONS.md DC-L-1693).
+  // Then the view is rebuilt and the scene objects replaced.
+  ManifestResult ingestColumns(const std::string& sourceId,
+                               const std::vector<ColumnValues>& columns);
+
+  // Remove every scene object this binding created and forget the manifest.
+  void clear();
+
+  bool loaded() const { return manifest_ != nullptr; }
+  const Manifest* manifest() const { return manifest_.get(); }
+
+  // Rows held for `sourceId` (0 if unknown).
+  std::size_t rowCount(const std::string& sourceId) const;
+
+  // The scene ids this binding currently owns (diagnostics / tests).
+  Id paneId() const { return idBase_ + 1; }
+  Id layerId() const { return idBase_ + 2; }
+  const std::vector<Id>& drawItemIds() const { return drawItems_; }
+
+ private:
+  struct Rows {
+    std::size_t count{0};
+  };
+
+  ManifestResult rebuild();
+  ManifestResult wire(const Manifest& m);
+  void unwireMarks();
+  bool command(const std::string& json, std::string* err);
+
+  CommandProcessor& cp_;
+  Scene& scene_;
+  CpuBufferStore& store_;
+  Id idBase_;
+
+  std::unique_ptr<Manifest> manifest_;
+  // Column bytes keyed by the manifest's column buffer id.
+  std::unordered_map<Id, std::vector<std::uint8_t>> columns_;
+  std::unordered_map<std::string, Rows> rows_;  // per source id
+
+  bool paneCreated_{false};
+  std::vector<Id> drawItems_;
+  std::vector<Id> geometries_;
+  std::vector<Id> buffers_;
+};
+
+}  // namespace dc

@@ -141,6 +141,27 @@ export interface DcEngineHostInstance {
    * byteLength and you read the contents with getBufferBytes(id).
    */
   getSceneDocument(compact: boolean): string;
+  /**
+   * The manifest instruction catalogue (ENC-1693, SPEC D8), generated from the
+   * registry the engine dispatches through — byte-identical to the committed
+   * `docs/manifest/catalogue.json`.
+   */
+  manifestCatalogue(): string;
+  /**
+   * Load a `dc-manifest/1` view (ENC-1693). `{ ok:false, error }` names the
+   * refused instruction / param / key; a rejected manifest changes nothing.
+   */
+  loadManifest(json: string): { ok: boolean; error: string };
+  /**
+   * Append rows to the loaded manifest's data source `sourceId` (ENC-1693).
+   * `columns` names EVERY declared column of the source, all the same length;
+   * `timestamp` values are integral epoch-ms. The view is recompiled into the
+   * scene `render()` draws.
+   */
+  ingestColumns(
+    sourceId: string,
+    columns: Record<string, ArrayLike<number>>,
+  ): { ok: boolean; error: string };
   delete(): void;
 }
 

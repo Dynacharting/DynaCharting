@@ -683,6 +683,16 @@ if (DC_BUILD_TESTS)
   set_tests_properties(dc_enc1692_negctl_mutate_schema PROPERTIES
     PASS_REGULAR_EXPRESSION "DRIFT DETECTED: catalogue.json differs")
 
+  # ENC-1693 — the manifest layer wired into a host Scene (manifest-view-plan SPEC
+  # §3 (c), D1). ManifestSceneBinding is what dc_engine_host's loadManifest /
+  # ingestColumns call; the wasm host is EMSCRIPTEN-gated, so this is the ctest of
+  # that logic (validate-node.mjs exercises the shipped module).
+  add_executable(dc_enc1693_manifest_scene
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1693_manifest_scene.cpp"
+  )
+  target_link_libraries(dc_enc1693_manifest_scene PRIVATE dc)
+  add_test(NAME dc_enc1693_manifest_scene COMMAND dc_enc1693_manifest_scene)
+
   # ENC-620a (Epic ENC-620) — Manifest LOAD-TIME VALIDATOR: the four §6.1 anti-
   # nonsense checks run WITHOUT data (ref resolution; column-set + dtype inference
   # via each transform's inferSchema; channel↔scale↔dtype↔pipeline/format matrix;
