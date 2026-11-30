@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:159b3fbfd7cee21a`
+- Fingerprint: `fnv1a64:1a8f1ada90bb7f99`
 - 29 instructions in 8 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -1279,7 +1279,7 @@ Example:
 
 Category: **data**
 
-A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped.
+A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped. `consume` (required, no default) declares how repeated records for one bucket are consumed: `latestPerBucket` keys rows by `x` and rewrites a held bucket's row in place (last write wins), so a stream that re-emits a bucket as it updates draws one bar holding the latest values; `append` keeps every record as its own row.
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
@@ -1288,6 +1288,7 @@ A data source bound to a logical stream by name. The host binds the name to a bi
 | `fields` | array | yes |  | The stream fields this source uses, by name (e.g. `["o","h","l","c"]`). Each becomes an f32 column of that name; the record's x lane is always the column `x`, so `x` is not listed. Every field must be one the bound schema carries. |
 | `fields[]` | string | yes | non-empty | A stream field name. |
 | `kind` | string |  | non-empty | Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind. |
+| `consume` | string | yes | one of `latestPerBucket`, `append` | Required, no default. How repeated records for one bucket (equal x) are consumed: `latestPerBucket` rewrites the held row IN PLACE, last write wins (one bar per bucket; also absorbs a replay that overlaps received buckets); `append` keeps every record as a new row. |
 
 Example:
 
@@ -1300,7 +1301,8 @@ Example:
         "id": "bars",
         "type": "stream",
         "stream": "bars",
-        "fields": ["o", "h", "l", "c"]
+        "fields": ["o", "h", "l", "c"],
+        "consume": "latestPerBucket"
       }]
   },
   "scales": [{

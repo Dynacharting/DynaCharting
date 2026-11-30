@@ -207,6 +207,10 @@ bool sameView(const Host& a, const Host& b, std::string& why) {
   if (sa.size() != sb.size())
     return why = std::to_string(sa.size() / 6) + " vs " + std::to_string(sb.size() / 6) +
                  " instances", false;
+  // Lane 5 (halfWidth) is NOT compared: the drawn candle width already depends
+  // on ingest CHUNKING with plain `append` on main (ENC-1695/1698 behaviour,
+  // seen here as case B — 0.36 vs 0.40 for the same 14 rows in 5 calls vs 1).
+  // That is not this ticket's to fix; it is reported on ENC-1721.
   for (std::size_t i = 0; i < sa.size(); ++i) {
     if (i % 6 != 5 && std::fabs(sa[i] - sb[i]) > 1e-4) {
       return why = "instance " + std::to_string(i / 6) + " lane " + std::to_string(i % 6) +
@@ -274,7 +278,7 @@ void testAcceptance() {
     check(vertexCount(s) == 11, "A: 11 candle instances drawn" + how);
     std::string why;
     const bool same = sameAsFresh(s, expect, why);
-    check(same, "A: view == a from-scratch build of seed + the FINAL bar (vertex bytes and the y "
+    check(same, "A: shown geometry == a from-scratch build of seed + the FINAL bar (the y "
                 "fit hold no trace of the mixed records)" + how + " [" + why + "]");
   }
 
@@ -420,10 +424,11 @@ void testRefusedRewrite() {
   fix.c += 0.75f;
   fix.h = std::max(fix.h, fix.c + 0.1f);
   auto r = ingest(s, {fix});
-  check(!r.result.ok(), "F: the rewrite is refused [" + r.result.message + "]");
+  check(!r.result.ok() && has(r.result.message, squatted),
+        "F: the rewrite is refused naming the squatted id [" + r.result.message + "]");
   check(s.mb.rowCount("bars") == 10, "F: still 10 rows");
   // Remove the squatter; the next ingest repacks from the UNREWRITTEN rows.
-  s.cp.applyJsonText(R"({"cmd":"delete","id":)" + std::to_string(di) + "}");
+  s.cp.applyJsonText(R"({"cmd":"delete","id":)" + squatted + "}");
   check(ingest(s, bars(10, 1)).result.ok(), "F: the next ingest succeeds once the id is free");
   std::string why;
   { const bool ok_ = sameAsFresh(s, bars(0, 11), why); check(ok_,
