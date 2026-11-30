@@ -77,7 +77,7 @@ PlotBox computePlotBox(const LayoutPane& layout, int surfaceW, int surfaceH) {
   // rounds to an empty scissor, which would draw nothing with no refusal.
   const double plotWpx = (b.plot.xMax - b.plot.xMin) * surfaceW / 2.0;
   const double plotHpx = (b.plot.yMax - b.plot.yMin) * surfaceH / 2.0;
-  if (!(plotWpx >= 1.0) || !(plotHpx >= 1.0)) {
+  if (!(plotWpx >= 1.0 - 1e-9) || !(plotHpx >= 1.0 - 1e-9)) {
     const double paneW = (b.pane.xMax - b.pane.xMin) * surfaceW / 2.0;
     const double paneH = (b.pane.yMax - b.pane.yMin) * surfaceH / 2.0;
     b.reason = "the gutters (left " + fmt(left) + "px + right " + fmt(right) +
