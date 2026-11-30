@@ -9,6 +9,7 @@
 
 #include "dc/encode/EncodePass.hpp"
 #include "dc/encode/Encoding.hpp"
+#include "dc/manifest/Catalogue.hpp"
 #include "dc/manifest/Instruction.hpp"
 #include "dc/pipelines/PipelineCatalog.hpp"
 #include "dc/scene/Geometry.hpp"
@@ -160,6 +161,17 @@ std::string FeedDescriptor::toMarkdown() const {
 // ContextKit — grammar card sections (catalog-derived)
 // ===========================================================================
 
+// ENC-1692: the card's vocabulary is GENERATED from the instruction registry
+// (the same content as docs/manifest/catalogue.json), not hand-written tables
+// filtered against it. The tables below stay as supplementary facts the
+// registry does not hold (mark -> pipeline, scale -> dtype, pipeline formats).
+std::string ContextKit::instructionsSection() {
+  CatalogueResult r = catalogueCardMarkdown(InstructionRegistry::global());
+  // A unit whose example is not JSON is a programming error that
+  // dc_enc1692_catalogue reports; the card names it rather than hiding it.
+  return r.ok ? r.text : "## INSTRUCTIONS\n\n(catalogue unavailable: " + r.error + ")\n";
+}
+
 std::string ContextKit::marksSection() {
   std::ostringstream o;
   o << "## MARKS (mark -> pipeline + required channels)\n\n";
@@ -203,9 +215,11 @@ std::string ContextKit::transformsSection() {
   std::ostringstream o;
   o << "## TRANSFORMS (op -> output-schema rule + streaming class)\n\n";
   o << "| op | output-schema rule | streaming class |\n|---|---|---|\n";
-  for (auto& row : buildTransformRows())
+  for (auto& row : buildTransformRows()) {
+    if (!registered("transform", row.node->op())) continue;  // ENC-1692
     o << "| `" << row.node->op() << "` | " << row.outputRule << " | "
       << row.streamClass << " |\n";
+  }
   o << "\n> A transform is a pure node: inferSchema(inputSchema) -> outputSchema, typed\n"
        "> WITHOUT data at load. The streaming class governs recompute cadence:\n"
        "> class-1 = O(Δ) every frame; class-2 = window/hop boundary; class-3 = throttled\n"
@@ -236,6 +250,7 @@ std::string ContextKit::grammarCardMarkdown() {
        "Authoring a manifest is program-synthesis against a strongly-typed, TOTAL DSL\n"
        "with a finite vocabulary. The tables below are GENERATED from the live engine\n"
        "catalogs (they cannot drift from the code). Bind only what appears here.\n\n";
+  o << instructionsSection() << "\n";
   o << marksSection() << "\n";
   o << scalesSection() << "\n";
   o << transformsSection() << "\n";

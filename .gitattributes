@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# ENC-1692: the generated catalogue is compared byte-for-byte by
+# dc_enc1692_catalogue, so it must check out with LF on every platform.
+docs/manifest/catalogue.json text eol=lf
+docs/manifest/catalogue.md text eol=lf
