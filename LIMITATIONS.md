@@ -1890,7 +1890,7 @@ None yet.
 
 ---
 
-## DC-L-1725 — The browser wasm has a 70 MB size budget, and `pnpm test` fails past it 🟢
+## DC-L-1725 — The browser wasm has a 70 MB size budget, and `pnpm test` fails past it 🟡
 
 **Claim.** The committed browser module `packages/dc-wasm/wasm/dc_engine_host.wasm` must not
 exceed **70,000,000 bytes** (70 MB, decimal). The budget was set by Nick on 2026-11-30, when the
