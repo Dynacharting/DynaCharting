@@ -196,7 +196,7 @@ bash scripts/check-wasm-size.sh   # ok   wasm size 5483691 B (5.48 MB) of budget
 LIMITATIONS.md DC-L-1112).** The browser surface is **37 methods** on the single
 Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (31 before ENC-1698 added
 `setViewportInput`, `viewportState`, `getRenderBufferBytes`, `renderBufferVersion`, and ENC-1696
-`setPixelRatio`, `guideWarnings`), and the module holds **TUCOUNT** (ENC-1696; 76 of 188 at
+`setPixelRatio`, `guideWarnings`), and the module holds **80 of `libdc.a`'s 192 translation units** (ENC-1696; 76 of 188 at
 ENC-1698, 73 of 185 at ENC-1695, 71 of 183 at ENC-1697, 66 of 178 at
 ENC-1711, 64 of 176 at ENC-1693, 16 of 148 at ENC-1112). Sixteen `core/src/` subsystems that hold archive members
 still contribute **zero** functions — `recipe/` (20 TUs), `interaction/` (13),

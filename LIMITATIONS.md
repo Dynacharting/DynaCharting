@@ -2110,8 +2110,8 @@ four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
 PASS, the node block PASS, the four symbols PRESENT; the module is now **5,855,478 B**
 (+95,363 B over `main`'s 5,760,115 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
 **Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — native test
-PASS, the node block PASS, the four symbols PRESENT; the module is now **6,332,114 B** (+269,152 B
-over `main`'s 6,062,962 for the axis units, the guide drawing, `computeNiceTicks64` and the three
+PASS, the node block PASS, the four symbols PRESENT; the module is now **6,421,260 B** (+267,643 B
+over `main`'s 6,153,617 for the axis units, the guide drawing, `computeNiceTicks64` and the three
 new exports, **DC-L-1696**). Limits (2)–(5) unchanged.
 
 ---
@@ -2205,9 +2205,9 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
 6. **Guides are rebuilt, not appended.** Every ingest, fit change, resize or ratio change deletes
    and re-creates the axis draw items (O(ticks), a handful of objects) — unlike the marks, which
    ENC-1710 made O(Δ).
-7. **No gridlines, and the x axis does not pan.** Gridlines would be a separate guide unit. The X
-   view does not move yet; when ENC-1698 adds pan/zoom it extends `GuideContext::toPane` /
-   `visibleDomain`, and every guide follows without an edit of its own.
+7. **No gridlines.** They would be a separate guide unit. (The x axis DOES follow ENC-1698's
+   pan / zoom / follow window: `GuideContext::toPane` / `visibleDomain` apply the view's x
+   transform, asserted by `dc_enc1696_axes` C5.)
 8. **A column's `role` is not read (SPEC D14, decided here).** Time vs numeric ticks is decided
    by the bound scale's type (`scale.time@1` -> time); `role` stays a free label in the vocabulary.
 
@@ -2224,10 +2224,10 @@ node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/axis.x@1 \/ axis.y@1 
 `guideWarnings()`. (2) Put a short unit in the title. (3) Transliterate. (4) `loadFont` before the
 first render. (5) Use a sub-day grid, or accept epoch-aligned weeks.
 
-**Ticket.** None for (1)–(6); (7) is ENC-1698 (pan) plus an unticketed `guide.grid` unit.
+**Ticket.** None for (1)–(6); (7) is an unticketed `guide.grid` unit.
 
 **Verified at** the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — both
-re-checks above PASS; default `ctest` 210/210.
+re-checks above PASS; default `ctest` 212/212.
 
 ---
 
@@ -2462,10 +2462,10 @@ split, 17,049 functions, **66 of 178** extracted, the same 16 zero-code subsyste
 is the unrelated legacy layout subsystem, still zero); `validate-node.mjs` PASS.
 **Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — the axis
 units (`AxisV1.cpp`, `AxisX.cpp`, `AxisY.cpp`) and `Guide.cpp` are new archive members and all
-are extracted: the artifact is `sha256 63a1c4ac…`, 6,332,114 B; **77 of 189** extracted, 19,600
+are extracted: the artifact is `sha256 0cf22a39…`, 6,421,260 B; **80 of 192** extracted, 19,690
 defined functions, the same 16 zero-code subsystems (`recipe/` still 20 TUs, zero: `AxisRecipe`
-is **not** what draws a manifest axis); the host now has **34** methods (ENC-1695's two plus these three:
-`setPixelRatio`, `guideWarnings`, `getRenderBufferBytes`). `dc::detail::registerAxisXV1`/`registerAxisYV1`,
+is **not** what draws a manifest axis); the host now has **37** methods (ENC-1696 adds `setPixelRatio` and `guideWarnings`;
+`getRenderBufferBytes` is ENC-1698's, which this ticket reuses). `dc::detail::registerAxisXV1`/`registerAxisYV1`,
 `ManifestSceneBinding::refreshGuides`, `computeNiceTicks64`, `computeNiceTimeTicks` and
 `TimeScale::ticks` PRESENT; `validate-node.mjs` PASS.
 **Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact
