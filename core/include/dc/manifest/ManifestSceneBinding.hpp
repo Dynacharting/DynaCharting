@@ -335,7 +335,6 @@ class ManifestSceneBinding {
   bool hasXWindow_{false};
   double xWindow0_{0.0};
   double xWindow1_{0.0};
-<<<<<<< HEAD
   // ENC-1696 — guides.
   double pixelRatio_{1.0};
   GlyphAtlas* atlas_{nullptr};
@@ -345,13 +344,11 @@ class ManifestSceneBinding {
   std::vector<Id> guideGeometries_;
   std::vector<Id> guideBuffers_;
   std::vector<std::string> guideWarnings_;
-=======
   // ENC-1698 — the base transform (transformId()) carries the view window even
   // without a layout box: set from load when a follow policy is declared, and
   // the first time a viewport input puts the window in force. Sticky until the
   // next load, so a reset leaves an identity transform rather than detaching.
   bool viewBase_{false};
->>>>>>> origin/main
 
   // ENC-1695 — registered stream schemas, by buffer id.
   std::unordered_map<std::uint32_t, StreamSchema> schemas_;

@@ -182,17 +182,14 @@ The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No 
 **Restamped** on the ENC-1695 branch (base `44bb322`), 2026-11-30 — ENC-1695 added one
 default-build test (`dc_enc1695_source_stream`), taking the pair to **210/262** with the gap
 UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
-<<<<<<< HEAD
-**Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — ENC-1696
-added one default-build test (`dc_enc1696_axes`), taking the pair to **211/263** with the gap
-UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block (guard at line 2130)
-still holds exactly 52 `add_test(`. No Dawn build was made.
-=======
 **Restamped** on the ENC-1698 branch (merged with `main` at `95b6213`), 2026-11-30 — ENC-1698
 added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **211/263** with
 the gap UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` block holds exactly
 52 `add_test(` (block at `2127-2777`). No Dawn build was made.
->>>>>>> origin/main
+**Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — ENC-1696
+added one default-build test (`dc_enc1696_axes`), taking the pair to **212/264** with the gap
+UNCHANGED at **52**; default `ctest` 212/212 green. The `DC_HAS_DAWN` block (guard at line GUARDLINE)
+still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
@@ -2112,7 +2109,7 @@ four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
 **Restamped** on the ENC-1710 branch (merged with `main` at `316c585`), 2026-11-30 — native test
 PASS, the node block PASS, the four symbols PRESENT; the module is now **5,855,478 B**
 (+95,363 B over `main`'s 5,760,115 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
-**Restamped** on the ENC-1696 branch (merged with `main` at `95b6213`), 2026-11-30 — native test
+**Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — native test
 PASS, the node block PASS, the four symbols PRESENT; the module is now **6,332,114 B** (+269,152 B
 over `main`'s 6,062,962 for the axis units, the guide drawing, `computeNiceTicks64` and the three
 new exports, **DC-L-1696**). Limits (2)–(5) unchanged.

@@ -627,19 +627,6 @@ public:
     std::uint32_t size = ingest_.getBufferSize(id);
     return emscripten::val(emscripten::typed_memory_view(size, data));
   }
-  // ENC-1696 — the bytes the RENDERER reads for `bufferId` (the render store),
-  // copied. getBufferBytes reads the ingest store, which never holds compiled
-  // output: a manifest's mark and axis buffers (and setTextGeometry's glyphs)
-  // are written straight to the render store, so they read as empty there.
-  // This is how a caller checks where a manifest axis actually put its ticks
-  // and labels. A copy (not a typed_memory_view), so it is safe to hold.
-  emscripten::val getRenderBufferBytes(double bufferId) const {
-    auto id = static_cast<dc::Id>(bufferId);
-    const std::uint8_t* data = store_.getCpuData(id);
-    const std::uint32_t size = data ? store_.getCpuDataSize(id) : 0;
-    emscripten::val view = emscripten::val(emscripten::typed_memory_view(size, data));
-    return emscripten::val::global("Uint8Array").call<emscripten::val>("from", view);
-  }
   double bufferSize(double bufferId) const {
     return static_cast<double>(
         ingest_.getBufferSize(static_cast<dc::Id>(bufferId)));
@@ -753,7 +740,6 @@ public:
     return toControlResult(manifest_.ingestColumns(sourceId, cols));
   }
 
-<<<<<<< HEAD
   // ENC-1696 — device px per layout px (pass window.devicePixelRatio). A
   // manifest's gutters, axis fonts and line widths are layout px, so its axes
   // keep their size on a high-DPI canvas. Default 1. { ok } or { ok:false,
@@ -781,7 +767,8 @@ public:
       out += "\"";
     }
     return out + "]";
-=======
+  }
+
   // ENC-1698 — move the manifest view's X window locally (SPEC D5, D10; §5 Q5):
   // {"op":"pan","dx":f} | {"op":"zoom","factor":k,"anchor":a} | {"op":"reset"},
   // fractions of the current window (a drag of p px over a w px plot box is
@@ -808,7 +795,6 @@ public:
   }
   double renderBufferVersion(double bufferId) const {
     return static_cast<double>(store_.getCpuDataVersion(static_cast<dc::Id>(bufferId)));
->>>>>>> origin/main
   }
 
   // ---- ENC-1695: streams bound by bufferId (SPEC D2, D3, D9) --------------
@@ -1004,7 +990,6 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       // ENC-1696 — manifest axes: high-DPI sizing, and what they could not draw.
       .function("setPixelRatio", &DcEngineHost::setPixelRatio)
       .function("guideWarnings", &DcEngineHost::guideWarnings)
-      .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes)
       // ENC-1695 — streams bound by bufferId.
       .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
       .function("ingestFrame", &DcEngineHost::ingestFrame)
