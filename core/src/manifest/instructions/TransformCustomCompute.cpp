@@ -34,6 +34,17 @@ ParamSpec bindingSpec(bool output) {
       .record(std::move(f));
 }
 
+// Every number in the §5.3 spec is a u32 (a binding index, a byte size, a
+// workgroup count, an element cap). Bound them ALL in the schema, so a value the
+// cast would wrap (4294967297 -> 1) is refused at load instead of reaching the
+// sandbox as a small, legal-looking request.
+void boundNumbersToU32(ParamSpec& p) {
+  if (p.types & kParamNumber) p.intIn(0, 4294967295.0);
+  for (auto& f : p.fields) boundNumbersToU32(f);
+  if (p.items) boundNumbersToU32(*p.items);
+  if (p.entry) boundNumbersToU32(*p.entry);
+}
+
 std::uint32_t u32(const rapidjson::Value& o, const char* k, std::uint32_t d = 0) {
   const auto* v = specMember(o, k);
   return v ? static_cast<std::uint32_t>(v->GetDouble()) : d;
@@ -95,6 +106,7 @@ void registerTransformCustomComputeV1(InstructionRegistry& r) {
                                          "Recompute every N rows instead of "
                                          "every frame.")}),
           });
+  boundNumbersToU32(op.spec);
   op.prepare = [](const rapidjson::Value& s, const std::string& id,
                   TransformInfer& out) -> ManifestResult {
     CustomComputeSpec spec;

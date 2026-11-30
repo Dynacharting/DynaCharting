@@ -30,8 +30,14 @@ void registerTransformWindowV1(InstructionRegistry& r) {
   op.prepare = [](const rapidjson::Value& s, const std::string& id,
                   TransformInfer& out) {
     return prepareFromNode(
-        [](const rapidjson::Value& spec, const std::string&, std::string&)
+        [](const rapidjson::Value& spec, const std::string& tid, std::string& err)
             -> std::unique_ptr<TransformNode> {
+          // The schema bounds both elements to integers in [-1e6, 0]; the frame
+          // is trailing, so it must END at the current row.
+          if (const auto* f = specMember(spec, "frame"); f && (*f)[1].GetDouble() != 0) {
+            err = "window '" + tid + "': frame must be [-N, 0] (a trailing window)";
+            return nullptr;
+          }
           const std::string aggS = specStr(spec, "agg", "mean");
           WindowAgg agg = WindowAgg::Mean;
           if (aggS == "sum") agg = WindowAgg::Sum;

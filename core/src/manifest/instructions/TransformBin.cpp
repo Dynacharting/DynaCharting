@@ -4,6 +4,8 @@
 
 #include "dc/transform/transforms/Bin.hpp"
 
+#include <cmath>
+
 namespace dc {
 namespace detail {
 
@@ -24,11 +26,16 @@ void registerTransformBinV1(InstructionRegistry& r) {
   op.prepare = [](const rapidjson::Value& s, const std::string& id,
                   TransformInfer& out) {
     return prepareFromNode(
-        [](const rapidjson::Value& spec, const std::string&, std::string&)
+        [](const rapidjson::Value& spec, const std::string& tid, std::string& err)
             -> std::unique_ptr<TransformNode> {
           const std::string field = specStr(spec, "field");
           const std::string as = specStr(spec, "as");
-          if (const auto* st = specMember(spec, "step"))
+          const auto* st = specMember(spec, "step");
+          if (st && !(st->GetDouble() > 0 && std::isfinite(st->GetDouble()))) {
+            err = "bin '" + tid + "': step must be a positive, finite width";
+            return nullptr;
+          }
+          if (st)
             return std::make_unique<BinTransform>(
                 BinTransform::byStep(field, st->GetDouble(), as));
           int maxbins = 10;

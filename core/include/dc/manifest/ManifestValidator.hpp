@@ -162,6 +162,8 @@ class ManifestValidator {
   // Validate against `registry` (it must outlive the validator) — the registry a
   // Manifest::load(json, registry) caller passes.
   explicit ManifestValidator(const InstructionRegistry& registry);
+  // A temporary registry would dangle (ManifestValidator(withBuiltins())).
+  explicit ManifestValidator(InstructionRegistry&& registry) = delete;
 
   // Run the four §6.1 checks over `jsonText`. Returns a structured report. NEVER
   // touches data — it reasons solely over the declared schema (column names +
