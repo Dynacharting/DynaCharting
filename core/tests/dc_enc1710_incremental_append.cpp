@@ -22,6 +22,7 @@
 //   6. Scale::mappingKey sees every input map() reads (time base epoch, ordinal
 //      codes) — a key that missed one would keep stale bytes silently.
 #include "dc/commands/CommandProcessor.hpp"
+#include "dc/ingest/IngestProcessor.hpp"
 #include "dc/manifest/ManifestSceneBinding.hpp"
 #include "dc/scene/ResourceRegistry.hpp"
 #include "dc/scene/Scene.hpp"
@@ -139,12 +140,29 @@ Cols rowsXYZ(std::size_t from, const std::vector<double>& ys) {
   return c;
 }
 
+// Wired the way core/wasm/dc_engine_host.cpp wires its CommandProcessor: an
+// IngestProcessor, and the ENC-1680 hook that re-mirrors a buffer into the
+// render store whenever a command changes its ingest bytes — so a control-path
+// `delete` of a buffer EMPTIES its render-store bytes, exactly as in the browser.
+// (Without the hook a review-found regression passed here and failed in wasm.)
 struct Host {
   dc::Scene scene;
   dc::ResourceRegistry reg;
   dc::CommandProcessor cp{scene, reg};
+  dc::IngestProcessor ingest;
   enc1710::ProbeStore store;
   dc::ManifestSceneBinding mb{cp, scene, store};
+  Host() {
+    cp.setIngestProcessor(&ingest);
+    cp.setBufferBytesChangedHook([this](dc::Id id) {
+      const auto* data = ingest.getBufferData(id);
+      const auto size = ingest.getBufferSize(id);
+      if (data && size > 0)
+        store.setCpuData(id, data, size);
+      else
+        store.setCpuData(id, nullptr, 0);
+    });
+  }
 };
 
 // (2): the store and the scene equal ONE full build over the same columns.
