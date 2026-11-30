@@ -1763,6 +1763,67 @@ the port: both anchor PASS lines print, two `TransformNotExecuted` returns in `b
 
 ---
 
+## DC-L-1693 — The browser manifest path rebuilds the whole view per ingest, takes numbers only, and cost 2.37 MB 🟡
+
+**Claim.** ENC-1693 put the manifest layer in the browser module: `manifestCatalogue()`,
+`loadManifest(json)` and `ingestColumns(sourceId, { column: ArrayLike<number> })` on
+`DcEngineHost`, all thin marshalling over `dc::ManifestSceneBinding`
+(`core/include/dc/manifest/ManifestSceneBinding.hpp`). It works — a v0 candle + line manifest
+loads, ingests and becomes draw items in the scene `render()` walks — with five limits:
+
+1. **Every ingest recompiles the whole view.** `ingestColumns` re-runs `Manifest::build` over all
+   rows and deletes + recreates the manifest's draw items, geometries and vertex buffers. O(rows)
+   per call, not O(Δ). The O(Δ) path (`EncodePass::compileInto`) is ENC-1710.
+2. **`cat` and `list` columns cannot be ingested.** A numbers-only call has no category dictionary
+   and no offsets buffer, so a source with such a column is refused by name (`DTypeMismatch …
+   'k' (cat) … DC-L-1693`) and nothing is appended. A band/point scale over a cat column
+   therefore loads but cannot be fed. `timestamp` is an integral JS number, exact to 2^53.
+3. **A mark has no draw item until it has vertices.** `bindDrawItem` refuses a 0-vertex
+   geometry, so right after `loadManifest` (no rows) `drawItemCount()` has not grown; a mark
+   appears on the first ingest that gives it vertices (a line needs two rows).
+4. **The manifest's scene objects live in a reserved id range**, `0x70000000` up (pane +1,
+   layer +2, marks from +16). A control-path object holding one of those ids makes `loadManifest`
+   fail by name rather than draw into it; an `applyDataBatch` aimed at one of the manifest's
+   vertex buffer ids is not guarded.
+5. **Size: +2,372,349 B of `.wasm`** (3,034,126 → 5,406,475, +78%; `.js` +5,954 B), not the
+   +125,046 B EncodePass floor DC-L-1112 measured. The census says why: 48 more `libdc.a` members
+   (16 → 64) and 7,959 more functions (8,935 → 16,894). `InstructionRegistry::global()` registers
+   every built-in unit, and since ENC-1709 that includes the eleven `transform.*@1` units, which
+   pull in the transform engine (`Expr`, `Join`, `Aggregate`, `Sort`, `Stack`, `Sample`, `Filter`,
+   the `Transform*` units, `TransformV0`) — roughly 3,150 of the 7,959 new functions — although
+   `Manifest::build` cannot execute a transform (DC-L-1709). They are there because D8 is one
+   vocabulary: dropping them from the wasm registry would make `manifestCatalogue()` differ from
+   the committed `catalogue.json`.
+
+**Not verified by ENC-1693: pixels.** Node has no WebGPU, so `validate-node.mjs` proves the scene
+objects (pipelines, formats, vertex counts, and natively the exact bytes) and not a rendered
+frame. The manifest's scales map to the full clip range (`range: width|height`); there is no plot
+box, axis or fit on this path yet (ENC-1711, ENC-1696, ENC-1697).
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1693_manifest_scene && ./build/core/dc_enc1693_manifest_scene
+#  -> ENC-1693 PASS (scene == compile output byte for byte; every refusal named; D7 pane survives)
+node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/\[manifest\]/,/\[surface\]/p'
+#  -> manifestCatalogue() === committed catalogue.json; +2 draw items; candle 20 -> 21 instances
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5406475
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh \
+  dc::Manifest::load dc::EncodePass::compile dc::catalogueJson dc::ManifestSceneBinding::ingestColumns
+#  -> all PRESENT, exit 0
+```
+
+**Working around it.** (1) is acceptable at chart sizes until ENC-1710. For (2), map categories to
+an `i32`/`f32` code column and use a linear scale. For (5), nothing on this path; the budget is a
+decision for SPEC `specs/2026-11-30-manifest-view-plan` (a wasm registry without the transform
+units would be a second vocabulary, which D8 forbids).
+
+**Ticket.** ENC-1710 for (1). None for (2)–(5); (2) is likely `source.stream@1`'s (ENC-1695).
+
+**Verified at** the ENC-1693 branch (base `2316a52`), 2026-11-30 — the re-check above: native
+test PASS, the node block PASS (22 assertions), 5,406,475 B, the four symbols PRESENT.
+
+---
+
 ## DC-L-1112 — The browser wasm contains 64 of the core's 176 translation units, and 16 whole subsystems are not in it at all 🔴
 
 > **Restamped by ENC-1693 (2026-11-30): the manifest layer is now IN the module.**
@@ -1941,6 +2002,12 @@ functions and 0 matching `EncodePass`, `markSpecOf`, `Recipe`, `Manifest`, `Tabl
 `node packages/dc-wasm/scripts/validate-node.mjs` PASS; default `ctest --test-dir build`
 197/197 with `dc_gpu`, `dc_json_host` and the headless servers excluded at configure time
 (DC-L01).
+**Restamped** on the ENC-1693 branch (base `2316a52`), 2026-11-30 — before any source edit,
+`build-wasm.sh` rebuilt `2316a52`'s artifact byte-identically (`sha256 b1c368e2…`, 3,034,126 B;
+census 8,935 functions, 16 of 175 extracted). After ENC-1693 the committed artifact is
+`sha256 4b3a9e81…`, 5,406,475 B; the census gate printed `ok probe module == committed artifact`;
+the re-check above returned exactly the PRESENT/ABSENT split it now states, 16,894 functions,
+64 of 176 extracted; `validate-node.mjs` PASS.
 **Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact
 with a buffer-delete hook in `DcEngineHost` (2,986,694 → 3,034,126 bytes; a `std::function`, its lambda and
 the in-frame snapshot/rollback): `wasm-census.sh` still reports **148 total, 16 extracted**, the probe relink equals the new
