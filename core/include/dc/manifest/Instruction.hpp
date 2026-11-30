@@ -19,7 +19,8 @@
 //
 // RESOLVING A NODE TO A UNIT
 // --------------------------
-// A node names its instruction with `type`. Inside a section, a bare type is
+// A node names its instruction with `type` (the section's `typeKey`; `op` in
+// `transforms`). Inside a section, a bare type is
 // prefixed with the section's prefix (`"linear"` in `scales` -> `scale.linear`); a
 // dotted type is taken as the full name and must carry that prefix. A type with no
 // `@major` means major 1: that is what the bare v0 names meant under
@@ -190,6 +191,14 @@ struct SectionDef {
   int order{0};            // apply order (lower first; refs point backwards)
   ManifestStatus unknownStatus{ManifestStatus::UnknownInstruction};
   std::string doc;
+  // ENC-1709 — the member that names a node's instruction. `type` everywhere in
+  // v0 except `transforms`, whose nodes say `op` (`"op":"window"`).
+  std::string typeKey{"type"};
+  // ENC-1709 — optional; runs once after every node of the section has applied.
+  // For a section whose nodes may refer to each other in any order (transforms:
+  // `in` may name a later node, and a cycle must be reported as a cycle), the
+  // units record their nodes and this step resolves them together.
+  std::function<ManifestResult(ManifestModel&)> finalize;
 
   std::string path() const {
     return wrapperKey.empty() ? key : key + "." + wrapperKey;
@@ -198,7 +207,7 @@ struct SectionDef {
 
 // ---------------------------------------------------------------------------
 // InstructionRegistry — the one registry. Both front-ends dispatch through it
-// (Manifest::load now; ManifestValidator in ENC-1709).
+// (Manifest::load and ManifestValidator, via dispatchManifest below).
 // ---------------------------------------------------------------------------
 class InstructionRegistry {
  public:
@@ -247,6 +256,26 @@ ManifestResult checkParams(const rapidjson::Value& obj,
 ManifestResult checkNoDuplicateKeys(const rapidjson::Value& obj,
                                     const std::string& where,
                                     const std::string& prefix = {});
+
+// ---------------------------------------------------------------------------
+// dispatchManifest — THE one front-end walk (ENC-1709, SPEC §2.1 / D8).
+//
+// Checks the top level (`id`, `version`, registered section keys, no duplicate
+// keys), then applies every registered section, in order, node by node, through
+// the registry: resolve `name@major`, check the unit's params schema, run its
+// apply into `model`, then the section's finalize. Stops at the first failure and
+// returns it with `nodeId` / `path` filled in.
+//
+// It is data-free: units define tables and bind scales, nothing reads a byte.
+// Manifest::load (compile) and ManifestValidator (data-free check) both call it,
+// so there is no second vocabulary for them to drift into.
+// ---------------------------------------------------------------------------
+ManifestResult dispatchManifest(const rapidjson::Value& doc,
+                                const InstructionRegistry& registry,
+                                ManifestModel& model);
+
+// The manifest language version every front-end reads ("dc-manifest/1").
+const char* manifestLanguageVersion();
 
 // Static self-registration into InstructionRegistry::global() — ONLY for units in
 // object files linked directly into a binary (see the header note on archives).
