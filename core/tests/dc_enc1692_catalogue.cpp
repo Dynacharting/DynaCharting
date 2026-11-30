@@ -67,23 +67,31 @@ static bool readFile(const std::string& path, std::string& out) {
   return true;
 }
 
-// "" when equal, else a description of the first differing line.
+// "" when equal, else a description of the first differing line. The fingerprint
+// line moves with any change, so it is reported only when nothing else differs —
+// the useful line is the content that changed.
 static std::string firstDiff(const std::string& committed, const std::string& emitted) {
   if (committed == emitted) return {};
   std::istringstream a(committed), b(emitted);
-  std::string la, lb;
+  std::string la, lb, fingerprintDiff;
   int line = 0;
   while (true) {
     ++line;
     const bool ga = static_cast<bool>(std::getline(a, la));
     const bool gb = static_cast<bool>(std::getline(b, lb));
-    if (!ga && !gb) return "line endings differ";
+    if (!ga && !gb) break;
     if (ga != gb || la != lb) {
-      return "first difference at line " + std::to_string(line) + "\n    committed: " +
-             (ga ? la : std::string("<end of file>")) + "\n    emitted:   " +
-             (gb ? lb : std::string("<end of file>"));
+      const std::string d = "difference at line " + std::to_string(line) +
+                            "\n    committed: " + (ga ? la : std::string("<end of file>")) +
+                            "\n    emitted:   " + (gb ? lb : std::string("<end of file>"));
+      if (ga && gb && la.find("ingerprint") != std::string::npos) {
+        if (fingerprintDiff.empty()) fingerprintDiff = d;
+        continue;
+      }
+      return "first content " + d;
     }
   }
+  return fingerprintDiff.empty() ? "line endings differ" : fingerprintDiff;
 }
 
 // A copy of `src` with `mutate` applied to the unit keyed `key`.
@@ -107,7 +115,7 @@ static void mutateSchema(dc::InstructionDef& d) {
 
 // A: compare the committed files against what `reg` emits. Returns true when both
 // match. Prints the drift line the negative controls pin.
-static bool driftCheck(const dc::InstructionRegistry& reg, bool report) {
+static bool driftCheck(const dc::InstructionRegistry& reg, bool report, bool print = true) {
   bool clean = true;
   const std::pair<const char*, dc::CatalogueResult> files[] = {
       {"catalogue.json", dc::catalogueJson(reg)},
@@ -121,7 +129,8 @@ static bool driftCheck(const dc::InstructionRegistry& reg, bool report) {
     const std::string diff = have && gen.ok ? firstDiff(committed, gen.text) : "unreadable";
     if (!diff.empty()) {
       clean = false;
-      std::printf("DRIFT DETECTED: %s differs from the registry; regenerate with `%s`\n  %s\n",
+      if (print)
+        std::printf("DRIFT DETECTED: %s differs from the registry; regenerate with `%s`\n  %s\n",
                   name, kRegen, diff.c_str());
     }
     if (report)
@@ -210,7 +219,7 @@ int main(int argc, char** argv) {
          {std::pair<const char*, void (*)(dc::InstructionDef&)>{"its doc edited", mutateDoc},
           {"a param's `required` flipped", mutateSchema}}) {
       dc::InstructionRegistry m = mutated(reg, candle, fn);
-      check(!driftCheck(m, false),
+      check(!driftCheck(m, false, false),
             std::string("C: ") + candle + " with " + label + " is reported as drift");
       check(dc::catalogueFingerprint(m) != fp,
             std::string("C: ") + candle + " with " + label + " moves the fingerprint");
