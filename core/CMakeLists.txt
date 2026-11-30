@@ -711,6 +711,17 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1710_append_bench PRIVATE dc)
   add_test(NAME dc_enc1710_append_bench COMMAND dc_enc1710_append_bench)
 
+  # ENC-1695 — `source.stream@1` + registerStreamSchema / ingestFrame
+  # (manifest-view-plan SPEC D2, D3, D9): a manifest source bound to a logical
+  # stream, fed binary frames by bufferId and de-interleaved into TableStore. The
+  # acceptance case uses treaty's ohlc-bars StreamSchema golden (ENC-1694) and
+  # proves frames == the same data ingested columnar.
+  add_executable(dc_enc1695_source_stream
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1695_source_stream.cpp"
+  )
+  target_link_libraries(dc_enc1695_source_stream PRIVATE dc)
+  add_test(NAME dc_enc1695_source_stream COMMAND dc_enc1695_source_stream)
+
   # ENC-1711 — `layout.pane@1`, the pane layout box: plot box + gutters
   # (manifest-view-plan SPEC §3 (e), D6). dc_enc1711_test_gutter_unit.cpp is a
   # TEST-ONLY unit (`guide.testGutter@1`) linked as an object file and

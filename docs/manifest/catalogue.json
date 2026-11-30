@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:13d4fc8901eb4df5",
+  "fingerprint": "fnv1a64:59d4bbc58b4f353f",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -98,19 +98,6 @@
       "order": 50,
       "unknownStatus": "UnknownInstruction",
       "doc": "Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default."
-    },
-    {
-      "key": "follow",
-      "path": "follow",
-      "shape": "single",
-      "category": "follow",
-      "prefix": "follow",
-      "typeKey": "type",
-      "required": false,
-      "nonEmpty": false,
-      "order": 55,
-      "unknownStatus": "UnknownInstruction",
-      "doc": "Follow (required when a source is live): how the view's X window tracks a growing stream. One policy; no default."
     }
   ],
   "instructions": [
@@ -524,148 +511,6 @@
             "scale": "sy"
           }
         ]
-      }
-    },
-    {
-      "key": "follow.holdOnPan@1",
-      "name": "follow.holdOnPan",
-      "major": 1,
-      "category": "follow",
-      "modifier": false,
-      "doc": "Follow the newest row like follow.live@1 until the user pans. A pan stops following: the window is held where the pan left it, and appends do not move it, until an explicit viewport reset resumes following. A zoom does not stop following. Moving the window writes a transform, never a vertex byte.",
-      "params": [],
-      "references": [],
-      "example": {
-        "version": "dc-manifest/1",
-        "id": "ex-follow-holdonpan",
-        "data": {
-          "sources": [
-            {
-              "id": "d",
-              "columns": {
-                "x": {
-                  "dtype": "f32"
-                },
-                "y": {
-                  "dtype": "f32"
-                }
-              }
-            }
-          ]
-        },
-        "scales": [
-          {
-            "id": "sx",
-            "type": "linear",
-            "domain": [
-              0,
-              100
-            ],
-            "range": "width"
-          },
-          {
-            "id": "sy",
-            "type": "linear",
-            "range": "height"
-          }
-        ],
-        "marks": [
-          {
-            "id": "p",
-            "type": "point",
-            "from": "d",
-            "encoding": {
-              "x": {
-                "scale": "sx",
-                "field": "x"
-              },
-              "y": {
-                "scale": "sy",
-                "field": "y"
-              }
-            }
-          }
-        ],
-        "fit": [
-          {
-            "type": "fit.visibleX@1",
-            "scale": "sy"
-          }
-        ],
-        "follow": {
-          "type": "follow.holdOnPan@1"
-        }
-      }
-    },
-    {
-      "key": "follow.live@1",
-      "name": "follow.live",
-      "major": 1,
-      "category": "follow",
-      "modifier": false,
-      "doc": "Keep the view's X window pinned to the newest row: its right edge is the largest x discovered, and its width is the X scale's domain span until a zoom changes it. A pan moves the view over discovered space; the next append re-pins it to the newest row. A reset re-pins it at the domain span. Moving the window writes a transform, never a vertex byte.",
-      "params": [],
-      "references": [],
-      "example": {
-        "version": "dc-manifest/1",
-        "id": "ex-follow-live",
-        "data": {
-          "sources": [
-            {
-              "id": "d",
-              "columns": {
-                "x": {
-                  "dtype": "f32"
-                },
-                "y": {
-                  "dtype": "f32"
-                }
-              }
-            }
-          ]
-        },
-        "scales": [
-          {
-            "id": "sx",
-            "type": "linear",
-            "domain": [
-              0,
-              100
-            ],
-            "range": "width"
-          },
-          {
-            "id": "sy",
-            "type": "linear",
-            "range": "height"
-          }
-        ],
-        "marks": [
-          {
-            "id": "p",
-            "type": "point",
-            "from": "d",
-            "encoding": {
-              "x": {
-                "scale": "sx",
-                "field": "x"
-              },
-              "y": {
-                "scale": "sy",
-                "field": "y"
-              }
-            }
-          }
-        ],
-        "fit": [
-          {
-            "type": "fit.visibleX@1",
-            "scale": "sy"
-          }
-        ],
-        "follow": {
-          "type": "follow.live@1"
-        }
       }
     },
     {
@@ -2342,6 +2187,135 @@
                 "field": "y"
               }
             }
+          }
+        ]
+      }
+    },
+    {
+      "key": "source.stream@1",
+      "name": "source.stream",
+      "major": 1,
+      "category": "data",
+      "modifier": false,
+      "doc": "A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped.",
+      "params": [
+        {
+          "name": "id",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The source id marks and scales refer to."
+        },
+        {
+          "name": "stream",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The logical stream name, as the stream schema's `name` carries it (e.g. `bars`). Never a buffer id or a request id."
+        },
+        {
+          "name": "fields",
+          "types": [
+            "array"
+          ],
+          "required": true,
+          "items": {
+            "name": "field",
+            "types": [
+              "string"
+            ],
+            "required": true,
+            "nonEmpty": true,
+            "doc": "A stream field name."
+          },
+          "doc": "The stream fields this source uses, by name (e.g. `[\"o\",\"h\",\"l\",\"c\"]`). Each becomes an f32 column of that name; the record's x lane is always the column `x`, so `x` is not listed. Every field must be one the bound schema carries."
+        },
+        {
+          "name": "kind",
+          "types": [
+            "string"
+          ],
+          "required": false,
+          "nonEmpty": true,
+          "doc": "Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind."
+        }
+      ],
+      "references": [],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-source-stream",
+        "data": {
+          "sources": [
+            {
+              "id": "bars",
+              "type": "stream",
+              "stream": "bars",
+              "fields": [
+                "o",
+                "h",
+                "l",
+                "c"
+              ]
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domainFrom": {
+              "data": "bars",
+              "field": "x"
+            },
+            "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "candles",
+            "type": "candle",
+            "from": "bars",
+            "pipeline": "instancedCandle@1",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "yOpen": {
+                "scale": "sy",
+                "field": "o"
+              },
+              "yClose": {
+                "scale": "sy",
+                "field": "c"
+              },
+              "yHigh": {
+                "scale": "sy",
+                "field": "h"
+              },
+              "yLow": {
+                "scale": "sy",
+                "field": "l"
+              },
+              "width": {
+                "value": 0.4
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.lifetime@1",
+            "scale": "sy"
           }
         ]
       }

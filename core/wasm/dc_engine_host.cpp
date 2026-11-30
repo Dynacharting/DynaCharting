@@ -120,6 +120,17 @@ struct DcControlResult {
   std::string error;
 };
 
+// ENC-1695 — result of ingestFrame: { ok, error } plus what this call ingested
+// and dropped, and the cumulative drop counters (counted, never guessed).
+struct DcFrameResult {
+  bool ok{true};
+  std::string error;
+  double ingestedRecords{0};
+  double droppedFrames{0};
+  double droppedUnregisteredFrames{0};
+  double droppedUnboundFrames{0};
+};
+
 // Per-frame + cumulative stats — mirrors the TS EngineStats fields the dc-wasm
 // EngineHost re-exposes (renderCpuMs, drawCalls, ingestedBytesThisFrame, ...).
 // The TS wrapper fills queued/dropped batch counters (a JS-queue concern).
@@ -724,6 +735,7 @@ public:
     return toControlResult(manifest_.ingestColumns(sourceId, cols));
   }
 
+<<<<<<< HEAD
   // ENC-1698 — move the manifest view's X window locally (SPEC D5, D10; §5 Q5):
   // {"op":"pan","dx":f} | {"op":"zoom","factor":k,"anchor":a} | {"op":"reset"},
   // fractions of the current window (a drag of p px over a w px plot box is
@@ -750,6 +762,45 @@ public:
   }
   double renderBufferVersion(double bufferId) const {
     return static_cast<double>(store_.getCpuDataVersion(static_cast<dc::Id>(bufferId)));
+=======
+  // ---- ENC-1695: streams bound by bufferId (SPEC D2, D3, D9) --------------
+  // Thin marshalling over ManifestSceneBinding::registerStreamSchema /
+  // ingestFrame (ctest: dc_enc1695_source_stream).
+
+  // Register one StreamSchema: the `schema` object of the agent's
+  // {"type":"stream-schema","schema":…} text frame, passed as a JSON string.
+  // { ok } or { ok:false, error } naming what was refused.
+  DcControlResult registerStreamSchema(const std::string& jsonText) {
+    return toControlResult(manifest_.registerStreamSchema(jsonText));
+  }
+
+  // Ingest one binary dataplane frame (a Uint8Array of one or more 13-byte-
+  // header records). Records on a bufferId bound by a schema are de-interleaved
+  // into the manifest's source.stream@1 columns; a frame on an unregistered
+  // bufferId is counted and dropped (droppedFrames / the cumulative counters),
+  // never guessed. These bytes never enter the control path's IngestProcessor.
+  DcFrameResult ingestFrame(emscripten::val bytes) {
+    DcFrameResult out;
+    if (!bytes.instanceof(emscripten::val::global("Uint8Array"))) {
+      out.ok = false;
+      out.error = "BadParam: ingestFrame: pass the frame as a Uint8Array";
+      return out;
+    }
+    const std::vector<std::uint8_t> buf =
+        emscripten::convertJSArrayToNumberVector<std::uint8_t>(bytes);
+    const dc::ManifestSceneBinding::FrameResult r =
+        manifest_.ingestFrame(buf.data(), buf.size());
+    out.ok = r.result.ok();
+    if (!out.ok)
+      out.error = std::string(dc::toString(r.result.status)) + ": " + r.result.message;
+    else
+      ingestedBytesAccum_ += r.ingestedBytes;
+    out.ingestedRecords = static_cast<double>(r.ingestedRecords);
+    out.droppedFrames = static_cast<double>(r.droppedFrames);
+    out.droppedUnregisteredFrames = static_cast<double>(manifest_.droppedUnregisteredFrames());
+    out.droppedUnboundFrames = static_cast<double>(manifest_.droppedUnboundFrames());
+    return out;
+>>>>>>> origin/main
   }
 
 private:
@@ -854,6 +905,14 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .field("ok", &DcControlResult::ok)
       .field("error", &DcControlResult::error);
 
+  em::value_object<DcFrameResult>("DcFrameResult")
+      .field("ok", &DcFrameResult::ok)
+      .field("error", &DcFrameResult::error)
+      .field("ingestedRecords", &DcFrameResult::ingestedRecords)
+      .field("droppedFrames", &DcFrameResult::droppedFrames)
+      .field("droppedUnregisteredFrames", &DcFrameResult::droppedUnregisteredFrames)
+      .field("droppedUnboundFrames", &DcFrameResult::droppedUnboundFrames);
+
   em::value_object<DcEngineStats>("DcEngineStats")
       .field("renderCpuMs", &DcEngineStats::renderCpuMs)
       .field("readbackMs", &DcEngineStats::readbackMs)
@@ -895,9 +954,15 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("manifestCatalogue", &DcEngineHost::manifestCatalogue)
       .function("loadManifest", &DcEngineHost::loadManifest)
       .function("ingestColumns", &DcEngineHost::ingestColumns)
+<<<<<<< HEAD
       // ENC-1698 — local pan / zoom / reset of the manifest view.
       .function("setViewportInput", &DcEngineHost::setViewportInput)
       .function("viewportState", &DcEngineHost::viewportState)
       .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes)
       .function("renderBufferVersion", &DcEngineHost::renderBufferVersion);
+=======
+      // ENC-1695 — streams bound by bufferId.
+      .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
+      .function("ingestFrame", &DcEngineHost::ingestFrame);
+>>>>>>> origin/main
 }

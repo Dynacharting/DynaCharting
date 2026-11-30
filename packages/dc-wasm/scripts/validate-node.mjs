@@ -528,6 +528,7 @@ assert(
 );
 
 // ---------------------------------------------------------------------------
+<<<<<<< HEAD
 // 3e. follow.live@1 / follow.holdOnPan@1 + setViewportInput — ENC-1698
 //     (manifest-view-plan SPEC D5, D10, §5 Q8). The ticket's acceptance, run
 //     against the shipped module: with follow.live@1 an appended bucket moves
@@ -630,6 +631,115 @@ assert(!badParam.ok && /dy/.test(badParam.error), `an unknown param is refused b
 const badFollow = host.loadManifest(JSON.stringify({ ...followManifest("follow.live@1"), follow: { type: "follow.drift@1" } }));
 assert(!badFollow.ok && /follow\.drift/.test(badFollow.error), `an unknown follow unit is refused by name (${badFollow.error})`);
 assert(bytesEqual(readBuffer(10), controlBytes10), "D7: control-path buffer 10 still unchanged");
+=======
+// 3d. source.stream@1 + registerStreamSchema / ingestFrame — ENC-1695 (SPEC D9).
+//     Two FRESH hosts: one fed interleaved OHLC frames through a stream source
+//     bound by treaty's ohlc-bars schema golden (ENC-1694), one fed the same
+//     data columnar through source.columns@1. Their manifest draw items and
+//     vertex bytes must be identical. A frame on an unregistered bufferId is
+//     counted, not ingested; a field the schema lacks fails naming it.
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] source.stream@1 / registerStreamSchema / ingestFrame (ENC-1695)");
+assert(catalogueKeys.includes("source.stream@1"), "the shipped catalogue lists source.stream@1");
+// treaty fixtures/dataplane/v1/stream_schema_ohlc_bars.json (ENC-1694), verbatim.
+const ohlcBarsSchema = {
+  name: "bars",
+  kind: "ohlc-bars",
+  fields: [
+    { name: "o", dtype: "STREAM_FIELD_DTYPE_FLOAT32" },
+    { name: "h", dtype: "STREAM_FIELD_DTYPE_FLOAT32" },
+    { name: "l", dtype: "STREAM_FIELD_DTYPE_FLOAT32" },
+    { name: "c", dtype: "STREAM_FIELD_DTYPE_FLOAT32" },
+  ],
+  timeBasis: { baseMs: "1764460800000", periodMs: "60000", epochKnown: true },
+  retentionRecords: 1000,
+  live: true,
+  bufferId: 1,
+};
+const barsView = (source) => ({
+  version: "dc-manifest/1",
+  id: "enc1695-bars",
+  data: { sources: [source] },
+  scales: [
+    { id: "sx", type: "linear", domainFrom: { data: "bars", field: "x" }, range: "width" },
+    { id: "sy", type: "linear", range: "height" },
+  ],
+  marks: [{
+    id: "candles", type: "candle", from: "bars", pipeline: "instancedCandle@1",
+    encoding: {
+      x: { scale: "sx", field: "x" },
+      yOpen: { scale: "sy", field: "o" }, yClose: { scale: "sy", field: "c" },
+      yHigh: { scale: "sy", field: "h" }, yLow: { scale: "sy", field: "l" },
+      width: { value: 0.4 },
+    },
+  }],
+  fit: [{ type: "fit.visibleX@1", scale: "sy" }],
+});
+const streamHost = new Module.DcEngineHost();
+const colHost = new Module.DcEngineHost();
+for (const m of ["registerStreamSchema", "ingestFrame"]) {
+  assert(typeof streamHost[m] === "function", `${m}() present on the module`);
+}
+const regd = streamHost.registerStreamSchema(JSON.stringify(ohlcBarsSchema));
+assert(regd.ok, `registerStreamSchema(treaty ohlc-bars golden) ok${regd.ok ? "" : ` — ${regd.error}`}`);
+const sLoad = streamHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] })));
+assert(sLoad.ok, `loadManifest(source.stream@1 + mark.candle@1 + fit) ok${sLoad.ok ? "" : ` — ${sLoad.error}`}`);
+assert(
+  colHost.loadManifest(JSON.stringify(barsView({ id: "bars", columns: { x: {}, o: {}, h: {}, l: {}, c: {} } }))).ok,
+  "columnar reference manifest loads",
+);
+const barRows = Array.from({ length: 12 }, (_, i) => {
+  const o = 100 + 5 * Math.sin(0.4 * i);
+  const c = o + (i % 3 === 0 ? 1.5 : -1.2);
+  return [i, o, Math.max(o, c) + 1, Math.min(o, c) - 1, c].map(Math.fround);
+});
+function barFrame(bufferId, rows) {
+  const out = new Uint8Array(13 + rows.length * 20);
+  const dv = new DataView(out.buffer);
+  dv.setUint8(0, 1);
+  dv.setUint32(1, bufferId, true);
+  dv.setUint32(5, 0, true);
+  dv.setUint32(9, rows.length * 20, true);
+  rows.forEach((r, i) => r.forEach((v, j) => dv.setFloat32(13 + i * 20 + j * 4, v, true)));
+  return out;
+}
+for (const [a, b] of [[0, 1], [1, 8], [8, 12]]) {
+  const rows = barRows.slice(a, b);
+  const fr = streamHost.ingestFrame(barFrame(1, rows));
+  assert(fr.ok && fr.ingestedRecords === rows.length, `ingestFrame(${rows.length} interleaved record(s)) ok${fr.ok ? "" : ` — ${fr.error}`}`);
+  const colsOf = (k) => rows.map((r) => r[k]);
+  assert(colHost.ingestColumns("bars", { x: colsOf(0), o: colsOf(1), h: colsOf(2), l: colsOf(3), c: colsOf(4) }).ok, "columnar reference ingest");
+}
+const manifestView = (h) => {
+  const d = JSON.parse(h.getSceneDocument(false));
+  return Object.entries(d.drawItems ?? {})
+    .filter(([id]) => Number(id) >= MANIFEST_BASE)
+    .map(([id, di]) => {
+      const g = d.geometries[String(di.geometryId)];
+      return { id, di, g, t: d.transforms?.[String(di.transformId)], bytes: [...h.getBufferBytes(g.vertexBufferId)] };
+    });
+};
+const sView = manifestView(streamHost);
+const cView = manifestView(colHost);
+assert(sView.length === 1 && sView[0].g.vertexCount === 12, `stream host draws 1 candle item of 12 instances (got ${sView[0]?.g.vertexCount})`);
+assert(JSON.stringify(sView) === JSON.stringify(cView), "stream draw items, geometry, fit transform and vertex bytes === the columnar ingest's");
+const unreg = streamHost.ingestFrame(barFrame(42, barRows.slice(0, 2)));
+assert(
+  unreg.ok && unreg.ingestedRecords === 0 && unreg.droppedFrames === 1 && unreg.droppedUnregisteredFrames === 1,
+  `a frame on unregistered bufferId 42 is counted, not ingested (${JSON.stringify(unreg)})`,
+);
+assert(JSON.stringify(manifestView(streamHost)) === JSON.stringify(sView), "...and the view is unchanged");
+const notU8 = streamHost.ingestFrame([1, 2, 3]);
+assert(!notU8.ok && /Uint8Array/.test(notU8.error), `a non-Uint8Array frame is refused (${notU8.error})`);
+const vHost = new Module.DcEngineHost();
+assert(vHost.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, "schema registers on a third host");
+const vLoad = vHost.loadManifest(JSON.stringify(barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c", "v"] })));
+assert(!vLoad.ok && /'v'/.test(vLoad.error), `a manifest using field 'v' the schema lacks fails naming it (${vLoad.error})`);
+for (const h of [streamHost, colHost, vHost]) {
+  h.dispose?.();
+  h.delete?.();
+}
+>>>>>>> origin/main
 
 // ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert
