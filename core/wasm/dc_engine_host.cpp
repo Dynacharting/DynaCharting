@@ -735,6 +735,34 @@ public:
     return toControlResult(manifest_.ingestColumns(sourceId, cols));
   }
 
+  // ENC-1698 — move the manifest view's X window locally (SPEC D5, D10; §5 Q5):
+  // {"op":"pan","dx":f} | {"op":"zoom","factor":k,"anchor":a} | {"op":"reset"},
+  // fractions of the current window (a drag of p px over a w px plot box is
+  // dx = -p / w). Over discovered space this rewrites transforms only — no
+  // re-encode — and the camera never leaves the client.
+  DcControlResult setViewportInput(const std::string& json) {
+    return toControlResult(manifest_.setViewportInput(json));
+  }
+
+  // ENC-1698 — the view window as JSON (copied string): {loaded, xScale,
+  // active, following, x0, x1, extent, transform:{sx,tx}}.
+  std::string viewportState() const { return manifest_.viewportJson(); }
+
+  // ENC-1698 — read a RENDER-store buffer (what the renderer draws), and its
+  // content version. getBufferBytes() reads the ingest store, which never holds
+  // compiled bytes (the manifest's vertex buffers, setTextGeometry's glyphs), so
+  // without these "a pan does not re-encode" could not be checked against the
+  // shipped module. A live view like getBufferBytes(): copy it before the next
+  // call into the module. The version moves on every write, equal bytes or not.
+  emscripten::val getRenderBufferBytes(double bufferId) const {
+    const auto id = static_cast<dc::Id>(bufferId);
+    return emscripten::val(
+        emscripten::typed_memory_view(store_.getCpuDataSize(id), store_.getCpuData(id)));
+  }
+  double renderBufferVersion(double bufferId) const {
+    return static_cast<double>(store_.getCpuDataVersion(static_cast<dc::Id>(bufferId)));
+  }
+
   // ---- ENC-1695: streams bound by bufferId (SPEC D2, D3, D9) --------------
   // Thin marshalling over ManifestSceneBinding::registerStreamSchema /
   // ingestFrame (ctest: dc_enc1695_source_stream).
@@ -927,5 +955,10 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("ingestColumns", &DcEngineHost::ingestColumns)
       // ENC-1695 — streams bound by bufferId.
       .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
-      .function("ingestFrame", &DcEngineHost::ingestFrame);
+      .function("ingestFrame", &DcEngineHost::ingestFrame)
+      // ENC-1698 — local pan / zoom / reset of the manifest view.
+      .function("setViewportInput", &DcEngineHost::setViewportInput)
+      .function("viewportState", &DcEngineHost::viewportState)
+      .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes)
+      .function("renderBufferVersion", &DcEngineHost::renderBufferVersion);
 }

@@ -570,6 +570,8 @@ const barsView = (source) => ({
     },
   }],
   fit: [{ type: "fit.visibleX@1", scale: "sy" }],
+  // ENC-1698: the golden schema is live, and a live stream needs a follow policy.
+  follow: { type: "follow.live@1" },
 });
 const streamHost = new Module.DcEngineHost();
 const colHost = new Module.DcEngineHost();
@@ -612,12 +614,15 @@ const manifestView = (h) => {
     .filter(([id]) => Number(id) >= MANIFEST_BASE)
     .map(([id, di]) => {
       const g = d.geometries[String(di.geometryId)];
-      return { id, di, g, t: d.transforms?.[String(di.transformId)], bytes: [...h.getBufferBytes(g.vertexBufferId)] };
+      // ENC-1698: the RENDER store — getBufferBytes() reads the ingest store,
+      // which never holds a manifest's compiled bytes (it returned [] here).
+      return { id, di, g, t: d.transforms?.[String(di.transformId)], bytes: [...h.getRenderBufferBytes(g.vertexBufferId)] };
     });
 };
 const sView = manifestView(streamHost);
 const cView = manifestView(colHost);
 assert(sView.length === 1 && sView[0].g.vertexCount === 12, `stream host draws 1 candle item of 12 instances (got ${sView[0]?.g.vertexCount})`);
+assert(sView[0]?.bytes.length === 12 * 24, `...whose render-store bytes are read (${sView[0]?.bytes.length} B)`);
 assert(JSON.stringify(sView) === JSON.stringify(cView), "stream draw items, geometry, fit transform and vertex bytes === the columnar ingest's");
 const unreg = streamHost.ingestFrame(barFrame(42, barRows.slice(0, 2)));
 assert(
@@ -635,6 +640,129 @@ for (const h of [streamHost, colHost, vHost]) {
   h.dispose?.();
   h.delete?.();
 }
+
+// ---------------------------------------------------------------------------
+// 3e. follow.live@1 / follow.holdOnPan@1 + setViewportInput — ENC-1698
+//     (manifest-view-plan SPEC D5, D10, §5 Q8). The ticket's acceptance, run
+//     against the shipped module: a live-stream manifest without follow.* fails
+//     naming follow.* (the schema says the stream is live, whichever of schema
+//     and manifest arrives second); with follow.live@1 an appended bucket moves
+//     the X window; with follow.holdOnPan@1 a pan freezes it and appends do not
+//     move it until reset; a pan does not re-encode (render-store vertex bytes
+//     and their version unchanged).
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] follow.* + setViewportInput (ENC-1698)");
+{
+  const noFollow = barsView({ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"] });
+  delete noFollow.follow;
+  const h1 = new Module.DcEngineHost();
+  assert(h1.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, "live schema registers first");
+  const l1 = h1.loadManifest(JSON.stringify(noFollow));
+  assert(
+    !l1.ok && /follow\.\*/.test(l1.error) && /follow\.live@1/.test(l1.error) && /follow\.holdOnPan@1/.test(l1.error),
+    `a live-stream manifest without follow.* fails naming follow.* (${l1.error})`,
+  );
+  const h2 = new Module.DcEngineHost();
+  assert(h2.loadManifest(JSON.stringify(noFollow)).ok, "the same manifest loads while no schema says the stream is live");
+  const r2 = h2.registerStreamSchema(JSON.stringify(ohlcBarsSchema));
+  assert(!r2.ok && /follow\.\*/.test(r2.error), `...and the live schema arriving second is refused naming follow.* (${r2.error})`);
+  const r3 = h2.registerStreamSchema(JSON.stringify({ ...ohlcBarsSchema, live: false }));
+  assert(r3.ok, "a non-live schema for it registers (follow.* is required only when live)");
+  for (const h of [h1, h2]) {
+    h.dispose?.();
+    h.delete?.();
+  }
+}
+for (const m of ["setViewportInput", "viewportState", "getRenderBufferBytes", "renderBufferVersion"]) {
+  assert(typeof host[m] === "function", `${m}() present`);
+}
+assert(
+  ["follow.live@1", "follow.holdOnPan@1"].every((k) => catalogueKeys.includes(k)),
+  "the shipped catalogue lists follow.live@1 and follow.holdOnPan@1",
+);
+const MIN = 60000;
+// The x scale's literal domain is 10 minutes wide: the window follow pins.
+const followManifest = (policy) => {
+  const m = structuredClone(candleManifest);
+  m.id = `enc1698-${policy}`;
+  m.scales[0] = { id: "xt", type: "time", domain: [t0, t0 + 10 * MIN], range: "width" };
+  m.follow = { type: policy };
+  return m;
+};
+const bars = (from, n) => {
+  const c = { t: [], open: [], high: [], low: [], close: [] };
+  for (let i = from; i < from + n; i++) {
+    c.t.push(t0 + i * MIN);
+    c.open.push(100 + i);
+    c.high.push(102 + i);
+    c.low.push(99 + i);
+    c.close.push(101 + i);
+  }
+  return c;
+};
+const view = () => JSON.parse(host.viewportState());
+// The candle mark's compiled vertex buffer, read from the RENDER store (what
+// the renderer draws), with its content version.
+const candleBuffer = () => {
+  const d = JSON.parse(host.getSceneDocument(false));
+  const item = Object.entries(d.drawItems ?? {}).find(([id, x]) => Number(id) >= MANIFEST_BASE && x.pipeline === "instancedCandle@1")?.[1];
+  const geo = item && d.geometries[String(item.geometryId)];
+  if (!geo) return { bytes: new Uint8Array(0), version: -1 };
+  return { bytes: Uint8Array.from(host.getRenderBufferBytes(geo.vertexBufferId)), version: host.renderBufferVersion(geo.vertexBufferId) };
+};
+const candleBytes = () => candleBuffer().bytes;
+
+// follow.live@1: appending a bucket moves the X window.
+assert(host.loadManifest(JSON.stringify(followManifest("follow.live@1"))).ok, "load follow.live@1");
+assert(host.ingestColumns("ohlc", bars(0, 21)).ok, "ingest 21 one-minute bars");
+let vs = view();
+assert(vs.active && vs.following && vs.x1 === t0 + 20 * MIN && vs.x0 === t0 + 10 * MIN, `live: the window is pinned to the newest bar (${vs.x0}..${vs.x1})`);
+const liveX1 = vs.x1;
+assert(host.ingestColumns("ohlc", bars(21, 1)).ok, "append one bar");
+vs = view();
+assert(vs.x1 === liveX1 + MIN && vs.x0 === t0 + 11 * MIN, `live: appending a bucket moves the X window by one bucket (x1 ${liveX1} -> ${vs.x1})`);
+
+// A pan does not re-encode: buffer bytes unchanged, the transform moves.
+const beforePanBuf = candleBuffer();
+const beforePan = beforePanBuf.bytes;
+const txBefore = JSON.parse(host.getSceneDocument(false)).transforms?.[String(MANIFEST_BASE + 0x00800000)]?.tx;
+const pan = host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.5 }));
+vs = view();
+assert(pan.ok && !vs.following && vs.x0 === t0 + 6 * MIN, `a pan moves the window to ${vs.x0}..${vs.x1} and stops following${pan.ok ? "" : ` — ${pan.error}`}`);
+const afterPanBuf = candleBuffer();
+const afterPan = afterPanBuf.bytes;
+assert(
+  beforePan.length > 0 && bytesEqual(beforePan, afterPan) && afterPanBuf.version === beforePanBuf.version,
+  `a pan does not re-encode (candle buffer bytes unchanged, ${afterPan.length} B; version ${beforePanBuf.version} -> ${afterPanBuf.version})`,
+);
+const txAfter = JSON.parse(host.getSceneDocument(false)).transforms?.[String(MANIFEST_BASE + 0x00800000)]?.tx;
+assert(txBefore !== undefined && txAfter !== txBefore, `...the fit transform's x offset moved (${txBefore} -> ${txAfter})`);
+assert(host.ingestColumns("ohlc", bars(22, 1)).ok && view().following && view().x1 === t0 + 22 * MIN, "live: the next append re-pins to the newest bar");
+assert(candleBuffer().version !== afterPanBuf.version, "(instrument) an append DOES re-encode: the render-buffer version moves");
+
+// follow.holdOnPan@1: a pan freezes the window; appends do not move it until reset.
+assert(host.loadManifest(JSON.stringify(followManifest("follow.holdOnPan@1"))).ok, "load follow.holdOnPan@1");
+assert(host.ingestColumns("ohlc", bars(0, 22)).ok, "ingest 22 bars");
+assert(host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.5 })).ok, "pan -0.5");
+const held = view();
+assert(host.ingestColumns("ohlc", bars(22, 3)).ok, "append 3 more bars");
+vs = view();
+assert(!vs.following && vs.x0 === held.x0 && vs.x1 === held.x1, `holdOnPan: appends after a pan do not move the window (${vs.x0}..${vs.x1})`);
+const beforeReset = candleBytes();
+assert(host.setViewportInput(JSON.stringify({ op: "reset" })).ok, "reset");
+vs = view();
+assert(vs.following && vs.x1 === t0 + 24 * MIN, `holdOnPan: reset resumes following (x1 = newest bar ${vs.x1})`);
+assert(bytesEqual(beforeReset, candleBytes()), "reset does not re-encode either");
+
+// Clamped to discovered space; unknown input refused by name.
+assert(host.setViewportInput(JSON.stringify({ op: "pan", dx: -100 })).ok && view().x0 === t0, "a pan past the oldest bar stops at discovered space");
+const badOp = host.setViewportInput(JSON.stringify({ op: "spin" }));
+assert(!badOp.ok && /spin/.test(badOp.error), `an unknown op is refused by name (${badOp.error})`);
+const badParam = host.setViewportInput(JSON.stringify({ op: "pan", dx: 1, dy: 1 }));
+assert(!badParam.ok && /dy/.test(badParam.error), `an unknown param is refused by name (${badParam.error})`);
+const badFollow = host.loadManifest(JSON.stringify({ ...followManifest("follow.live@1"), follow: { type: "follow.drift@1" } }));
+assert(!badFollow.ok && /follow\.drift/.test(badFollow.error), `an unknown follow unit is refused by name (${badFollow.error})`);
+assert(bytesEqual(readBuffer(10), controlBytes10), "D7: control-path buffer 10 still unchanged");
 
 // ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert

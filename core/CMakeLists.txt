@@ -750,6 +750,17 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1697_fit_precision PRIVATE dc)
   add_test(NAME dc_enc1697_fit_precision COMMAND dc_enc1697_fit_precision)
 
+  # ENC-1698 — follow.live@1 / follow.holdOnPan@1 + local pan/zoom/reset
+  # (manifest-view-plan SPEC D5, D10, §5 Q8): follow moves the X window on an
+  # append, a pan moves the view with no re-encode, holdOnPan holds until reset,
+  # the window is clamped to discovered space, and a live source with no follow
+  # policy is refused naming follow.*.
+  add_executable(dc_enc1698_follow_viewport
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1698_follow_viewport.cpp"
+  )
+  target_link_libraries(dc_enc1698_follow_viewport PRIVATE dc)
+  add_test(NAME dc_enc1698_follow_viewport COMMAND dc_enc1698_follow_viewport)
+
   # ENC-620a (Epic ENC-620) — Manifest LOAD-TIME VALIDATOR: the four §6.1 anti-
   # nonsense checks run WITHOUT data (ref resolution; column-set + dtype inference
   # via each transform's inferSchema; channel↔scale↔dtype↔pipeline/format matrix;

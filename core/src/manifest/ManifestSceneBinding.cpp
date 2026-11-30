@@ -2,9 +2,12 @@
 #include "dc/manifest/ManifestSceneBinding.hpp"
 
 #include "dc/commands/CommandProcessor.hpp"
+#include "dc/manifest/Instruction.hpp"
 #include "dc/render/CpuBufferStore.hpp"
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Scene.hpp"
+
+#include <rapidjson/document.h>
 
 #include <algorithm>
 #include <cmath>
@@ -184,7 +187,11 @@ ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
   const LayoutPane& layout = m.model().layout;
   if (!layout.declared) {
     box_ = PlotBox{};
-    if (transformCreated_) {
+    // ENC-1698: the view window moves the marks through the same base transform
+    // (applyFitTransforms writes it), so keep it while a view needs it.
+    if (viewBase_) {
+      if (ManifestResult r = ensureTransform(); !r.ok()) return r;
+    } else if (transformCreated_) {
       if (scene_.getTransform(transformId()))
         command(R"({"cmd":"delete","id":)" + std::to_string(transformId()) + "}", nullptr);
       transformCreated_ = false;
@@ -232,7 +239,9 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   if (!hasLayout()) {
     surfaceW_ = widthPx;
     surfaceH_ = heightPx;
-    if (!fitsHealthy && manifest_) {
+    // ENC-1698: the same repair for a deleted view (base) transform.
+    const bool baseHealthy = !viewBase_ || scene_.getTransform(transformId());
+    if ((!fitsHealthy || !baseHealthy) && manifest_) {
       if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
       return applyFitTransforms();
     }
@@ -311,7 +320,11 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   }
 
   r = ensurePaneLayer();
-  if (r.ok() && next->model().layout.declared) r = ensureTransform();  // ENC-1711
+  // ENC-1711 (layout) / ENC-1698 (a follow policy moves the view through the
+  // same base transform): probe the reserved id now, so a squatter is refused
+  // by name at load rather than on the first append.
+  if (r.ok() && (next->model().layout.declared || next->model().follow.declared))
+    r = ensureTransform();
   if (!r.ok()) {
     r.message = "loadManifest: " + r.message;
     return r;
@@ -328,6 +341,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   columns_.clear();
   rows_.clear();
   hasXWindow_ = false;
+  viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   return sync(*manifest_);
 }
 
@@ -455,6 +469,7 @@ ManifestResult ManifestSceneBinding::ingestColumns(
 //    unexpected) build failure roll every source's bytes back off so the view
 //    stays what it was. Shared by ingestColumns and ingestFrame (ENC-1695).
 ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged) {
+  const ViewInputState viewBefore = manifest_->viewInput();  // ENC-1698
   std::vector<std::pair<Id, std::size_t>> before;
   for (auto& s : staged) {
     for (auto& [id, bytes] : s.columns) {
@@ -483,6 +498,7 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
     auto fresh = std::make_unique<Manifest>();
     if (fresh->load(json_).ok()) {
       if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
+      fresh->setViewInput(viewBefore);  // ENC-1698: keep the user's pan / zoom
       manifest_ = std::move(fresh);
     }
     // The failed update may have written some marks' tails into the store;
@@ -508,6 +524,18 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                             label + ": declares kind '" + src.streamKind +
                                 "', but the stream's schema is kind '" + s.kind + "'",
                             src.id, "data.sources['" + src.id + "'].kind"};
+    }
+    // ENC-1698 (SPEC D5, §5 Q8): a LIVE stream needs a follow policy, and the
+    // schema is what says a stream is live. No default: refuse, naming follow.*.
+    if (s.live && !m.model().follow.declared) {
+      std::string units;
+      for (const auto* u : InstructionRegistry::global().inCategory(InstructionCategory::Follow))
+        if (!u->modifier) units += (units.empty() ? "" : ", ") + u->key();
+      return ManifestResult{ManifestStatus::MissingSection,
+                            label + ": the stream is live and the manifest has no follow "
+                                    "policy; add a `follow` node (follow.*: " +
+                                units + "). There is no default follow (SPEC D5)",
+                            src.id, "follow"};
     }
     for (const auto& f : src.streamFields) {
       if (s.laneOf(f) >= 0) continue;
@@ -919,7 +947,7 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
                       R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
                       std::to_string(geoId) + "}",
                   &err) &&
-          (!layout ||
+          (!(layout || viewBase_) ||  // ENC-1698: the view's base transform
            command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(diId) +
                        R"(,"transformId":)" + std::to_string(transformId()) + "}",
                    &err));
@@ -954,7 +982,8 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
       // below then moves a fitted mark onto its fit transform (ENC-1697). So a
       // control-path attachTransform on a manifest draw item does not persist,
       // and reconcile() need not treat one as damage (it moves no byte).
-      styled.transformId = layout ? transformId() : 0;
+      // ENC-1698: or the view's base transform, which carries the X window.
+      styled.transformId = (layout || viewBase_) ? transformId() : 0;
       *live = styled;
     }
   }
@@ -970,9 +999,43 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
 // pane-local clip (F), then pane-local -> plot box (L) — never F alone:
 //   sx = L.sx, tx = L.tx, sy = L.sy * F.sy, ty = L.sy * F.ty + L.ty.
 // (F's x half is the identity.) Re-run whenever either half moves.
+//
+// ENC-1698 — the view window V (Manifest::view()) is an x scale + offset over the
+// encoded x, so it composes into the x half of BOTH transforms:
+//   base (every mark):  sx = L.sx * V.sx, tx = L.sx * V.tx + L.tx, y = L's;
+//   fit  (fitted marks): the same x half, the y half above.
+// The base transform (transformId()) exists while a layout box or a view needs
+// it; a pan or zoom over discovered space rewrites only these transforms.
 ManifestResult ManifestSceneBinding::applyFitTransforms() {
   TransformParams L{};  // identity unless a layout box is in force
   if (hasLayout() && box_.fits) L = plotBoxTransform(box_);
+  const ViewState& view = manifest_->view();
+  if (view.active) viewBase_ = true;
+  TransformParams V{};
+  if (view.active) V = view.transform;
+  const double vsx = static_cast<double>(L.sx) * V.sx;
+  const double vtx = static_cast<double>(L.sx) * V.tx + L.tx;
+  if (viewBase_ && (!hasLayout() || box_.fits)) {
+    if (ManifestResult r = ensureTransform(); !r.ok()) return r;
+    std::string err;
+    const Id base = transformId();
+    bool ok = command(R"({"cmd":"setTransform","id":)" + std::to_string(base) +
+                          R"(,"sx":)" + num(vsx) + R"(,"sy":)" + num(L.sy) +
+                          R"(,"tx":)" + num(vtx) + R"(,"ty":)" + num(L.ty) + "}",
+                      &err);
+    // Every wired mark carries the base; the fit loop below re-points fitted ones.
+    for (Id di : drawItems_) {
+      if (!ok) break;
+      if (!scene_.getDrawItem(di)) continue;
+      ok = command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(di) +
+                       R"(,"transformId":)" + std::to_string(base) + "}",
+                   &err);
+    }
+    if (!ok) {
+      return fail(ManifestStatus::DuplicateId,
+                  "view window: cannot set the manifest base transform: " + err);
+    }
+  }
   const auto& fits = manifest_->fits();
   for (std::size_t i = 0; i < fits.size(); ++i) {
     const FitState& s = fits[i];
@@ -996,8 +1059,8 @@ ManifestResult ManifestSceneBinding::applyFitTransforms() {
     if (std::find_if(transforms_.begin(), transforms_.end(),
                      [&](const auto& p) { return p.second == tid; }) == transforms_.end())
       transforms_.emplace_back(s.scaleId, tid);
-    const double sx = L.sx;
-    const double tx = L.tx;
+    const double sx = vsx;
+    const double tx = vtx;
     const double sy = static_cast<double>(L.sy) * s.transform.sy;
     const double ty = static_cast<double>(L.sy) * s.transform.ty + L.ty;
     const bool ok = command(R"({"cmd":"setTransform","id":)" + std::to_string(tid) +
@@ -1049,6 +1112,93 @@ ManifestResult ManifestSceneBinding::clearVisibleXWindow() {
   return refitOnly();
 }
 
+// ===========================================================================
+// viewport input (ENC-1698)
+// ===========================================================================
+ManifestResult ManifestSceneBinding::setViewportInput(const ViewportInput& in) {
+  if (auto f = refuseInFrame("setViewportInput"); !f.ok()) return f;
+  if (!manifest_) {
+    return fail(ManifestStatus::MissingSection,
+                "setViewportInput: no manifest is loaded (call loadManifest first)");
+  }
+  // Validate + record, then refresh the window so the next input starts from
+  // where this one left the view.
+  const ViewInputState before = manifest_->viewInput();
+  if (ManifestResult r = manifest_->viewportInput(in); !r.ok()) return r;
+  ManifestResult r = refitOnly();
+  if (!r.ok()) manifest_->setViewInput(before);
+  return r;
+}
+
+ManifestResult ManifestSceneBinding::setViewportInput(const std::string& json) {
+  rapidjson::Document d;
+  d.Parse(json.c_str());
+  if (d.HasParseError() || !d.IsObject()) {
+    return fail(ManifestStatus::BadJson,
+                "setViewportInput: expected a JSON object {op, ...}");
+  }
+  if (ManifestResult r = checkNoDuplicateKeys(d, "setViewportInput"); !r.ok()) return r;
+  auto op = d.FindMember("op");
+  if (op == d.MemberEnd() || !op->value.IsString()) {
+    return fail(ManifestStatus::MissingSection,
+                "setViewportInput: missing 'op' (\"pan\", \"zoom\" or \"reset\")");
+  }
+  const std::string name = op->value.GetString();
+  ViewportInput in;
+  std::vector<std::string> allowed;  // the op's params, besides `op`
+  std::vector<std::string> required;
+  if (name == "pan") {
+    in.op = ViewportInput::Op::Pan;
+    allowed = required = {"dx"};
+  } else if (name == "zoom") {
+    in.op = ViewportInput::Op::Zoom;
+    allowed = {"factor", "anchor"};
+    required = {"factor"};
+  } else if (name == "reset") {
+    in.op = ViewportInput::Op::Reset;
+  } else {
+    return fail(ManifestStatus::UnknownInstruction,
+                "setViewportInput: unknown op '" + name +
+                    "' (expected \"pan\", \"zoom\" or \"reset\")");
+  }
+  for (auto it = d.MemberBegin(); it != d.MemberEnd(); ++it) {
+    const std::string key = it->name.GetString();
+    if (key == "op") continue;
+    if (std::find(allowed.begin(), allowed.end(), key) == allowed.end()) {
+      return fail(ManifestStatus::UnknownParam,
+                  "setViewportInput: " + name + " takes no param '" + key + "'");
+    }
+    if (!it->value.IsNumber()) {
+      return fail(ManifestStatus::BadParam,
+                  "setViewportInput: " + name + " param '" + key + "' must be a number");
+    }
+    const double v = it->value.GetDouble();
+    if (key == "dx") in.dx = v;
+    else if (key == "factor") in.factor = v;
+    else if (key == "anchor") in.anchor = v;
+  }
+  for (const auto& key : required) {
+    if (!d.HasMember(key.c_str())) {
+      return fail(ManifestStatus::MissingSection,
+                  "setViewportInput: " + name + " needs param '" + key + "'");
+    }
+  }
+  return setViewportInput(in);
+}
+
+std::string ManifestSceneBinding::viewportJson() const {
+  if (!manifest_) return R"({"loaded":false})";
+  const ViewState& v = manifest_->view();
+  std::string out = R"({"loaded":true,"xScale":")" + v.xScaleId + R"(","active":)" +
+                    (v.active ? "true" : "false") + R"(,"following":)" +
+                    (v.following ? "true" : "false") + R"(,"x0":)" + num(v.x0) +
+                    R"(,"x1":)" + num(v.x1) + R"(,"extent":)";
+  out += v.hasExtent ? "[" + num(v.extentLo) + "," + num(v.extentHi) + "]" : "null";
+  out += R"(,"transform":{"sx":)" + num(v.transform.sx) + R"(,"tx":)" +
+         num(v.transform.tx) + "}}";
+  return out;
+}
+
 Id ManifestSceneBinding::fitTransformId(const std::string& scaleId) const {
   for (const auto& [sid, tid] : transforms_)
     if (sid == scaleId && scene_.hasTransform(tid)) return tid;
@@ -1082,6 +1232,7 @@ void ManifestSceneBinding::clear() {
   }
   transformCreated_ = false;
   regionSet_ = false;
+  viewBase_ = false;  // ENC-1698
   box_ = PlotBox{};
   if (paneCreated_) {
     command(R"({"cmd":"delete","id":)" + std::to_string(paneId()) + "}", nullptr);
