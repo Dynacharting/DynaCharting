@@ -179,16 +179,9 @@ block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build
 added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
 taking the pair to **209/261** with the gap UNCHANGED at **52**; default `ctest` 209/209 green.
 The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No Dawn build was made.
-<<<<<<< HEAD
-**Restamped** on the ENC-1698 branch (merged with `main` at `44bb322`), 2026-11-30 — ENC-1698
-added one default-build test (`dc_enc1698_follow_viewport`), taking the pair to **210/262** with
-the gap UNCHANGED at **52**; default `ctest` 210/210 green. The `DC_HAS_DAWN` block holds exactly
-52 `add_test(` (block at `2116-2767`). No Dawn build was made.
-=======
 **Restamped** on the ENC-1695 branch (base `44bb322`), 2026-11-30 — ENC-1695 added one
 default-build test (`dc_enc1695_source_stream`), taking the pair to **210/262** with the gap
 UNCHANGED at **52**; default `ctest` 210/210 green. No Dawn build was made.
->>>>>>> origin/main
 
 ---
 
