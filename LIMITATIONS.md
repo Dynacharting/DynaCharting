@@ -167,17 +167,14 @@ holds exactly 52 `add_test(`. No Dawn build was made.
 default-build test (`dc_enc1693_manifest_scene`), taking the pair to **204/256** with the gap
 UNCHANGED at **52**; default `ctest` 204/204 green. The `DC_HAS_DAWN` block moved to `2059-2709`
 and still holds exactly 52 `add_test(`. No Dawn build was made.
-<<<<<<< HEAD
-**Restamped** on the ENC-1710 branch (base `9ab52f3`), 2026-11-30 — ENC-1710 added two
-default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`), taking the pair
-to **206/258** with the gap UNCHANGED at **52**; default `ctest` 206/206 green. The `DC_HAS_DAWN`
-block moved to `2077-2727` and still holds exactly 52 `add_test(`. No Dawn build was made.
-=======
 **Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — ENC-1711 added one
 default-build test (`dc_enc1711_layout_pane`), taking the pair to **205/257** with the gap
 UNCHANGED at **52**; default `ctest` 205/205 green. The `DC_HAS_DAWN` block moved to `2071-2721`
 and still holds exactly 52 `add_test(`. No Dawn build was made.
->>>>>>> origin/main
+**Restamped** on the ENC-1710 branch (merged with `main` at `6a7f6d4`), 2026-11-30 — ENC-1710
+added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
+taking the pair to **207/259** with the gap UNCHANGED at **52**; default `ctest` 207/207 green.
+The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (DAWNLINES). No Dawn build was made.
 
 ---
 
@@ -1861,8 +1858,8 @@ loads, ingests and becomes draw items in the scene `render()` walks — with fiv
    layer +2, marks from +16). A control-path object holding one of those ids makes `loadManifest`
    fail by name rather than draw into it; an `applyDataBatch` aimed at one of the manifest's
    vertex buffer ids is not guarded.
-5. **Size: +2,403,842 B of `.wasm`** (3,034,126 → 5,437,968, +79%; `.js` +5,954 B; ENC-1710 then
-   added +95,372 B, → 5,533,340, for `Manifest::update` + `compileInto` + the binding's reconcile), not the
+5. **Size: +2,403,842 B of `.wasm`** (3,034,126 → 5,437,968, +79%; `.js` +5,954 B; ENC-1711 and ENC-1710 then
+   added more: see the restamps below), not the
    +125,046 B EncodePass floor DC-L-1112 measured. The census says why: 48 more `libdc.a` members
    (16 → 64) and 8,037 more functions (8,935 → 16,972). `InstructionRegistry::global()` registers
    every built-in unit, and since ENC-1709 that includes the eleven `transform.*@1` units, which
@@ -1884,11 +1881,7 @@ cmake --build build --target dc_enc1693_manifest_scene && ./build/core/dc_enc169
 #  -> ENC-1693 PASS (scene == compile output byte for byte; every refusal named; D7 pane survives)
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/\[manifest\]/,/\[surface\]/p'
 #  -> manifestCatalogue() === committed catalogue.json; +2 draw items; candle 20 -> 21 instances
-<<<<<<< HEAD
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5533340 (5437968 before ENC-1710)
-=======
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5483691 (5437968 at ENC-1693)
->>>>>>> origin/main
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # WASMSIZE_RAW (5483691 before ENC-1710, 5437968 at ENC-1693)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh \
   dc::Manifest::load dc::EncodePass::compile dc::catalogueJson dc::ManifestSceneBinding::ingestColumns
 #  -> all PRESENT, exit 0
@@ -1902,15 +1895,13 @@ units would be a second vocabulary, which D8 forbids).
 **Ticket.** ENC-1710 for (1), done. None for (2)–(5); (2) is likely `source.stream@1`'s (ENC-1695).
 
 **Verified at** the ENC-1693 branch (base `2316a52`), 2026-11-30 — the re-check above: native
-<<<<<<< HEAD
-test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT. **Restamped by ENC-1710**
-(base `9ab52f3`), 2026-11-30: native test PASS, node block PASS, 5,533,340 B, the four symbols PRESENT.
-=======
 test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT.
 **Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — native test PASS, the node
 block PASS, the four symbols PRESENT; the module is now **5,483,691 B** (+45,723 B for
 `layout.pane@1`, the layout box and `setSurfaceSize`, DC-L-1711). Limits (1)–(5) unchanged.
->>>>>>> origin/main
+**Restamped** on the ENC-1710 branch (merged with `main` at `6a7f6d4`), 2026-11-30 — native test
+PASS, the node block PASS, the four symbols PRESENT; the module is now **WASMSIZE_FMT B**
+(WASMDELTA B for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
 
 ---
 
