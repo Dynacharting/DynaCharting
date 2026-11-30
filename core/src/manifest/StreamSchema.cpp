@@ -160,7 +160,7 @@ ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out) {
       if (!f.IsObject()) return bad(at + "must be an object { name, dtype }");
       // checkNoDuplicateKeys does not descend: a repeated key here would be read
       // first-wins and the second silently ignored.
-      if (auto r = checkNoDuplicateKeys(f, kWhere, "fields[" + std::to_string(i) + "]");
+      if (auto r = checkNoDuplicateKeys(f, kWhere, "fields[" + std::to_string(i) + "].");
           !r.ok())
         return r;
       if (auto r = closedRecord(f, at, {{"name", "name"}, {"dtype", "dtype"}}); !r.ok())
@@ -188,7 +188,7 @@ ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out) {
   if ((v = member(doc, "timeBasis", "time_basis"))) {
     const std::string at = "stream '" + out.name + "' timeBasis: ";
     if (!v->IsObject()) return bad(at + "must be an object");
-    if (auto r = checkNoDuplicateKeys(*v, kWhere, "timeBasis"); !r.ok()) return r;
+    if (auto r = checkNoDuplicateKeys(*v, kWhere, "timeBasis."); !r.ok()) return r;
     if (auto r = closedRecord(*v, at,
                               {{"baseMs", "base_ms"},
                                {"periodMs", "period_ms"},

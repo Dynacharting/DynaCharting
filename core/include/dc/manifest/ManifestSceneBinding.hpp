@@ -139,11 +139,12 @@ class ManifestSceneBinding {
     ManifestResult result;
     std::size_t ingestedRecords{0};  // stream records appended (per source bound)
     std::size_t droppedFrames{0};    // frames counted and dropped by this call
+    std::size_t ingestedBytes{0};    // payload bytes of the frames ingested
   };
 
   // Ingest binary frames. A frame on a buffer id no schema names is COUNTED AND
   // DROPPED, never guessed (droppedUnregistered*()); so is one whose stream no
-  // loaded source uses (droppedUnbound*()). Neither is an error. Every other
+  // loaded source uses (droppedUnbound*()). Neither is an error, and neither is validated. Every other
   // frame must be an APPEND (op 1) whose payload is whole records of the
   // schema's stride, every value finite. Like applyDataBatch's APPEND the
   // header's offset is not interpreted. One bad frame refuses the whole call:

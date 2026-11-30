@@ -466,6 +466,13 @@ void testValidation() {
       {R"({"name":"s","bufferId":3,"buffer_id":3})", "given twice", "both spellings"},
       {R"({"type":"stream-schema","schema":{"name":"s","bufferId":3}})", "`schema` object",
        "the whole frame"},
+      // Review fixes: duplicate keys NESTED in a field or the time basis (first-wins
+      // would let the reserved 'x' or periodMs 0 through), and strtoll leniency.
+      {R"({"name":"s","bufferId":3,"fields":[{"name":"a","name":"x","dtype":1}]})",
+       "duplicate key 'fields[0].name'", "duplicate key inside a field"},
+      {R"({"name":"s","bufferId":3,"timeBasis":{"periodMs":"60000","periodMs":"0"}})",
+       "duplicate key 'timeBasis.periodMs'", "duplicate key inside timeBasis"},
+      {R"({"name":"s","bufferId":" +3"})", "uint32", "bufferId with whitespace and '+'"},
       {R"([1,2])", "JSON object", "not an object"},
       {R"({"name":"s",)", "not JSON", "not JSON"},
   };

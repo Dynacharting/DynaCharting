@@ -766,7 +766,7 @@ public:
     if (!out.ok)
       out.error = std::string(dc::toString(r.result.status)) + ": " + r.result.message;
     else
-      ingestedBytesAccum_ += buf.size();
+      ingestedBytesAccum_ += r.ingestedBytes;
     out.ingestedRecords = static_cast<double>(r.ingestedRecords);
     out.droppedFrames = static_cast<double>(r.droppedFrames);
     out.droppedUnregisteredFrames = static_cast<double>(manifest_.droppedUnregisteredFrames());
