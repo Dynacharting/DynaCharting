@@ -24,11 +24,16 @@ bool visibleX(const ManifestModel::FitInput& in, double& lo, double& hi) {
   for (const auto& s : in.series) {
     std::vector<ColumnView<float>> ys;
     std::size_t n = SIZE_MAX;
+    bool readable = true;
     for (const auto& f : s.yFields) {
       ys.push_back(in.tables.viewF32(s.tableId, f, in.src));
-      if (!ys.back().valid()) return any;  // no rows yet
+      if (!ys.back().valid()) {  // no rows yet in this series
+        readable = false;
+        break;
+      }
       n = std::min(n, ys.back().count);
     }
+    if (!readable) continue;
     ColumnView<float> xf;
     ColumnView<std::int64_t> xt;
     const bool filter = s.hasWindow && !s.xField.empty();
