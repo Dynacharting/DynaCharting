@@ -18,9 +18,11 @@
 #include "dc/encode/EncodePass.hpp"
 #include "dc/encode/Encoding.hpp"
 #include "dc/ids/Id.hpp"
+#include "dc/manifest/LayoutBox.hpp"
 #include "dc/scale/Scale.hpp"
 #include "dc/scene/Types.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -269,6 +271,30 @@ struct ManifestModel {
 
   std::vector<TransformEntry> transforms;  // ENC-1709
   std::vector<Note> notes;                 // ENC-1709 — warnings
+
+  // ENC-1711 — the pane layout box (`layout.pane@1`, LayoutBox.hpp). Undeclared
+  // (v0) unless the manifest has a `layout` section.
+  LayoutPane layout;
+
+  // ENC-1711 — reserve `px` surface pixels in one gutter of the pane's layout
+  // box, on behalf of `owner` (the reserving node's label). The way an axis (or
+  // later a legend) takes room from the plot box (D6). A reservation without a
+  // declared `layout.pane@1` is an error naming both: the plot box is never
+  // invented by the instruction that needs one.
+  ManifestResult reserveGutter(GutterSide side, double px, const std::string& owner) {
+    if (!layout.declared) {
+      return {ManifestStatus::MissingSection,
+              owner + ": reserves the " + toString(side) +
+                  " gutter, which needs a pane layout box: declare "
+                  "\"layout\":{\"type\":\"pane\"} (layout.pane@1)"};
+    }
+    if (!(px > 0.0) || !std::isfinite(px)) {
+      return {ManifestStatus::BadParam,
+              owner + ": a gutter reservation must be a finite number of pixels > 0"};
+    }
+    layout.reservations.push_back(GutterReservation{side, px, owner});
+    return {};
+  }
 
   // Lookups (nullptr when the id is not declared).
   const Source* source(const std::string& id) const {

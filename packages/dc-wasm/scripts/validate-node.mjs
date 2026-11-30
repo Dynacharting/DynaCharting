@@ -432,6 +432,44 @@ assert(bytesEqual(readBuffer(10), controlBytes10), "control-path buffer 10 bytes
 assert(mdoc2.drawItems["3"]?.pipeline === "triSolid@1", "control-path drawItem 3 unchanged");
 
 // ---------------------------------------------------------------------------
+// 3d. layout.pane@1 — ENC-1711 (manifest-view-plan SPEC §3 (e), D6). The unit is
+//     in the shipped module's catalogue, a manifest declaring it loads, every
+//     manifest mark carries the plot-box transform, and with no reservation that
+//     transform is the identity and the pane is the whole canvas (plot box ==
+//     pane). Gutter reservations need a size from render(), which needs WebGPU;
+//     their arithmetic is ctest-covered (dc_enc1711_layout_pane).
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] layout.pane@1 (ENC-1711)");
+const catalogueKeys = JSON.parse(liveCatalogue).instructions.map((u) => u.key);
+assert(catalogueKeys.includes("layout.pane@1"), "the shipped catalogue lists layout.pane@1");
+const layoutManifest = structuredClone(candleManifest);
+layoutManifest.id = "enc1711-layout";
+layoutManifest.layout = { type: "pane" };
+const badLayout = host.loadManifest(JSON.stringify({ ...layoutManifest, layout: { type: "pane", padding: 4 } }));
+assert(!badLayout.ok && /padding/.test(badLayout.error), `unknown layout param refused by name (${badLayout.error})`);
+const laid = host.loadManifest(JSON.stringify(layoutManifest));
+assert(laid.ok, `loadManifest(candle + line + layout.pane@1) ok${laid.ok ? "" : ` — ${laid.error}`}`);
+const laidIngest = host.ingestColumns("ohlc", { t: cols.t, open: cols.open, high: cols.high, low: cols.low, close: cols.close });
+assert(laidIngest.ok, `ingest into the layout manifest ok${laidIngest.ok ? "" : ` — ${laidIngest.error}`}`);
+const ldoc = JSON.parse(host.getSceneDocument(false));
+const laidItems = Object.entries(ldoc.drawItems ?? {}).filter(([id]) => Number(id) >= MANIFEST_BASE).map(([, d]) => d);
+const xfIds = new Set(laidItems.map((d) => d.transformId));
+const xf = ldoc.transforms?.[String([...xfIds][0])];
+assert(laidItems.length === 2 && xfIds.size === 1 && !xfIds.has(0) && xf, `both marks carry one plot-box transform (${[...xfIds]})`);
+assert(xf && xf.sx === 1 && xf.sy === 1 && xf.tx === 0 && xf.ty === 0, `no reservation: the transform is the identity (${JSON.stringify(xf)})`);
+const lpane = ldoc.panes?.[String(MANIFEST_BASE + 1)];
+assert(
+  lpane && lpane.region.clipXMin === -1 && lpane.region.clipXMax === 1 && lpane.region.clipYMin === -1 && lpane.region.clipYMax === 1,
+  `no reservation: plot box == pane == the whole canvas (${JSON.stringify(lpane?.region)})`,
+);
+// Back to the v0 manifest: no transform left on the manifest's marks.
+assert(host.loadManifest(JSON.stringify(candleManifest)).ok, "reload the v0 manifest");
+host.ingestColumns("ohlc", { t: cols.t, open: cols.open, high: cols.high, low: cols.low, close: cols.close });
+const vdoc = JSON.parse(host.getSceneDocument(false));
+const v0Items = Object.entries(vdoc.drawItems ?? {}).filter(([id]) => Number(id) >= MANIFEST_BASE).map(([, d]) => d);
+assert(v0Items.length === 2 && v0Items.every((d) => !d.transformId), "v0 manifest: its marks carry no transform");
+
+// ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert
 //    the methods exist on the surface (the browser harness validates pixels).
 // ---------------------------------------------------------------------------

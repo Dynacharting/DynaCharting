@@ -77,6 +77,21 @@ void registerV0Sections(InstructionRegistry& r) {
   coords.doc = "The coordinate system (optional).";
   mustAddSection(r, std::move(coords));
 
+  // ENC-1711: the pane layout box (D6). Optional — without it the manifest draws
+  // into the whole canvas as v0 did. Applied before every instruction that may
+  // reserve a gutter in it (guides, later), so a reservation always finds it.
+  SectionDef layout;
+  layout.key = "layout";
+  layout.shape = SectionShape::Single;
+  layout.category = InstructionCategory::Layout;
+  layout.prefix = "layout";
+  layout.required = false;
+  layout.order = 25;
+  layout.doc =
+      "The pane layout box (optional): the pane's rect, its plot box and the "
+      "gutters other instructions reserve. Absent: marks fill the whole canvas.";
+  mustAddSection(r, std::move(layout));
+
   SectionDef scales;
   scales.key = "scales";
   scales.shape = SectionShape::List;
@@ -121,6 +136,7 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerTransformLookupV1(r);
   registerTransformCustomComputeV1(r);
   registerCoordsCartesianV1(r);
+  registerLayoutPaneV1(r);
   registerScaleLinearV1(r);
   registerScaleTimeV1(r);
   registerScaleBandV1(r);

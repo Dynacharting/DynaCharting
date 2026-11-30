@@ -6,8 +6,13 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
+<<<<<<< HEAD
 - Fingerprint: `fnv1a64:17f8713217e7daef`
 - 25 instructions in 6 sections
+=======
+- Fingerprint: `fnv1a64:216aea67b5a40671`
+- 22 instructions in 6 sections
+>>>>>>> origin/main
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -24,6 +29,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | `data.sources` | list | data | `source` | `type` | `columns` | yes, non-empty | Data sources: each declares a table of typed columns. |
 | `transforms` | list | data | `transform` | `op` |  |  | Transforms (optional): each derives a dataset from a source or another transform; marks and scales name it like a source. |
 | `coords` | single | layout | `coords` | `type` | `cartesian` |  | The coordinate system (optional). |
+| `layout` | single | layout | `layout` | `type` |  |  | The pane layout box (optional): the pane's rect, its plot box and the gutters other instructions reserve. Absent: marks fill the whole canvas. |
 | `scales` | list | scale | `scale` | `type` |  | yes, non-empty | Scales: each maps a data domain onto a range. |
 | `marks` | list | mark | `mark` | `type` |  | yes, non-empty | Marks: each encodes a source's rows onto a pipeline. |
 | `fit` | list | fit | `fit` | `type` |  |  | Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default. |
@@ -33,10 +39,14 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | instruction | category |
 |---|---|
 | [`coords.cartesian@1`](#coords.cartesian@1) | layout |
+<<<<<<< HEAD
 | [`fit.fixed@1`](#fit.fixed@1) | fit |
 | [`fit.includeZero@1`](#fit.includeZero@1) | fit |
 | [`fit.lifetime@1`](#fit.lifetime@1) | fit |
 | [`fit.visibleX@1`](#fit.visibleX@1) | fit |
+=======
+| [`layout.pane@1`](#layout.pane@1) | layout |
+>>>>>>> origin/main
 | [`mark.candle@1`](#mark.candle@1) | mark |
 | [`mark.line@1`](#mark.line@1) | mark |
 | [`mark.point@1`](#mark.point@1) | mark |
@@ -111,6 +121,7 @@ Example:
 }
 ```
 
+<<<<<<< HEAD
 <a id="fit.fixed@1"></a>
 ### `fit.fixed@1`
 
@@ -127,13 +138,33 @@ Fix a Y scale's domain to explicit [min, max] bounds. The data is never read: va
 References:
 
 - `scale` names a **scale** entry
+=======
+<a id="layout.pane@1"></a>
+### `layout.pane@1`
+
+Category: **layout**
+
+A pane layout box: the pane's rect in the canvas, its plot box, and four named gutters (left, right, top, bottom). Marks are mapped into the plot box: a scale range is in pane-local clip units ([-1, 1] spans the pane), and the plot box is the pane minus whatever other instructions (axes, later legends) reserve in its gutters, in surface pixels. Nothing reserves by default, so with no reservation the plot box is the pane; no axes is a zero gutter. A manifest with no `layout` section draws into the whole canvas exactly as before.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `region` | object |  |  | The pane's rect in the canvas, in clip units (y up, each edge in [-1, 1]). Omitted: the whole canvas. |
+| `region.clipXMin` | number | yes |  | Left edge. |
+| `region.clipXMax` | number | yes |  | Right edge (> clipXMin). |
+| `region.clipYMin` | number | yes |  | Bottom edge. |
+| `region.clipYMax` | number | yes |  | Top edge (> clipYMin). |
+>>>>>>> origin/main
 
 Example:
 
 ```json
 {
   "version": "dc-manifest/1",
+<<<<<<< HEAD
   "id": "ex-fit-fixed",
+=======
+  "id": "ex-layout-pane",
+>>>>>>> origin/main
   "data": {
     "sources": [{
         "id": "d",
@@ -147,6 +178,7 @@ Example:
         }
       }]
   },
+<<<<<<< HEAD
   "scales": [{
       "id": "sx",
       "type": "linear",
@@ -159,6 +191,27 @@ Example:
       "id": "sy",
       "type": "linear",
       "range": "height"
+=======
+  "layout": {
+    "type": "pane",
+    "region": {
+      "clipXMin": -1,
+      "clipXMax": 1,
+      "clipYMin": -1,
+      "clipYMax": 1
+    }
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [0, 1],
+      "range": [-1, 1]
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "domain": [0, 1],
+      "range": [-1, 1]
+>>>>>>> origin/main
     }],
   "marks": [{
       "id": "p",
@@ -174,6 +227,7 @@ Example:
           "field": "y"
         }
       }
+<<<<<<< HEAD
     }],
   "fit": [{
       "type": "fit.fixed@1",
@@ -387,6 +441,8 @@ Example:
   "fit": [{
       "type": "fit.visibleX@1",
       "scale": "sy"
+=======
+>>>>>>> origin/main
     }]
 }
 ```
