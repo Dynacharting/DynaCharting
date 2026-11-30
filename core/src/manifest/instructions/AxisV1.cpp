@@ -230,9 +230,11 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
       g.text = t.label;
       g.fontPx = s.fontPx;
       if (vertical) {
-        // Centred on the tick, kept inside the pane's height.
+        // Centred on the tick, kept inside the plot box's height, so an edge
+        // label never runs into a top/bottom band (a y title, an x axis).
         const double half = h * 0.5;
-        const double y = std::clamp(c, box.pane.yMin + half, box.pane.yMax - half);
+        if (box.plot.yMin + half > box.plot.yMax - half) continue;  // no room at all
+        const double y = std::clamp(c, box.plot.yMin + half, box.plot.yMax - half);
         if (havePrev && y - half < prevHi + gap) continue;  // thin: would overlap
         havePrev = true;
         prevHi = y + half;
@@ -242,6 +244,7 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
         g.alignV = TextAlignV::Middle;
       } else {
         const double half = w * 0.5;
+        if (box.pane.xMin + half > box.pane.xMax - half) continue;  // no room at all
         const double x = std::clamp(c, box.pane.xMin + half, box.pane.xMax - half);
         if (havePrev && x - half < prevHi + gap) continue;
         havePrev = true;
@@ -277,7 +280,7 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
         }
       } else {
         // Under (or over) the labels, centred on the plot box.
-        const double half = w * 0.5;
+        const double half = std::min(w * 0.5, (box.pane.xMax - box.pane.xMin) * 0.5);
         g.x = std::clamp((box.plot.xMin + box.plot.xMax) * 0.5, box.pane.xMin + half,
                          box.pane.xMax - half);
         g.y = edge + dirSign * ctx.pxY(s.sizePx);
