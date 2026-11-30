@@ -60,6 +60,16 @@ enum class ManifestStatus : std::uint8_t {
                        // allowed set / shape
   UnknownTopLevelKey,  // a top-level manifest key that is no registered section
   UnknownVersion,      // `version` is present and is not "dc-manifest/1"
+  // ---- ENC-1709: the statuses ManifestValidator's checks needed, now that the
+  //      validator and Manifest::load share one dispatch ----
+  UnknownColumn,       // a field / domainFrom field that is not a column of the
+                       // dataset it names (§6.1 #2; was DanglingRef before ENC-1709)
+  TransformRejected,   // a transform's own data-free typing (inferSchema / the
+                       // customCompute sandbox) refused it (§6.1 #2)
+  DagCycle,            // the transform DAG does not topo-sort (§6.1 #4)
+  TransformNotExecuted,  // build(): a mark or auto-domain reads a transform
+                         // output, and Manifest::build does not run transforms
+                         // (LIMITATIONS.md DC-L-1709)
 };
 
 const char* toString(ManifestStatus s);
@@ -67,6 +77,12 @@ const char* toString(ManifestStatus s);
 struct ManifestResult {
   ManifestStatus status{ManifestStatus::Ok};
   std::string message;  // a clear, localized human-readable explanation
+  // ENC-1709 — where the failure is, for ManifestValidator's localized report.
+  // The dispatcher fills both for the node it was applying when a unit leaves
+  // them empty: `nodeId` is the offending node's manifest id ("" for a top-level
+  // failure), `path` the JSON path to it (e.g. "marks['candles']").
+  std::string nodeId;
+  std::string path;
   bool ok() const { return status == ManifestStatus::Ok; }
 };
 
@@ -87,6 +103,45 @@ struct ManifestModel {
     std::string rowKeyColumn;  // the `rowKey` column name (if any)
     std::vector<Column> columns;
     std::unordered_map<std::string, std::size_t> columnByName;
+    // ENC-1709 — a DERIVED dataset: the output of transform `producer` (empty for
+    // a declared source). Its columns are the transform's inferred schema; no
+    // ingest feed fills them, and Manifest::build refuses to draw from one
+    // (TransformNotExecuted, LIMITATIONS.md DC-L-1709).
+    std::string producer;
+    // Set by the producing transform when a mark drawing from this dataset cannot
+    // render every frame (§6.1 #4 streaming-class coherence). A mark reading it
+    // records a Note (a warning; it does not fail the load).
+    std::string cadenceNote;
+  };
+
+  // ENC-1709 — one transform node, recorded by its unit's apply and resolved by the
+  // transforms section's finalize step (DAG order + schema inference), which then
+  // adds its output as a derived Source.
+  struct TransformEntry {
+    std::string id;
+    std::string instruction;  // e.g. "transform.window@1"
+    std::string path;         // JSON path, e.g. "transforms['withSma']"
+    std::string where;        // message label, e.g. "transform 'withSma' (…)"
+    std::string input;        // `in`
+    std::string inputPath;    // param path of the input ref, "in"
+    std::string rightInput;   // a binary transform's second input ("" if none)
+    std::string rightInputPath;  // e.g. "join.from"
+    std::string streamClass;  // stream.class ("" if not declared)
+    std::string cadence;      // stream.cadence when it is a string
+    // Infer the output columns from the input(s) — data-free. `right` is null for
+    // a unary transform. Returns a non-Ok result (with its own status) on refusal.
+    std::function<ManifestResult(const std::vector<Column>& in,
+                                 const std::vector<Column>* right,
+                                 std::vector<Column>& out)>
+        infer;
+  };
+
+  // A non-fatal finding (a warning): the manifest loads, but something about it
+  // is worth telling the author. ManifestValidator reports these as Warnings.
+  struct Note {
+    std::string nodeId;
+    std::string path;
+    std::string message;
   };
 
   struct ScaleEntry {
@@ -149,6 +204,9 @@ struct ManifestModel {
 
   std::vector<MarkEntry> marks;
   std::unordered_map<std::string, std::size_t> markById;
+
+  std::vector<TransformEntry> transforms;  // ENC-1709
+  std::vector<Note> notes;                 // ENC-1709 — warnings
 
   // Lookups (nullptr when the id is not declared).
   const Source* source(const std::string& id) const {
