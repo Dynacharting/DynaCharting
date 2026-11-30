@@ -36,8 +36,9 @@ const char* kView = R"JSON(
       "low": {"dtype":"f32"},  "close": {"dtype":"f32"} } }] },
   "scales": [
     { "id":"xt","type":"time","domain":[1700000000000, 1700200000000],"range":"width" },
-    { "id":"yp","type":"linear","domain":[0, 200],"range":"height" }
+    { "id":"yp","type":"linear","range":"height" }
   ],
+  "fit": [ {"type":"fit.fixed@1","scale":"yp","min":0,"max":200} ],
   "marks": [
     { "id":"candles","type":"candle","from":"s","pipeline":"instancedCandle@1",
       "encoding":{ "x":{"scale":"xt","field":"t"},

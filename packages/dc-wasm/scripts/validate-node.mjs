@@ -440,8 +440,10 @@ const literal = structuredClone(candleManifest);
 literal.id = "enc1710-literal";
 literal.scales = [
   { id: "xt", type: "time", domain: [t0, t0 + 60000 * 1000], range: "width" },
-  { id: "yp", type: "linear", domain: [0, 200], range: "height" },
+  { id: "yp", type: "linear", range: "height" },
 ];
+// ENC-1697: Y is fitted (mandatory); fit.fixed@1 never moves its reference.
+literal.fit = [{ type: "fit.fixed@1", scale: "yp", min: 0, max: 200 }];
 assert(host.loadManifest(JSON.stringify(literal)).ok, "ENC-1710: literal-domain manifest loads");
 assert(host.ingestColumns("ohlc", cols).ok, `ENC-1710: ingest ${N} rows`);
 const ldoc1 = JSON.parse(host.getSceneDocument(false));

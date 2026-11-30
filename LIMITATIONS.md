@@ -178,7 +178,7 @@ block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build
 **Restamped** on the ENC-1710 branch (merged with `main` at `316c585`), 2026-11-30 — ENC-1710
 added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
 taking the pair to **209/261** with the gap UNCHANGED at **52**; default `ctest` 209/209 green.
-The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `DAWNLINES`). No Dawn build was made.
+The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No Dawn build was made.
 
 ---
 
@@ -1877,7 +1877,7 @@ cmake --build build --target dc_enc1697_fit_policies dc_enc1697_fit_precision
 ./build/core/dc_enc1697_fit_precision | grep -E 'R = |PASS|FAIL'
 #  -> R = 8 worst 0.01563 px <- shipped; PASS
 ./build/core/dc_enc1697_fit_policies | grep 'DC-L-1697'   # (1): the constant-y refusal
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5760115
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm       # 5760115 at ENC-1697; 5855478 after ENC-1710
 ```
 
 **Working around it.** (1) bind the baseline to a column of zeros on the same scale, or draw
@@ -1950,7 +1950,7 @@ cmake --build build --target dc_enc1693_manifest_scene && ./build/core/dc_enc169
 #  -> ENC-1693 PASS (scene == compile output byte for byte; every refusal named; D7 pane survives)
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/\[manifest\]/,/\[surface\]/p'
 #  -> manifestCatalogue() === committed catalogue.json; +2 draw items; candle 20 -> 21 instances
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5579273 (5483691 before ENC-1710, 5437968 at ENC-1693)
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5855478 (5760115 before ENC-1710, 5437968 at ENC-1693)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh \
   dc::Manifest::load dc::EncodePass::compile dc::catalogueJson dc::ManifestSceneBinding::ingestColumns
 #  -> all PRESENT, exit 0
@@ -1972,8 +1972,8 @@ block PASS, the four symbols PRESENT; the module is now **5,483,691 B** (+45,723
 the node block PASS, four symbols PRESENT; the module is now **5,760,115 B** (+276,424 B for the
 four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
 **Restamped** on the ENC-1710 branch (merged with `main` at `316c585`), 2026-11-30 — native test
-PASS, the node block PASS, the four symbols PRESENT; the module is now **WASMSIZE_FMT B**
-(WASMDELTA B over `main`'s 5,760,115 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
+PASS, the node block PASS, the four symbols PRESENT; the module is now **5,855,478 B**
+(+95,363 B over `main`'s 5,760,115 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
 
 ---
 
