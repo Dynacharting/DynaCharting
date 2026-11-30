@@ -426,6 +426,17 @@ class OrdinalScale : public Scale {
  public:
   const OrdinalDomain& ordinalDomain() const { return ordinal_; }
 
+  // ENC-1710: placement reads the code set and both paddings (a new category
+  // moves every band), so all of them are part of the mapping.
+  void mappingKey(std::vector<double>& out) const override {
+    Scale::mappingKey(out);
+    out.push_back(paddingInner_);
+    out.push_back(paddingOuter_);
+    out.push_back(effectiveInnerPadding());
+    out.push_back(static_cast<double>(ordinal_.codes.size()));
+    for (std::uint32_t c : ordinal_.codes) out.push_back(static_cast<double>(c));
+  }
+
   // Padding in [0,1] as a FRACTION of a step. paddingInner carves the gap BETWEEN
   // bands; paddingOuter the gap before the first / after the last. (D3 semantics.)
   void setPadding(double p) { paddingInner_ = paddingOuter_ = p; }
