@@ -1810,7 +1810,8 @@ loads, ingests and becomes draw items in the scene `render()` walks — with fiv
 **Not verified by ENC-1693: pixels.** Node has no WebGPU, so `validate-node.mjs` proves the scene
 objects (pipelines, formats, vertex counts, and natively the exact bytes) and not a rendered
 frame. The manifest's scales map to the full clip range (`range: width|height`); there is no plot
-box, axis or fit on this path yet (ENC-1711, ENC-1696, ENC-1697).
+box, axis or fit on this path yet (ENC-1711, ENC-1696, ENC-1697). *(ENC-1711: a manifest that
+declares `layout.pane@1` now has a plot box — DC-L-1711. Axis and fit are still absent.)*
 
 **Re-check.**
 ```bash
@@ -1818,7 +1819,7 @@ cmake --build build --target dc_enc1693_manifest_scene && ./build/core/dc_enc169
 #  -> ENC-1693 PASS (scene == compile output byte for byte; every refusal named; D7 pane survives)
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/\[manifest\]/,/\[surface\]/p'
 #  -> manifestCatalogue() === committed catalogue.json; +2 draw items; candle 20 -> 21 instances
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5437968
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5481949 (5437968 at ENC-1693)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh \
   dc::Manifest::load dc::EncodePass::compile dc::catalogueJson dc::ManifestSceneBinding::ingestColumns
 #  -> all PRESENT, exit 0
