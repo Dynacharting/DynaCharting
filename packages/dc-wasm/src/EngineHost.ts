@@ -554,14 +554,21 @@ export class EngineHost {
         };
         break;
       }
-      case "clearManifest":
-        core.clearManifest();
-        out = { op: op.op, ok: true, error: "", deferred };
+      case "clearManifest": {
+        const r = core.clearManifest();
+        out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
         break;
+      }
     }
     if (deferred) {
-      if (this.onManifestResult) this.onManifestResult(out);
-      else if (!out.ok) {
+      if (this.onManifestResult) {
+        // A throwing callback must not lose the ops still queued behind it.
+        try {
+          this.onManifestResult(out);
+        } catch (e) {
+          console.warn(`[dc-wasm] onManifestResult threw: ${(e as Error)?.message ?? String(e)}`);
+        }
+      } else if (!out.ok) {
         this.lastErrors.push({ code: "CONTROL_REJECTED", message: out.error, details: out.op });
         console.warn(`[dc-wasm] ${out.op} rejected: ${out.error}`);
       }
@@ -569,12 +576,23 @@ export class EngineHost {
     return out;
   }
 
+  // One op at a time off the FRONT of the queue, so a call made from inside
+  // onManifestResult (which queues while draining) lands behind the ops still
+  // waiting, and a shutdown() from the callback (core gone) stops the drain.
   private drainManifest(): void {
-    if (!this.core || this.pendingManifest.length === 0) return;
-    const ops = this.pendingManifest;
-    this.pendingManifest = [];
-    this.pendingManifestFrames = 0;
-    for (const op of ops) this.runManifestOp(this.core, op, true);
+    if (this.drainingManifest) return;
+    this.drainingManifest = true;
+    try {
+      while (this.pendingManifest.length > 0) {
+        const core = this.core;
+        if (!core || this.rendering) break;
+        const op = this.pendingManifest.shift()!;
+        if (op.op === "ingestFrame") this.pendingManifestFrames--;
+        this.runManifestOp(core, op, true);
+      }
+    } finally {
+      this.drainingManifest = false;
+    }
   }
 
   // -------------------- textures (ENC-532) --------------------
