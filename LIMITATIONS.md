@@ -188,7 +188,7 @@ the gap UNCHANGED at **52**; default `ctest` 211/211 green. The `DC_HAS_DAWN` bl
 52 `add_test(` (block at `2127-2777`). No Dawn build was made.
 **Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — ENC-1696
 added one default-build test (`dc_enc1696_axes`), taking the pair to **212/264** with the gap
-UNCHANGED at **52**; default `ctest` 212/212 green. The `DC_HAS_DAWN` block (guard at line GUARDLINE)
+UNCHANGED at **52**; default `ctest` 212/212 green. The `DC_HAS_DAWN` block (guard at line 2141)
 still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
