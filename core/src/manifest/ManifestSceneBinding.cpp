@@ -61,7 +61,97 @@ bool ManifestSceneBinding::command(const std::string& json, std::string* err) {
 // ===========================================================================
 // load
 // ===========================================================================
+// Columns the compile path can actually READ. Encoding resolves a channel field
+// through viewF32 (or the timestamp path), and LinearScale auto-domains through
+// reduceColumnF32, so an i32 column bound to either loads, compiles over zero
+// rows, and then fails or never gets a domain on the first real row. Refuse it
+// at load instead, by name (LIMITATIONS.md DC-L-1693).
+ManifestResult ManifestSceneBinding::checkReadableColumns(const Manifest& m) const {
+  const ManifestModel& mm = m.model();
+  auto dtypeOf = [&](const ManifestModel::Source* s, const std::string& col,
+                     DType* out) {
+    if (!s) return false;
+    auto it = s->columnByName.find(col);
+    if (it == s->columnByName.end()) return false;
+    *out = s->columns[it->second].dtype;
+    return true;
+  };
+  for (const auto& md : mm.marks) {
+    const auto* s = mm.source(md.from);
+    for (const auto& cd : md.channels) {
+      DType d{};
+      if (cd.isConstant || !dtypeOf(s, cd.field, &d)) continue;
+      if (d == DType::I32) {
+        return ManifestResult{
+            ManifestStatus::DTypeMismatch,
+            "loadManifest: mark '" + md.id + "' binds i32 column '" + cd.field +
+                "', which the encode pass reads only as f32 or timestamp "
+                "(LIMITATIONS.md DC-L-1693)",
+            md.id, "marks['" + md.id + "'].encoding"};
+      }
+    }
+  }
+  for (const auto& sd : mm.scales) {
+    if (!sd.autodomain) continue;
+    const ManifestModel::Source* s = nullptr;
+    for (const auto& src : mm.sources)
+      if (src.tableId == sd.domainTable) s = &src;
+    for (const auto& col : sd.domainColumns) {
+      DType d{};
+      if (dtypeOf(s, col, &d) && d == DType::I32) {
+        return ManifestResult{
+            ManifestStatus::DTypeMismatch,
+            "loadManifest: scale '" + sd.id + "' auto-domains over i32 column '" +
+                col + "', which the scale folds only as f32 or timestamp "
+                "(LIMITATIONS.md DC-L-1693)",
+            sd.id, "scales['" + sd.id + "'].domainFrom"};
+      }
+    }
+  }
+  return {};
+}
+
+// The binding edits the ACTIVE scene (styles, render-store bytes) and its
+// commands must not join a caller's transaction, so it refuses to run while a
+// beginFrame is open rather than writing half into the pending scene.
+ManifestResult ManifestSceneBinding::refuseInFrame(const char* who) const {
+  if (!cp_.inFrame()) return {};
+  return fail(ManifestStatus::BadParam,
+              std::string(who) +
+                  ": a beginFrame transaction is open; call it after commitFrame");
+}
+
+// The reserved pane + layer must exist and be ours. They are re-checked against
+// the scene every time, not trusted from a flag: a control-path `delete` of the
+// pane (or a frame that rolled back its creation) must not wedge the binding.
+// A control-path object squatting on a reserved id is refused by name.
+ManifestResult ManifestSceneBinding::ensurePaneLayer() {
+  std::string err;
+  if (paneCreated_ && !scene_.getPane(paneId())) paneCreated_ = false;
+  if (!paneCreated_) {
+    const std::string paneJson = R"({"cmd":"createPane","id":)" +
+                                 std::to_string(paneId()) +
+                                 R"(,"name":"manifest"})";
+    if (!command(paneJson, &err)) {
+      return fail(ManifestStatus::DuplicateId,
+                  "cannot create the manifest pane: " + err);
+    }
+    paneCreated_ = true;
+  }
+  if (!scene_.getLayer(layerId())) {
+    const std::string layerJson = R"({"cmd":"createLayer","id":)" +
+                                  std::to_string(layerId()) +
+                                  R"(,"paneId":)" + std::to_string(paneId()) + "}";
+    if (!command(layerJson, &err)) {
+      return fail(ManifestStatus::DuplicateId,
+                  "cannot create the manifest layer: " + err);
+    }
+  }
+  return {};
+}
+
 ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
+  if (auto f = refuseInFrame("loadManifest"); !f.ok()) return f;
   auto next = std::make_unique<Manifest>();
   ManifestResult r = next->load(jsonText);
   if (!r.ok()) return r;
@@ -74,27 +164,13 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
                                [](Id) -> std::uint32_t { return 0; }};
   r = next->build(empty, idBase_ + 16);
   if (!r.ok()) return r;
+  r = checkReadableColumns(*next);
+  if (!r.ok()) return r;
 
-  // The pane + layer must be ours. If a control-path object already holds one
-  // of the reserved ids, refuse by name instead of drawing into someone else's.
-  std::string err;
-  if (!paneCreated_) {
-    const std::string paneJson = R"({"cmd":"createPane","id":)" +
-                                 std::to_string(paneId()) +
-                                 R"(,"name":"manifest"})";
-    if (!command(paneJson, &err)) {
-      return fail(ManifestStatus::DuplicateId,
-                  "loadManifest: cannot create the manifest pane: " + err);
-    }
-    const std::string layerJson = R"({"cmd":"createLayer","id":)" +
-                                  std::to_string(layerId()) +
-                                  R"(,"paneId":)" + std::to_string(paneId()) + "}";
-    if (!command(layerJson, &err)) {
-      command(R"({"cmd":"delete","id":)" + std::to_string(paneId()) + "}", nullptr);
-      return fail(ManifestStatus::DuplicateId,
-                  "loadManifest: cannot create the manifest layer: " + err);
-    }
-    paneCreated_ = true;
+  r = ensurePaneLayer();
+  if (!r.ok()) {
+    r.message = "loadManifest: " + r.message;
+    return r;
   }
 
   // Accepted: the new manifest replaces the old one, with no rows yet. Over
@@ -102,6 +178,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   // cannot fail; the marks appear on the first ingest that gives them rows.
   unwireMarks();
   manifest_ = std::move(next);
+  json_ = jsonText;
   columns_.clear();
   rows_.clear();
   return wire(*manifest_);
@@ -112,6 +189,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
 // ===========================================================================
 ManifestResult ManifestSceneBinding::ingestColumns(
     const std::string& sourceId, const std::vector<ColumnValues>& columns) {
+  if (auto f = refuseInFrame("ingestColumns"); !f.ok()) return f;
   if (!manifest_) {
     return fail(ManifestStatus::MissingSection,
                 "ingestColumns: no manifest is loaded (call loadManifest first)");
@@ -185,6 +263,13 @@ ManifestResult ManifestSceneBinding::ingestColumns(
       const std::string at = where + " row " + std::to_string(i) + ": ";
       switch (col.dtype) {
         case DType::F32:
+          // NaN would poison a running auto-domain for good, and a double
+          // outside float range is UB to narrow. Refuse both.
+          if (!std::isfinite(v) ||
+              std::fabs(v) > static_cast<double>(std::numeric_limits<float>::max())) {
+            return fail(ManifestStatus::BadParam,
+                        at + std::to_string(v) + " is not a finite f32");
+          }
           appendRaw(bytes, static_cast<float>(v));
           break;
         case DType::I32:
@@ -226,7 +311,13 @@ ManifestResult ManifestSceneBinding::ingestColumns(
   if (!r.ok()) {
     for (auto& [id, size] : before) columns_[id].resize(size);
     rows_[sourceId].count -= n;
-    rebuild();  // re-fold the auto-domains over the restored (shorter) columns
+    // The scales' running domains have already folded the rejected rows, and a
+    // domain over a column restored to 0 rows is never reset (the reducer skips
+    // a null column). Re-load the same manifest so every scale starts clean,
+    // then fold the restored columns from row 0.
+    auto fresh = std::make_unique<Manifest>();
+    if (fresh->load(json_).ok()) manifest_ = std::move(fresh);
+    if (!rebuild().ok()) unwireMarks();
     return r;
   }
   return {};
@@ -260,7 +351,13 @@ ManifestResult ManifestSceneBinding::rebuild() {
 
 ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
   std::string err;
+  bool haveLayer = false;
   for (const CompiledMark& cm : m.compiledMarks()) {
+    if (cm.result.geometry.vertexCount > 0 && !haveLayer) {
+      // The pane/layer may have been deleted by the control path since load.
+      if (ManifestResult pl = ensurePaneLayer(); !pl.ok()) return pl;
+      haveLayer = true;
+    }
     // A mark with nothing to draw yet (no rows, or one row of a line) gets no
     // scene objects: bindDrawItem refuses a 0-vertex geometry, and an empty
     // draw item would draw nothing anyway. It appears on the rebuild that gives
