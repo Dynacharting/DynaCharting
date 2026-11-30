@@ -1897,7 +1897,7 @@ items (2) and (3) restamped on the ENC-1721 branch (base `c127091`), 2026-11-30,
 `latestPerBucket` a record whose `x` equals a held row's `x` rewrites that row in place, last
 write wins, including within one call. The picture equals a from-scratch ingest of the final
 data, and the fits keep no trace of a superseded record (`dc_enc1721_consume_rule` A and C; with
-the fold reset disabled, eight of its checks fail on the stale y fit). Three limits:
+the fold reset disabled, eight of its checks fail on the stale y fit). Five limits:
 
 1. **A rewrite that changes a byte costs a full refold and repack, O(N).** The scales'
    auto-domains, the `fit.lifetime@1` fold and the discovered extent are running folds that only
@@ -1911,6 +1911,18 @@ the fold reset disabled, eight of its checks fail on the stale y fit). Three lim
    read (DC-L-1695 (3)).
 3. **A new bucket whose `x` is older than the newest row is appended at the end**, as `append`
    does; rows are not kept sorted by `x`. A line mark therefore joins it out of order.
+4. **A constant candle `width` is shown at a history-dependent size, and a rewrite resets it.**
+   Pre-existing (ENC-1698 view), seen here: a constant `width` is encoded as-is in the X
+   reference's units, and the view transform scales it. Appends keep the sticky reference, so
+   the shown half-width drifts down as discovered x grows (0.40 → 0.36 after one more bucket,
+   with plain `append`). A byte-changing rewrite re-anchors from scratch and snaps it back to
+   0.40, so under `onUpdate` the requested width alternates every bucket. The renderer resolves
+   a candle's width from the bar pitch (DC-L12), which hides it whenever the request is at or
+   over the pitch (the case in `dc_enc1721_consume_rule`, which compares lanes 0–4 and skips
+   lane 5 for this reason). Below the pitch it can be visible. The engine's x encode of a
+   constant size is the place to fix it, not the consume rule.
+5. **`ingestColumns` into a `latestPerBucket` source is refused** by name: columnar rows would
+   bypass the rule.
 
 **Re-check.**
 ```bash
@@ -1922,7 +1934,7 @@ grep -n "bucketKey" core/src/manifest/ManifestSceneBinding.cpp                  
 **Working around it.** (1): `onBucketClose` from krn (ENC-1720). (2): keep ordinals under 2^24.
 (3): send buckets in order (embassy forwards krn's order).
 
-**Ticket.** (1): ENC-1720 (emit policy) removes the cost for streams that use it. (2), (3): None.
+**Ticket.** (1): ENC-1720 (emit policy) removes the cost for streams that use it. (2), (3), (5): None. (4): None yet; raised on ENC-1721 for Nick.
 
 **Verified at** the ENC-1721 branch (base `c127091`), 2026-11-30, using the re-check above.
 

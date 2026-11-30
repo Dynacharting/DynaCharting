@@ -24,6 +24,8 @@
 //      them (documented, LIMITATIONS.md DC-L-1721).
 //   E. No default: a source.stream@1 without `consume` fails load and the
 //      data-free validator, naming `consume`; an unknown value fails too.
+//   G. ingestColumns into a latestPerBucket source is refused (it would bypass
+//      the rule); H. a cell written A -> B -> A in one call is no change.
 //   F. A rewrite that cannot be applied (a control-path squatter refused before
 //      any write) leaves the view and the held rows exactly as they were.
 #include "dc/commands/CommandProcessor.hpp"
@@ -405,6 +407,42 @@ void testNoDefault() {
         "E: the validator accepts both declared rules");
 }
 
+void testColumnsAndNetNoop() {
+  std::printf("G/H. ingestColumns refused; a net-unchanged rewrite repacks nothing\n");
+  {
+    Host s;
+    loadStream(s, "latestPerBucket");
+    ingest(s, bars(0, 5));
+    dc::ManifestSceneBinding::ColumnValues x{"x", {2}}, o{"o", {1}}, hi{"h", {2}}, l{"l", {0}},
+        c{"c", {1}};
+    auto r = s.mb.ingestColumns("bars", {x, o, hi, l, c});
+    check(!r.ok() && has(r.message, "latestPerBucket") && s.mb.rowCount("bars") == 5,
+          "G: ingestColumns into a latestPerBucket source is refused, rows unchanged [" +
+              r.message + "]");
+    Host a;
+    loadStream(a, "append");
+    ingest(a, bars(0, 5));
+    check(a.mb.ingestColumns("bars", {x, o, hi, l, c}).ok() && a.mb.rowCount("bars") == 6,
+          "G: ...an append stream source still takes columnar rows");
+  }
+  {
+    Host s;
+    loadStream(s, "latestPerBucket");
+    ingest(s, bars(0, 10));
+    const Bar orig = bars(3, 1)[0];
+    Bar other = orig;
+    other.c += 2.0f;
+    other.h = std::max(other.h, other.c + 0.1f);
+    ingest(s, bars(10, 1));  // settle: the next call's repack flag is about H alone
+    auto r = ingest(s, {other, orig});
+    const auto& cms = s.mb.manifest()->compiledMarks();
+    check(r.result.ok() && !cms.empty() && !cms[0].repacked,
+          "H: bucket 3 written A -> B -> A in one call is no change: the mark is not repacked");
+    std::string why;
+    { const bool ok_ = sameAsFresh(s, bars(0, 11), why); check(ok_, "H: ...and the view is unchanged [" + why + "]"); }
+  }
+}
+
 void testRefusedRewrite() {
   std::printf("F. a rewrite refused before any write changes nothing\n");
   Host s;
@@ -444,6 +482,7 @@ int main() {
   testReplay();
   testNoDefault();
   testRefusedRewrite();
+  testColumnsAndNetNoop();
   std::printf("\n%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }

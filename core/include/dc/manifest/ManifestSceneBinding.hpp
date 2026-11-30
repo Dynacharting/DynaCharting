@@ -109,6 +109,8 @@ class ManifestSceneBinding {
   //
   // Both load() and ingestColumns() refuse while a beginFrame transaction is
   // open: they edit the active scene and must not join the caller's frame.
+  // A source.stream@1 declared `consume: "latestPerBucket"` is refused here by
+  // name (ENC-1721): its records go through ingestFrame, which applies the rule.
   ManifestResult ingestColumns(const std::string& sourceId,
                                const std::vector<ColumnValues>& columns);
 

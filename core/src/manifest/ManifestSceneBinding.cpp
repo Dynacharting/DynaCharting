@@ -369,6 +369,14 @@ ManifestResult ManifestSceneBinding::ingestColumns(
                 "ingestColumns: '" + sourceId + "' is the output of transform '" +
                     table->producer + "', not a declared source");
   }
+  if (table->consume == ManifestModel::Source::Consume::LatestPerBucket) {
+    // ENC-1721: columnar rows would bypass the consume rule (a repeated bucket
+    // would append, and its first row would then never be rewritten again).
+    return fail(ManifestStatus::BadParam,
+                "ingestColumns: '" + sourceId +
+                    "' is a source.stream@1 with consume 'latestPerBucket'; its records "
+                    "arrive through ingestFrame, which applies the consume rule");
+  }
 
   // 1) Every given column is declared, once.
   std::unordered_map<std::string, const ColumnValues*> given;
