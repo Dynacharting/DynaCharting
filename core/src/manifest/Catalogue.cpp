@@ -155,6 +155,8 @@ bool buildCatalogue(const InstructionRegistry& reg, Document& doc, std::string& 
     o.AddMember("name", str(u->name, a), a);
     o.AddMember("major", u->major, a);
     o.AddMember("category", Value(toString(u->category), a), a);
+    // ENC-1697: a modifier never satisfies its category's requirement alone.
+    o.AddMember("modifier", u->modifier, a);
     o.AddMember("doc", str(u->doc, a), a);
     Value params(rapidjson::kArrayType);
     for (const auto& p : u->params) params.PushBack(paramJson(p, a), a);
@@ -321,8 +323,12 @@ std::string renderMarkdown(const Document& doc) {
 
   for (const auto& u : units.GetArray()) {
     o << "\n<a id=\"" << get(u, "key") << "\"></a>\n### `" << get(u, "key")
-      << "`\n\nCategory: **" << get(u, "category") << "**\n\n"
-      << get(u, "doc") << "\n\n";
+      << "`\n\nCategory: **" << get(u, "category") << "**"
+      << (u["modifier"].GetBool()
+              ? " (modifier: composes with a policy, never satisfies the "
+                "requirement alone)"
+              : "")
+      << "\n\n" << get(u, "doc") << "\n\n";
     const Value& params = u["params"];
     if (params.Empty()) {
       o << "Params: none (besides its type).\n\n";
@@ -379,7 +385,8 @@ std::string renderCard(const Document& doc) {
     o << "\n";
   }
   for (const auto& u : doc["instructions"].GetArray()) {
-    o << "\n### `" << get(u, "key") << "` (" << get(u, "category") << ")\n"
+    o << "\n### `" << get(u, "key") << "` (" << get(u, "category")
+      << (u["modifier"].GetBool() ? ", modifier" : "") << ")\n"
       << get(u, "doc") << "\n";
     for (const auto& p : u["params"].GetArray()) cardParams(o, p, get(p, "name"));
     for (const auto& r : u["references"].GetArray())

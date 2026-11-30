@@ -123,8 +123,17 @@ describe("the committed dc_engine_host.wasm — what is measurable from it (ENC-
   // A `strings | grep LinearScale` hit therefore now means "a vtable/typeinfo for
   // it is linked", not "the name was bound", and it appears with no Embind
   // binding at all. Pin that it is ONLY the mangled typeinfo form.
+  //
+  // ENC-1697: fit.lifetime@1 keeps a std::make_shared<std::vector<LinearScale>>,
+  // and the shared_ptr control block is polymorphic too, so its typeinfo name
+  // (which embeds `N2dc11LinearScaleE`) is a second literal. Still only mangled
+  // typeinfo: every hit is an Itanium `N…E` name, none a readable `dc::` one.
   it("names a linked polymorphic class only through its mangled RTTI name", () => {
     const hits = text.split("\n").filter((l) => l.includes("LinearScale"));
-    expect(hits).toEqual(["N2dc11LinearScaleE"]);
+    expect(hits).toContain("N2dc11LinearScaleE");
+    for (const h of hits) {
+      expect(h, `a non-mangled LinearScale literal: ${h}`).toMatch(/^N\S*E$/);
+      expect(h).not.toContain("dc::");
+    }
   });
 });

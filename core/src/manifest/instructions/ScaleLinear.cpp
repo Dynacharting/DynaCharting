@@ -43,10 +43,11 @@ void registerScaleLinearV1(InstructionRegistry& r) {
       "domain outward to tick-friendly bounds.";
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-scale-linear",
 "data":{"sources":[{"id":"d","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}}]},
-"scales":[{"id":"sy","type":"linear","domainFrom":{"data":"d","fields":["y"]},
-  "range":"height","nice":true}],
+"scales":[{"id":"sx","type":"linear","domainFrom":{"data":"d","fields":["x"]},
+  "range":"width","nice":true},{"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"p","type":"point","from":"d",
-  "encoding":{"x":{"field":"x"},"y":{"scale":"sy","field":"y"}}}]})JSON";
+  "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}],
+"fit":[{"type":"lifetime","scale":"sy"}]})JSON";
   d.apply = [k](const InstructionNode& n, ManifestModel& m) {
     return applyV0Scale(n, m, k);
   };

@@ -94,6 +94,42 @@ struct CompiledMark {
 };
 
 // ---------------------------------------------------------------------------
+// FitState — ENC-1697: where one fitted Y scale stands after build()/refit().
+//
+// D10: over discovered data a fit moves the view through a TRANSFORM and the data
+// is encoded once. So a fitted scale encodes against a sticky REFERENCE domain
+// [refLo, refHi] (the scale's own domain, set to the first fit), and the current
+// fit [lo, hi] is expressed as `transform`: a y scale + offset (sx = 1, tx = 0)
+// that maps an encoded y to where the fitted scale would have put it,
+//     fitted = transform.sy * encoded + transform.ty.
+// While reference == fit the transform is the identity. When a fit drifts too far
+// from the reference for f32 (kFitMaxRatio, measured by dc_enc1697_fit_precision)
+// the reference is re-anchored to the fit, which costs one re-encode.
+// ---------------------------------------------------------------------------
+struct FitState {
+  std::string scaleId;
+  std::string policy;               // e.g. "fit.visibleX@1"
+  std::vector<std::string> modifiers;
+  std::vector<std::string> markIds;  // the marks this fit moves
+  bool fitted{false};  // false until the policy has had something to fit
+  double lo{0.0};      // the current fitted domain (policy, modifiers, nice)
+  double hi{0.0};
+  bool anchored{false};
+  double refLo{0.0};   // the domain the scale encodes against
+  double refHi{0.0};
+  TransformParams transform{};  // encoded y -> fitted y
+};
+
+// A reference is re-anchored when the fit's span differs from it by more than
+// this ratio, or the fit lies more than this many reference spans from it.
+// Measured by dc_enc1697_fit_precision (the f32 storage -> encode -> GPU
+// transform chain, H = 4096 px): the transform's worst error grows as R^2 and
+// does NOT depend on the price's magnitude (1.2e-5 .. 2.5e6 alike) — 0.0039 px
+// at R = 4, 0.016 px at R = 8, 0.063 px at 16, 0.25 px at 32. 8 keeps it under
+// the 0.05 px budget with room; the cost is one re-encode per 8x zoom or drift.
+inline constexpr double kFitMaxRatio = 8.0;
+
+// ---------------------------------------------------------------------------
 // Manifest — the parsed + driven manifest. load() parses + validates the schema
 // (§6.1 checks 1+2, plus a structural pre-check of 3); build(src) re-folds every
 // scale's auto-domain over the live byte source and runs the encode pass per mark
@@ -170,12 +206,39 @@ class Manifest {
   // Look up one compiled mark by its manifest id (or nullptr).
   const CompiledMark* compiledMark(const std::string& markId) const;
 
+  // ----- ENC-1697: fit (SPEC D5, D10) ---------------------------------------
+
+  // One entry per fitted Y scale, in fit-section order. Updated by build() and
+  // refit().
+  const std::vector<FitState>& fits() const { return fitStates_; }
+  const FitState* fit(const std::string& scaleId) const;
+
+  // The visible X window fit.visibleX@1 reads, in the marks' x-field units
+  // (epoch-ms for a timestamp x). Until one is set — and after clear — each mark's
+  // window is its x scale's current domain (no x scale: every row).
+  void setVisibleXWindow(double x0, double x1);
+  void clearVisibleXWindow();
+
+  // Recompute every fit WITHOUT encoding: the cheap path for a view change over
+  // discovered data (D10). Returns true when a fit had to re-anchor its
+  // reference domain, i.e. the encoded bytes are stale and build() must run.
+  bool refit(const BufferByteSource& src);
+
  private:
+  // Run every fit policy + modifier; re-anchor where needed (returns true if any
+  // reference moved). Called by build() and refit().
+  bool runFits(const BufferByteSource& src);
+
   // The parsed schema (control plane), filled by the instruction units.
   ManifestModel model_;
 
   EncodePass encodePass_;
   std::vector<CompiledMark> compiled_;
+
+  std::vector<FitState> fitStates_;  // parallel to model_.fits
+  bool hasXWindow_{false};
+  double xWindow0_{0.0};
+  double xWindow1_{0.0};
 };
 
 }  // namespace dc

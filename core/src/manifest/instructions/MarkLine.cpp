@@ -19,9 +19,10 @@ void registerMarkLineV1(InstructionRegistry& r) {
       "channel.";
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-mark-line",
 "data":{"sources":[{"id":"d","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}}]},
-"scales":[{"id":"s","type":"linear","domainFrom":{"data":"d","field":"y"},"range":"height"}],
+"scales":[{"id":"s","type":"linear","range":"height"}],
 "marks":[{"id":"l","type":"line","from":"d",
-  "encoding":{"x":{"field":"x"},"y":{"scale":"s","field":"y"},"color":{"value":"#ffb300"}}}]})JSON";
+  "encoding":{"x":{"field":"x"},"y":{"scale":"s","field":"y"},"color":{"value":"#ffb300"}}}],
+"fit":[{"type":"lifetime","scale":"s"}]})JSON";
   d.apply = [](const InstructionNode& n, ManifestModel& m) {
     return applyV0Mark(n, m, Mark::Line);
   };

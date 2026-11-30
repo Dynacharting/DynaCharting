@@ -47,9 +47,10 @@ void registerLayoutPaneV1(InstructionRegistry& r) {
 "data":{"sources":[{"id":"d","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}}]},
 "layout":{"type":"pane","region":{"clipXMin":-1,"clipXMax":1,"clipYMin":-1,"clipYMax":1}},
 "scales":[{"id":"sx","type":"linear","domain":[0,1],"range":[-1,1]},
-  {"id":"sy","type":"linear","domain":[0,1],"range":[-1,1]}],
+  {"id":"sy","type":"linear","range":[-1,1]}],
 "marks":[{"id":"p","type":"point","from":"d",
-  "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}]})JSON";
+  "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}],
+"fit":[{"type":"fixed","scale":"sy","min":0,"max":1}]})JSON";
   d.apply = [](const InstructionNode& node, ManifestModel& m) -> ManifestResult {
     LayoutPane pane;
     pane.declared = true;

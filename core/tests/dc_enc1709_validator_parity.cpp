@@ -187,9 +187,11 @@ static const char* kDowngrade = R"JSON({"id":"dg",
   "data":{"sources":[{"id":"src","columns":{"v":{"dtype":"f32"},"k":{"dtype":"f32"}}}]},
   "transforms":[{"id":"ranked","in":"src","op":"sort","sort":{"field":"v","as":"rank"},
     "stream":{"class":"globalRecompute","cadence":{"debounceMs":100}}}],
-  "scales":[{"id":"sx","type":"linear","domain":[0,1],"range":"width"}],
+  "scales":[{"id":"sx","type":"linear","domain":[0,1],"range":"width"},
+    {"id":"sy","type":"linear","range":"height"}],
   "marks":[{"id":"dots","type":"point","from":"ranked","pipeline":"points@1",
-    "encoding":{"x":{"scale":"sx","field":"v"},"y":{"scale":"sx","field":"rank"}}}]})JSON";
+    "encoding":{"x":{"scale":"sx","field":"v"},"y":{"scale":"sy","field":"rank"}}}],
+  "fit":[{"type":"fixed","scale":"sy","min":0,"max":1}]})JSON";
 
 static const char* kJoinChain = R"JSON({"version":"dc-manifest/1","id":"jc",
   "data":{"sources":[
@@ -198,9 +200,10 @@ static const char* kJoinChain = R"JSON({"version":"dc-manifest/1","id":"jc",
   "transforms":[
     {"id":"w2","in":"j","op":"formula","formula":{"expr":"y*2","as":"yy"}},
     {"id":"j","in":"d","op":"join","join":{"from":"meta","key":"k","on":"k","fields":["w"]}}],
-  "scales":[{"id":"sy","type":"linear","domainFrom":{"data":"w2","field":"y"},"range":"height"}],
+  "scales":[{"id":"sy","type":"linear","range":"height"}],
   "marks":[{"id":"p","type":"point","from":"w2",
-    "encoding":{"x":{"field":"x"},"y":{"scale":"sy","field":"y"}}}]})JSON";
+    "encoding":{"x":{"field":"x"},"y":{"scale":"sy","field":"y"}}}],
+  "fit":[{"type":"lifetime","scale":"sy"}]})JSON";
 
 // ---------------------------------------------------------------------------
 // C's runtime unit: `transform.passthrough@1` — output = input. Written only
@@ -219,9 +222,10 @@ static dc::InstructionDef passthroughUnit() {
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-pass",
 "data":{"sources":[{"id":"d","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}}]},
 "transforms":[{"id":"same","in":"d","op":"passthrough"}],
-"scales":[{"id":"s","type":"linear","domainFrom":{"data":"same","field":"y"},"range":"height"}],
+"scales":[{"id":"s","type":"linear","range":"height"}],
 "marks":[{"id":"p","type":"point","from":"same",
-  "encoding":{"x":{"field":"x"},"y":{"scale":"s","field":"y"}}}]})JSON";
+  "encoding":{"x":{"field":"x"},"y":{"scale":"s","field":"y"}}}],
+"fit":[{"type":"lifetime","scale":"s"}]})JSON";
   d.apply = [](const dc::InstructionNode& n, dc::ManifestModel& m) {
     dc::ManifestModel::TransformEntry t;
     t.id = n.json["id"].GetString();
