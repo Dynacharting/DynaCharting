@@ -269,45 +269,63 @@ void Manifest::updateView(const BufferByteSource& src, bool rescan) {
   if (!xs) return;
 
   if (rescan) {
-    // Discovered space: the x range of every row the marks place (O(rows); the
-    // encode that follows a rescan is O(rows) too). The x channels all bind the
-    // view scale (resolveViewXScale), so their fields are in its units.
-    view_.hasExtent = false;
+    // Discovered space: the x range of every row the marks place. The x
+    // channels all bind the view scale (resolveViewXScale), so their fields are
+    // in its units. Folded O(Δ): each field resumes at the rows it has already
+    // folded (extentRows_); a column that shrank (never on an append) folds
+    // everything again from row 0.
     std::size_t rows = 0;
-    std::unordered_set<std::string> seen;
-    for (const auto& md : model_.marks) {
-      const ManifestModel::Source* s = model_.source(md.from);
-      if (!s) continue;
-      for (const auto& cd : md.channels) {
-        if ((cd.channel != Channel::X && cd.channel != Channel::X2) || cd.isConstant)
-          continue;
-        if (!seen.insert(md.from + "\n" + cd.field).second) continue;
-        auto ci = s->columnByName.find(cd.field);
-        if (ci == s->columnByName.end()) continue;
-        std::size_t n = 0;
-        auto fold = [&](double v) {
-          if (!std::isfinite(v)) return;
-          if (!view_.hasExtent) {
-            view_.extentLo = view_.extentHi = v;
-            view_.hasExtent = true;
-          } else {
-            view_.extentLo = std::min(view_.extentLo, v);
-            view_.extentHi = std::max(view_.extentHi, v);
-          }
-        };
-        if (s->columns[ci->second].dtype == DType::Timestamp) {
-          auto col = model_.tables.viewTimestamp(md.tableId, cd.field, src);
-          if (!col.valid()) continue;
-          n = col.count;
-          for (std::size_t i = 0; i < n; ++i) fold(static_cast<double>(col[i]));
-        } else {
-          auto col = model_.tables.viewF32(md.tableId, cd.field, src);
-          if (!col.valid()) continue;
-          n = col.count;
-          for (std::size_t i = 0; i < n; ++i) fold(static_cast<double>(col[i]));
-        }
-        rows = std::max(rows, n);
+    auto fold = [&](double v) {
+      if (!std::isfinite(v)) return;
+      if (!view_.hasExtent) {
+        view_.extentLo = view_.extentHi = v;
+        view_.hasExtent = true;
+      } else {
+        view_.extentLo = std::min(view_.extentLo, v);
+        view_.extentHi = std::max(view_.extentHi, v);
       }
+    };
+    for (int pass = 0; pass < 2; ++pass) {
+      bool shrank = false;
+      std::unordered_set<std::string> seen;
+      for (const auto& md : model_.marks) {
+        const ManifestModel::Source* s = model_.source(md.from);
+        if (!s) continue;
+        for (const auto& cd : md.channels) {
+          if ((cd.channel != Channel::X && cd.channel != Channel::X2) || cd.isConstant)
+            continue;
+          const std::string key = md.from + "\n" + cd.field;
+          if (!seen.insert(key).second) continue;
+          auto ci = s->columnByName.find(cd.field);
+          if (ci == s->columnByName.end()) continue;
+          std::size_t& done = extentRows_[key];
+          const bool ts = s->columns[ci->second].dtype == DType::Timestamp;
+          ColumnView<std::int64_t> tcol;
+          ColumnView<float> fcol;
+          std::size_t n = 0;
+          if (ts) {
+            tcol = model_.tables.viewTimestamp(md.tableId, cd.field, src);
+            n = tcol.valid() ? tcol.count : 0;
+          } else {
+            fcol = model_.tables.viewF32(md.tableId, cd.field, src);
+            n = fcol.valid() ? fcol.count : 0;
+          }
+          if (n < done) {
+            shrank = true;
+            break;
+          }
+          for (std::size_t i = done; i < n; ++i)
+            fold(ts ? static_cast<double>(tcol[i]) : static_cast<double>(fcol[i]));
+          done = n;
+          rows = std::max(rows, n);
+        }
+        if (shrank) break;
+      }
+      if (!shrank) break;
+      // Start over from row 0 (the second pass cannot shrink again).
+      extentRows_.clear();
+      view_.hasExtent = false;
+      rows = 0;
     }
     // follow.live@1 resumes following on an append (the rows grew).
     if (rows > input_.rows && model_.follow.declared && model_.follow.resumeOnAppend)
@@ -442,12 +460,12 @@ const FitState* Manifest::fit(const std::string& scaleId) const {
 // ===========================================================================
 // build() — re-fold auto-domains + run the encode pass per mark (§6.1 #3 gate)
 // ===========================================================================
-ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
-  // 0) ENC-1709: transforms load (they are registered units, so the data-free
-  //    check and load agree), but build() does not run them — a transform output
-  //    has no bytes. Drawing from one, or auto-domaining over one, would render
-  //    an empty or stale frame with nothing rejected, so refuse it by name
-  //    instead (LIMITATIONS.md DC-L-1709).
+ManifestResult Manifest::checkBuildable() const {
+  // ENC-1709: transforms load (they are registered units, so the data-free
+  // check and load agree), but build() does not run them — a transform output
+  // has no bytes. Drawing from one, or auto-domaining over one, would render
+  // an empty or stale frame with nothing rejected, so refuse it by name
+  // instead (LIMITATIONS.md DC-L-1709).
   for (const auto& md : model_.marks) {
     const auto* s = model_.source(md.from);
     if (s && !s->producer.empty()) {
@@ -470,26 +488,62 @@ ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
       }
     }
   }
+  return {};
+}
 
-  // 1) Re-fold every auto-domained scale over its live column(s) (O(Δ)). The
-  //    scale's unit supplied the refold; build() knows no scale class.
+// Re-fold every auto-domained scale over its live column(s) (O(Δ)). The scale's
+// unit supplied the refold; build() knows no scale class.
+void Manifest::refoldScales(const BufferByteSource& src) {
   for (auto& sd : model_.scales) {
     if (sd.autodomain && sd.refold) sd.refold(model_.tables, src);
   }
+}
 
-  // 1a) ENC-1698: the view window (discovered space, follow pin, clamp), and the
-  //     X reference the marks are encoded against. While the view is not in
-  //     force the reference is the X scale's own domain (the pre-ENC-1698
-  //     encode). In force, the previous reference is kept while it still
-  //     resolves the window — so a pan or zoom over discovered space is a
-  //     transform write — and re-anchored to the window otherwise.
+Encoding Manifest::encodingOf(const ManifestModel::MarkEntry& md) const {
+  Encoding enc;
+  for (const auto& cd : md.channels) {
+    if (cd.isConstant) {
+      enc.constant(cd.channel, cd.value);
+    } else {
+      const Scale* sc = nullptr;
+      if (!cd.scaleId.empty()) sc = model_.scaleEntry(cd.scaleId)->scale.get();
+      enc.set(cd.channel, ChannelBinding::fieldScaled(cd.field, sc));
+    }
+  }
+  if (md.color) enc.setColor(*md.color);
+  if (md.colorUp) enc.setColorUp(*md.colorUp);
+  if (md.colorDown) enc.setColorDown(*md.colorDown);
+  return enc;
+}
+
+// ENC-1710: the mapping of every scale the mark's channels read, in channel
+// order. Equal keys => every already-encoded byte of the mark is still valid.
+std::vector<double> Manifest::mappingKeyOf(const ManifestModel::MarkEntry& md) const {
+  std::vector<double> key;
+  for (const auto& cd : md.channels) {
+    if (cd.isConstant || cd.scaleId.empty()) continue;
+    const auto* e = model_.scaleEntry(cd.scaleId);
+    if (e && e->scale) e->scale->mappingKey(key);
+  }
+  return key;
+}
+
+// ENC-1698: the view window (discovered space, follow pin, clamp), and the X
+// reference the marks are encoded against. While the view is not in force the
+// reference is the X scale's own domain (the pre-ENC-1698 encode). In force, the
+// previous reference is kept while it still resolves the window — so a pan or
+// zoom over discovered space is a transform write, and (ENC-1710) an append
+// keeps the X mapping key, so it stays an O(Δ) append — and is re-anchored to
+// the window otherwise. The X scale carries the reference only until the
+// returned guard dies: everything else reads the scale's own domain.
+Manifest::DomainRestore Manifest::prepareViewEncode(const BufferByteSource& src) {
   updateView(src, /*rescan=*/true);
-  Domain viewRestore{};
   ManifestModel::ScaleEntry* viewScale = nullptr;
+  Domain restore{};
   if (!view_.xScaleId.empty()) {
     viewScale = &model_.scales[model_.scaleById.at(view_.xScaleId)];
     const Domain dom = viewScale->scale->domain();
-    viewRestore = dom;
+    restore = dom;
     const double w0 = std::min(view_.x0, view_.x1);
     const double w1 = std::max(view_.x0, view_.x1);
     if (view_.active && w1 > w0) {
@@ -509,38 +563,22 @@ ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
     }
   }
   updateViewTransform();
-  // The X scale encodes against the reference for this build only: everything
-  // else (the default window, ticks later) reads the scale's own domain.
-  struct RestoreDomain {
-    ManifestModel::ScaleEntry* e;
-    Domain d;
-    ~RestoreDomain() {
-      if (e) e->scale->setDomain(d);
-    }
-  } restoreView{viewScale, viewRestore};
+  return DomainRestore(viewScale, restore);
+}
 
-  // 1b) ENC-1697: run the fits (after the x scales folded — their domains are the
-  //     default visible window). A fitted scale encodes against its reference.
+ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
+  if (ManifestResult c = checkBuildable(); !c.ok()) return c;
+  refoldScales(src);
+  const DomainRestore restoreView = prepareViewEncode(src);  // ENC-1698
+  // ENC-1697: run the fits (after the x scales folded — their domains are the
+  // default visible window). A fitted scale encodes against its reference.
   runFits(src);
 
-  // 2) Run the encode pass per mark, allocating ids densely off firstId.
+  // Run the encode pass per mark, allocating ids densely off firstId.
   compiled_.clear();
   Id nextId = firstId;
   for (auto& md : model_.marks) {
-    Encoding enc;
-    for (const auto& cd : md.channels) {
-      if (cd.isConstant) {
-        enc.constant(cd.channel, cd.value);
-      } else {
-        const Scale* sc = nullptr;
-        if (!cd.scaleId.empty()) sc = model_.scaleEntry(cd.scaleId)->scale.get();
-        enc.set(cd.channel, ChannelBinding::fieldScaled(cd.field, sc));
-      }
-    }
-    if (md.color) enc.setColor(*md.color);
-    if (md.colorUp) enc.setColorUp(*md.colorUp);
-    if (md.colorDown) enc.setColorDown(*md.colorDown);
-
+    const Encoding enc = encodingOf(md);
     const Id geoId = nextId++;
     const Id diId = nextId++;
     const Id vbId = nextId++;
@@ -562,6 +600,84 @@ ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
     cm.lineStyle = md.lineStyle;
     cm.pipeline = md.pipeline;
     cm.result = std::move(res);
+    compiled_.push_back(std::move(cm));
+  }
+
+  return ManifestResult{};
+}
+
+// ===========================================================================
+// update() — ENC-1710: build()'s output at O(Δ) per append
+// ===========================================================================
+ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& store,
+                                Id firstId) {
+  if (ManifestResult c = checkBuildable(); !c.ok()) return c;
+  refoldScales(src);
+  const DomainRestore restoreView = prepareViewEncode(src);  // ENC-1698, as build()
+  // ENC-1697: exactly as build(). A fitted scale's domain is its sticky
+  // reference, so its mappingKey moves — and its marks repack — only when the
+  // fit re-anchors (kFitMaxRatio); an ordinary fit change is a transform.
+  runFits(src);
+
+  compiled_.clear();
+  Id nextId = firstId;
+  for (auto& md : model_.marks) {
+    const Encoding enc = encodingOf(md);
+    const Id geoId = nextId++;
+    const Id diId = nextId++;
+    const Id vbId = nextId++;
+
+    std::vector<double> key = mappingKeyOf(md);
+    const std::size_t rows = model_.tables.rowCount(md.tableId, src);
+
+    // Encode only the tail when everything already in the store is still what a
+    // full compile would write there. An arc's derived chord count can move the
+    // stride of every packed row, so an arc always repacks (EncodePass.hpp).
+    auto it = packed_.find(md.id);
+    const bool incremental = it != packed_.end() &&
+                             it->second.vertexBufferId == vbId &&
+                             it->second.mappingKey == key &&
+                             rows >= it->second.rows && md.mark != Mark::Arc;
+    const std::size_t fromRow = incremental ? it->second.rows : 0;
+
+    // A failed update leaves this mark's store bytes unknown: forget them first,
+    // so whatever happens next repacks it.
+    const bool hadPacked = it != packed_.end();
+    if (hadPacked) packed_.erase(it);
+
+    EncodeResult res =
+        incremental
+            ? encodePass_.compileInto(md.mark, enc, model_.tables, md.tableId, src,
+                                      store, geoId, diId, vbId, fromRow, nullptr,
+                                      md.lineStyle)
+            : encodePass_.compile(md.mark, enc, model_.tables, md.tableId, src,
+                                  geoId, diId, vbId, nullptr, md.lineStyle);
+    if (!res.ok) {
+      return fail(ManifestStatus::EncodeRejected,
+                  "mark '" + md.id + "' (" + md.pipeline + "): encode rejected: " +
+                      std::string(toString(res.error)) + " — " + res.message);
+    }
+    // A mark never packed before that still has no bytes writes nothing: the
+    // store id is not ours to clear until we have put something in it (a host
+    // may hold a control-path buffer there — ManifestSceneBinding refuses that
+    // only for a mark about to be wired).
+    const bool ownsStore = incremental || hadPacked || !res.bytes.empty();
+    if (!incremental && ownsStore) {
+      store.setCpuData(vbId, res.bytes.empty() ? nullptr : res.bytes.data(),
+                       static_cast<std::uint32_t>(res.bytes.size()));
+    }
+    res.drawItem.pipeline = md.pipeline;
+    // Only a mark whose bytes are in the store can append onto them next time.
+    if (ownsStore) packed_[md.id] = PackState{vbId, rows, std::move(key)};
+
+    CompiledMark cm;
+    cm.id = md.id;
+    cm.mark = md.mark;
+    cm.lineStyle = md.lineStyle;
+    cm.pipeline = md.pipeline;
+    cm.result = std::move(res);
+    cm.repacked = !incremental;
+    cm.packedFromRow = fromRow;
     compiled_.push_back(std::move(cm));
   }
 

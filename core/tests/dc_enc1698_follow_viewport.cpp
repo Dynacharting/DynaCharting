@@ -211,6 +211,10 @@ int main() {
           "C: appending a bucket moves the X window to [11, 21]");
     check(h.version() != v0,
           "C: (instrument) an append DOES re-encode: the buffer version moves");
+    const dc::CompiledMark* cm = h.mb.manifest()->compiledMark("p");
+    check(cm && !cm->repacked && cm->packedFromRow == 21,
+          "C: ...as an O(delta) tail write (ENC-1710): following keeps the X "
+          "reference, so the mark is not repacked");
     // A pan: no re-encode, the view moves, following stops.
     const auto v1 = h.version();
     const auto b1 = h.bytes();
