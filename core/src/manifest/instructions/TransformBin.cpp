@@ -18,7 +18,8 @@ void registerTransformBinV1(InstructionRegistry& r) {
                     ParamSpec::of("step", kParamNumber, "A fixed bucket width."),
                     ParamSpec::of("maxbins", kParamNumber,
                                   "At most this many nice buckets (10 when neither "
-                                  "`step` nor `maxbins` is given)."),
+                                  "`step` nor `maxbins` is given).")
+                        .intIn(1, 1e6),
                 });
   op.prepare = [](const rapidjson::Value& s, const std::string& id,
                   TransformInfer& out) {

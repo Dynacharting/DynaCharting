@@ -16,7 +16,8 @@ void registerTransformSampleV1(InstructionRegistry& r) {
                     ParamSpec::of("y", kParamString, "The y column.").reqId(),
                     ParamSpec::of("budget", kParamNumber,
                                   "At most this many output rows (1000 when "
-                                  "omitted)."),
+                                  "omitted).")
+                        .intIn(1, 4294967295.0),
                 });
   op.prepare = [](const rapidjson::Value& s, const std::string& id,
                   TransformInfer& out) {

@@ -21,9 +21,11 @@ void registerTransformWindowV1(InstructionRegistry& r) {
               ParamSpec::of("frame", kParamArray,
                             "[-N, 0]: the window is the current row and the N "
                             "before it (length N+1).")
-                  .arrayOf(ParamSpec::of("f", kParamNumber)),
-              ParamSpec::of("window", kParamNumber, "The window length in rows."),
-              ParamSpec::of("period", kParamNumber, "Alias of `window`."),
+                  .size(2)
+                  .arrayOf(ParamSpec::of("f", kParamNumber).intIn(-1e6, 0)),
+              ParamSpec::of("window", kParamNumber, "The window length in rows.")
+                  .intIn(1, 1e6),
+              ParamSpec::of("period", kParamNumber, "Alias of `window`.").intIn(1, 1e6),
           });
   op.prepare = [](const rapidjson::Value& s, const std::string& id,
                   TransformInfer& out) {

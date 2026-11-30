@@ -4,6 +4,7 @@
 #include "instructions/Builtins.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -196,6 +197,24 @@ ManifestResult checkValue(const rapidjson::Value& v, const ParamSpec& spec,
   if (v.IsString() && spec.nonEmpty && v.GetStringLength() == 0) {
     return {ManifestStatus::MissingSection,
             where + ": param '" + path + "' must be a non-empty string"};
+  }
+  if (v.IsNumber()) {
+    const double d = v.GetDouble();
+    if (spec.integer && !(std::isfinite(d) && std::floor(d) == d)) {
+      return {ManifestStatus::BadParam,
+              where + ": param '" + path + "' must be an integer"};
+    }
+    if (spec.ranged && !(d >= spec.minValue && d <= spec.maxValue)) {
+      char buf[96];
+      std::snprintf(buf, sizeof buf, "' must be in [%.17g, %.17g]", spec.minValue,
+                    spec.maxValue);
+      return {ManifestStatus::BadParam, where + ": param '" + path + buf};
+    }
+  }
+  if (v.IsArray() && spec.exactSize != 0 && v.Size() != spec.exactSize) {
+    return {ManifestStatus::BadParam, where + ": param '" + path + "' must have " +
+                                          std::to_string(spec.exactSize) +
+                                          " elements"};
   }
   if (v.IsString() && !spec.allowed.empty()) {
     const std::string s = v.GetString();
