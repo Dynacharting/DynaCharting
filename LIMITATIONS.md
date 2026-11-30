@@ -179,6 +179,10 @@ block moved to `2087-2737` and still holds exactly 52 `add_test(`. No Dawn build
 added two default-build tests (`dc_enc1710_incremental_append`, `dc_enc1710_append_bench`),
 taking the pair to **209/261** with the gap UNCHANGED at **52**; default `ctest` 209/209 green.
 The `DC_HAS_DAWN` block holds exactly 52 `add_test(` (block at `2105-2755`). No Dawn build was made.
+**Restamped** on the ENC-1696 branch (merged with `main` at `44bb322`), 2026-11-30 — ENC-1696
+added one default-build test (`dc_enc1696_axes`), taking the pair to **210/262** with the gap
+UNCHANGED at **52**; default `ctest` 210/210 green. The `DC_HAS_DAWN` block (guard at line 2119)
+still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
@@ -1974,6 +1978,10 @@ four `fit.*` units, **DC-L-1697** (5)), so the `stat` line above reads 5760115.
 **Restamped** on the ENC-1710 branch (merged with `main` at `316c585`), 2026-11-30 — native test
 PASS, the node block PASS, the four symbols PRESENT; the module is now **5,855,478 B**
 (+95,363 B over `main`'s 5,760,115 for `Manifest::update`, `compileInto` and the binding's reconcile). Limit (1) is fixed.
+**Restamped** on the ENC-1696 branch (merged with `main` at `44bb322`), 2026-11-30 — native test
+PASS, the node block PASS, the four symbols PRESENT; the module is now **6,073,917 B** (+218,439 B
+over `main`'s 5,855,478 for the axis units, the guide drawing, `computeNiceTicks64` and the three
+new exports, **DC-L-1696**). Limits (2)–(5) unchanged.
 
 ---
 
@@ -2023,7 +2031,20 @@ furniture pane after the manifest pane, at `FULL_CLIP_REGION`, as `useEngineAxis
 **Ticket.** ENC-1696 (the first reserving unit) owns (1) and (3); exporting `layoutRefusal()` is
 None yet.
 
+**Restamped by ENC-1696 (2026-11-30): (1) and (3) are FIXED; (2) is narrowed.**
+(1) A reservation is now in **layout (CSS) px**: `computePlotBox` takes a pixel ratio
+(`ManifestSceneBinding::setPixelRatio`, wasm `setPixelRatio(window.devicePixelRatio)`), and a
+gutter of N layout px is N x ratio surface px. The ratio defaults to **1**, where the arithmetic is
+byte-identical to ENC-1711's (`2.0 * 1.0 / W` == `2.0 / W`), so a caller that never sets it sees
+no change. (3) `axis.x@1` / `axis.y@1` draw in their own guide pane (`kIdBase+4`, region = the
+layout pane, no clear colour), created by the binding after the manifest pane (DC-L-1696).
+(2) `DcEngineHost::render(w,h)` now records the size **before** it needs a WebGPU adapter, so the
+layout resolves in node and on a box with no adapter too; a manifest that reserves still has no
+plot box until the first `render()`.
+
 **Verified at** the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — both re-checks above PASS.
+**Restamped** on the ENC-1696 branch (merged with `main` at `44bb322`), 2026-11-30 — both
+re-checks above PASS unchanged (ratio 1).
 
 ---
 
@@ -2251,6 +2272,14 @@ archive members (`LayoutBox.cpp`, `instructions/LayoutPane.cpp`), both extracted
 `sha256 c3209ca4…`, 5,483,691 B (+45,723); the re-check above returned the same PRESENT/ABSENT
 split, 17,049 functions, **66 of 178** extracted, the same 16 zero-code subsystems (`core/src/layout/`
 is the unrelated legacy layout subsystem, still zero); `validate-node.mjs` PASS.
+**Restamped** on the ENC-1696 branch (merged with `main` at `44bb322`), 2026-11-30 — the axis
+units (`AxisV1.cpp`, `AxisX.cpp`, `AxisY.cpp`) and `Guide.cpp` are new archive members and all
+are extracted: the artifact is `sha256 a27d024c…`, 6,073,917 B; **75 of 187** extracted, 18,869
+defined functions, the same 16 zero-code subsystems (`recipe/` still 20 TUs, zero: `AxisRecipe`
+is **not** what draws a manifest axis); the host now has **32** methods (`setPixelRatio`,
+`guideWarnings`, `getRenderBufferBytes` added). `dc::detail::registerAxisXV1`/`registerAxisYV1`,
+`ManifestSceneBinding::refreshGuides`, `computeNiceTicks64`, `computeNiceTimeTicks` and
+`TimeScale::ticks` PRESENT; `validate-node.mjs` PASS.
 **Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact
 with a buffer-delete hook in `DcEngineHost` (2,986,694 → 3,034,126 bytes; a `std::function`, its lambda and
 the in-frame snapshot/rollback): `wasm-census.sh` still reports **148 total, 16 extracted**, the probe relink equals the new
