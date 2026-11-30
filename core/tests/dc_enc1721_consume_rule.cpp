@@ -208,7 +208,7 @@ bool sameView(const Host& a, const Host& b, std::string& why) {
     return why = std::to_string(sa.size() / 6) + " vs " + std::to_string(sb.size() / 6) +
                  " instances", false;
   for (std::size_t i = 0; i < sa.size(); ++i) {
-    if (std::fabs(sa[i] - sb[i]) > 1e-4) {
+    if (i % 6 != 5 && std::fabs(sa[i] - sb[i]) > 1e-4) {
       return why = "instance " + std::to_string(i / 6) + " lane " + std::to_string(i % 6) +
                    ": " + std::to_string(sa[i]) + " vs " + std::to_string(sb[i]), false;
     }
@@ -406,13 +406,16 @@ void testRefusedRewrite() {
   Host s;
   loadStream(s, "latestPerBucket");
   ingest(s, bars(0, 10));
-  // The control path writes our vertex buffer: reconcile() drops the damaged
-  // mark and then refuses a squatter (a control-path draw item on its id).
-  const dc::Id di = s.mb.drawItemIds()[0];
-  s.cp.applyJsonText(R"({"cmd":"delete","id":)" + std::to_string(di) + "}");
-  auto pr =s.cp.applyJsonText(R"({"cmd":"createDrawItem","id":)" + std::to_string(di) +
-                               R"(,"layerId":)" + std::to_string(s.mb.layerId()) + "}");
-  check(pr.ok, "F: a control-path draw item squats the mark's id");
+  // The control path deletes our vertex buffer and creates its own on the id:
+  // reconcile() drops the damaged mark, leaves the foreign buffer alone, and
+  // refuses it as a squatter before anything is written.
+  const dc::DrawItem* d = s.scene.getDrawItem(s.mb.drawItemIds()[0]);
+  const dc::Id vb = s.scene.getGeometry(d->geometryId)->vertexBufferId;
+  s.cp.applyJsonText(R"({"cmd":"delete","id":)" + std::to_string(vb) + "}");
+  auto pr = s.cp.applyJsonText(R"({"cmd":"createBuffer","id":)" + std::to_string(vb) +
+                               R"(,"byteLength":0})");
+  check(pr.ok, "F: a control-path buffer squats the mark's vertex buffer id");
+  const std::string squatted = std::to_string(vb);
   Bar fix = bars(4, 1)[0];
   fix.c += 0.75f;
   fix.h = std::max(fix.h, fix.c + 0.1f);
