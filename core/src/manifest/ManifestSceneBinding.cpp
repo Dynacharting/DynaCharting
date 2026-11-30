@@ -7,6 +7,7 @@
 #include "dc/scene/Scene.hpp"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <unordered_set>
@@ -32,6 +33,14 @@ const char* dtypeName(DType d) {
 
 std::size_t dtypeWidth(DType d) {
   return d == DType::Timestamp ? 8u : 4u;
+}
+
+// A float for a JSON command, round-trippable (std::to_string keeps 6 decimals,
+// which would move a gutter edge by up to half a micro-clip-unit).
+std::string num(double v) {
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%.9g", v);
+  return buf;
 }
 
 template <typename T>
@@ -150,6 +159,96 @@ ManifestResult ManifestSceneBinding::ensurePaneLayer() {
   return {};
 }
 
+// ENC-1711 — the reserved plot-box transform, checked against the scene each
+// time like the pane (a control-path delete must not wedge the binding).
+ManifestResult ManifestSceneBinding::ensureTransform() {
+  if (transformCreated_ && !scene_.getTransform(transformId())) transformCreated_ = false;
+  if (transformCreated_) return {};
+  std::string err;
+  if (!command(R"({"cmd":"createTransform","id":)" + std::to_string(transformId()) + "}",
+               &err)) {
+    return fail(ManifestStatus::DuplicateId,
+                "cannot create the manifest plot-box transform: " + err);
+  }
+  transformCreated_ = true;
+  return {};
+}
+
+// ENC-1711 — put the layout box into the scene: the plot box becomes the pane's
+// scissor region and the transform maps pane-local clip onto it (LayoutBox.hpp).
+// For a manifest with no `layout`, undo whatever a previous layout manifest set,
+// so a v0 manifest draws exactly as it did before layout existed.
+ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
+  std::string err;
+  const LayoutPane& layout = m.model().layout;
+  if (!layout.declared) {
+    box_ = PlotBox{};
+    if (transformCreated_) {
+      if (scene_.getTransform(transformId()))
+        command(R"({"cmd":"delete","id":)" + std::to_string(transformId()) + "}", nullptr);
+      transformCreated_ = false;
+    }
+    if (regionSet_ && scene_.getPane(paneId())) {
+      command(R"({"cmd":"setPaneRegion","id":)" + std::to_string(paneId()) +
+                  R"(,"clipXMin":-1,"clipXMax":1,"clipYMin":-1,"clipYMax":1})",
+              nullptr);
+    }
+    regionSet_ = false;
+    return {};
+  }
+
+  box_ = computePlotBox(layout, surfaceW_, surfaceH_);
+  if (ManifestResult r = ensurePaneLayer(); !r.ok()) return r;
+  if (ManifestResult r = ensureTransform(); !r.ok()) return r;
+  // When the plot box does not fit, the marks are not wired (wire()), and the
+  // pane keeps its full region so nothing claims space it does not have.
+  const ClipRect& rc = box_.fits ? box_.plot : box_.pane;
+  const TransformParams t = plotBoxTransform(box_);
+  const bool ok =
+      command(R"({"cmd":"setPaneRegion","id":)" + std::to_string(paneId()) +
+                  R"(,"clipXMin":)" + num(rc.xMin) + R"(,"clipXMax":)" + num(rc.xMax) +
+                  R"(,"clipYMin":)" + num(rc.yMin) + R"(,"clipYMax":)" + num(rc.yMax) + "}",
+              &err) &&
+      command(R"({"cmd":"setTransform","id":)" + std::to_string(transformId()) +
+                  R"(,"tx":)" + num(t.tx) + R"(,"ty":)" + num(t.ty) + R"(,"sx":)" +
+                  num(t.sx) + R"(,"sy":)" + num(t.sy) + "}",
+              &err);
+  if (!ok) {
+    return fail(ManifestStatus::DuplicateId, "cannot apply the manifest layout box: " + err);
+  }
+  regionSet_ = true;
+  return {};
+}
+
+ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
+  const bool sameSize = widthPx == surfaceW_ && heightPx == surfaceH_;
+  if (!hasLayout()) {
+    surfaceW_ = widthPx;
+    surfaceH_ = heightPx;
+    return {};
+  }
+  // The control path may have deleted the reserved pane (taking the marks' draw
+  // items with it) or the plot-box transform (leaving the marks unmapped under
+  // the plot-box scissor). The host calls this every render, so repair it here
+  // rather than waiting for the next ingest.
+  const bool healthy = scene_.getPane(paneId()) && scene_.getTransform(transformId());
+  if (sameSize && healthy) return {};
+  // Refused BEFORE the size is recorded, so the next call retries the change.
+  if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
+  surfaceW_ = widthPx;
+  surfaceH_ = heightPx;
+  if (!healthy) {
+    unwireMarks();
+    return wire(*manifest_);
+  }
+  const bool fitted = box_.fits;
+  const PlotBox next = computePlotBox(manifest_->model().layout, surfaceW_, surfaceH_);
+  if (next.fits == fitted) return applyLayout(*manifest_);  // O(1): region + transform
+  // The plot box started or stopped fitting: the marks appear or disappear.
+  unwireMarks();
+  return wire(*manifest_);
+}
+
 ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   if (auto f = refuseInFrame("loadManifest"); !f.ok()) return f;
   auto next = std::make_unique<Manifest>();
@@ -168,14 +267,18 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   if (!r.ok()) return r;
 
   r = ensurePaneLayer();
+  if (r.ok() && next->model().layout.declared) r = ensureTransform();  // ENC-1711
   if (!r.ok()) {
     r.message = "loadManifest: " + r.message;
     return r;
   }
 
   // Accepted: the new manifest replaces the old one, with no rows yet. Over
-  // empty columns every mark has 0 vertices, so wire() creates nothing and
-  // cannot fail; the marks appear on the first ingest that gives them rows.
+  // empty columns every mark has 0 vertices, so wire() creates no mark objects;
+  // the marks appear on the first ingest that gives them rows. ENC-1711: wire()
+  // also applies the layout box, whose pane and transform were both created
+  // above, so its only remaining failure is a setPaneRegion / setTransform on
+  // ids this binding has just verified it owns.
   unwireMarks();
   manifest_ = std::move(next);
   json_ = jsonText;
@@ -352,6 +455,13 @@ ManifestResult ManifestSceneBinding::rebuild() {
 ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
   std::string err;
   bool haveLayer = false;
+  // ENC-1711 — the layout box first: every wired mark is mapped into it.
+  if (ManifestResult lr = applyLayout(m); !lr.ok()) return lr;
+  const bool layout = m.model().layout.declared;
+  // Gutters that leave no plot area: draw nothing rather than draw over them.
+  // The refusal is visible (layoutRefusal()), and the next setSurfaceSize that
+  // fits wires the marks.
+  if (layout && !box_.fits) return {};
   for (const CompiledMark& cm : m.compiledMarks()) {
     if (cm.result.geometry.vertexCount > 0 && !haveLayer) {
       // The pane/layer may have been deleted by the control path since load.
@@ -388,7 +498,11 @@ ManifestResult ManifestSceneBinding::wire(const Manifest& m) {
         command(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(diId) +
                     R"(,"pipeline":")" + cm.pipeline + R"(","geometryId":)" +
                     std::to_string(geoId) + "}",
-                &err);
+                &err) &&
+        (!layout ||
+         command(R"({"cmd":"attachTransform","drawItemId":)" + std::to_string(diId) +
+                     R"(,"transformId":)" + std::to_string(transformId()) + "}",
+                 &err));
     if (!ok) {
       unwireMarks();
       return fail(ManifestStatus::DuplicateId,
@@ -433,6 +547,12 @@ void ManifestSceneBinding::unwireMarks() {
 
 void ManifestSceneBinding::clear() {
   unwireMarks();
+  if (transformCreated_ && scene_.getTransform(transformId())) {
+    command(R"({"cmd":"delete","id":)" + std::to_string(transformId()) + "}", nullptr);
+  }
+  transformCreated_ = false;
+  regionSet_ = false;
+  box_ = PlotBox{};
   if (paneCreated_) {
     command(R"({"cmd":"delete","id":)" + std::to_string(paneId()) + "}", nullptr);
     paneCreated_ = false;

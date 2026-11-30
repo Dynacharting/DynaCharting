@@ -167,6 +167,10 @@ holds exactly 52 `add_test(`. No Dawn build was made.
 default-build test (`dc_enc1693_manifest_scene`), taking the pair to **204/256** with the gap
 UNCHANGED at **52**; default `ctest` 204/204 green. The `DC_HAS_DAWN` block moved to `2059-2709`
 and still holds exactly 52 `add_test(`. No Dawn build was made.
+**Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — ENC-1711 added one
+default-build test (`dc_enc1711_layout_pane`), taking the pair to **205/257** with the gap
+UNCHANGED at **52**; default `ctest` 205/205 green. The `DC_HAS_DAWN` block moved to `2071-2721`
+and still holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
@@ -1806,7 +1810,8 @@ loads, ingests and becomes draw items in the scene `render()` walks — with fiv
 **Not verified by ENC-1693: pixels.** Node has no WebGPU, so `validate-node.mjs` proves the scene
 objects (pipelines, formats, vertex counts, and natively the exact bytes) and not a rendered
 frame. The manifest's scales map to the full clip range (`range: width|height`); there is no plot
-box, axis or fit on this path yet (ENC-1711, ENC-1696, ENC-1697).
+box, axis or fit on this path yet (ENC-1711, ENC-1696, ENC-1697). *(ENC-1711: a manifest that
+declares `layout.pane@1` now has a plot box — DC-L-1711. Axis and fit are still absent.)*
 
 **Re-check.**
 ```bash
@@ -1814,7 +1819,7 @@ cmake --build build --target dc_enc1693_manifest_scene && ./build/core/dc_enc169
 #  -> ENC-1693 PASS (scene == compile output byte for byte; every refusal named; D7 pane survives)
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/\[manifest\]/,/\[surface\]/p'
 #  -> manifestCatalogue() === committed catalogue.json; +2 draw items; candle 20 -> 21 instances
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5437968
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm   # 5483691 (5437968 at ENC-1693)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh \
   dc::Manifest::load dc::EncodePass::compile dc::catalogueJson dc::ManifestSceneBinding::ingestColumns
 #  -> all PRESENT, exit 0
@@ -1829,10 +1834,63 @@ units would be a second vocabulary, which D8 forbids).
 
 **Verified at** the ENC-1693 branch (base `2316a52`), 2026-11-30 — the re-check above: native
 test PASS, the node block PASS, 5,437,968 B, the four symbols PRESENT.
+**Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — native test PASS, the node
+block PASS, the four symbols PRESENT; the module is now **5,483,691 B** (+45,723 B for
+`layout.pane@1`, the layout box and `setSurfaceSize`, DC-L-1711). Limits (1)–(5) unchanged.
 
 ---
 
-## DC-L-1112 — The browser wasm contains 64 of the core's 176 translation units, and 16 whole subsystems are not in it at all 🔴
+## DC-L-1711 — A manifest's gutters are render-target pixels, and resolve only once `render()` gives a size 🟡
+
+**Claim.** ENC-1711 added `layout.pane@1` (`core/src/manifest/instructions/LayoutPane.cpp`,
+`core/include/dc/manifest/LayoutBox.hpp`): a pane rect, its plot box, and four gutters that other
+instructions reserve with `ManifestModel::reserveGutter`. With no reservation the plot box is the
+pane (identity transform, full pane region; every encoded byte equals the no-layout manifest's).
+Three things about it will surprise the first instruction that reserves (ENC-1696):
+
+1. **A reservation is in SURFACE pixels** — the `w`/`h` of `render(w,h)`, i.e. the canvas's
+   backing store — **not CSS pixels.** A 40px gutter is 20 CSS px on a devicePixelRatio-2
+   display. The TS `chart/plotbox.ts` gutters are CSS pixels; the two are not the same unit. An
+   axis unit must size its reservation from the label size it actually renders at, in the same
+   surface pixels.
+2. **A gutter needs a size, and the browser host learns it only from `render()`.**
+   `ManifestSceneBinding::setSurfaceSize` is called by `DcEngineHost::render` before each draw.
+   Until the first `render()`, a manifest with a non-zero reservation has no plot box: its marks
+   are not wired (`drawItemCount()` does not grow) and `layoutRefusal()` says the size is not
+   known. Zero reservations need no size. The same refusal-and-no-marks applies when the gutters
+   leave less than one pixel of plot area; the marks reappear on the first size that fits. Neither refusal is
+   on the wasm surface yet — the native `layoutRefusal()` is not exported.
+3. **One pane per manifest, and its scissor IS the plot box.** The binding sets the manifest
+   pane's region to the plot box and attaches one transform (`kIdBase+3`, pane-local clip → plot
+   box) to every mark. Anything drawn in a gutter (ticks, labels) must therefore go in ANOTHER
+   pane created after it (DC-L18), or it is scissored away silently. A candle's fixed-pixel wick
+   and any half-width past the scale's range end are clipped at the plot-box edge, not drawn
+   into the gutter.
+
+Nothing in the built-in registry reserves a gutter yet, so in today's module every layout plot box
+equals its pane; the reservation path is exercised only by a test-only unit.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1711_layout_pane && ./build/core/dc_enc1711_layout_pane
+#  -> ENC-1711 PASS (40px left at 800x600 => plot xMin -0.9; at 400x300 => -0.8; 30px wide =>
+#     no marks + "left 40" refusal; unknown size => "not known")
+node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/layout.pane@1 (ENC-1711)/,/\[surface\]/p'
+#  -> catalogue lists layout.pane@1; identity transform; pane region [-1,1]^2
+```
+
+**Working around it.** (1) Multiply a CSS-pixel size by `devicePixelRatio` before reserving it.
+(2) Call `render()` once before reading the scene of a manifest that reserves. (3) Create the
+furniture pane after the manifest pane, at `FULL_CLIP_REGION`, as `useEngineAxis` does.
+
+**Ticket.** ENC-1696 (the first reserving unit) owns (1) and (3); exporting `layoutRefusal()` is
+None yet.
+
+**Verified at** the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — both re-checks above PASS.
+
+---
+
+## DC-L-1112 — The browser wasm contains 66 of the core's 178 translation units, and 16 whole subsystems are not in it at all 🔴
 
 > **Restamped by ENC-1693 (2026-11-30): the manifest layer is now IN the module.**
 > `manifestCatalogue` / `loadManifest` / `ingestColumns` (29 methods now, the 26 below plus those
@@ -1960,7 +2018,7 @@ bash packages/dc-wasm/scripts/wasm-census.sh \
      dc::EncodePass dc::markSpecOf Recipe dc::LinearScale dc::TableStore \
      dc::serializeScene dc::serializeChartState dc::DChartFileIO \
      dc::serializeSceneDocument dc::sceneToDocument
-#  -> since ENC-1693: 176 total, 64 extracted; 16 zero-code subsystems; EncodePass, markSpecOf,
+#  -> since ENC-1711: 178 total, 66 extracted (ENC-1693: 176, 64); 16 zero-code subsystems; EncodePass, markSpecOf,
 #     LinearScale, TableStore, serializeSceneDocument, sceneToDocument PRESENT; Recipe,
 #     serializeScene, serializeChartState, DChartFileIO ABSENT; exit 1 (an ABSENT answer, not a failure)
 #  (at d66e500, ENC-1112: 148 total, 16 extracted; 22 zero-code subsystems; first eight ABSENT)
@@ -2018,6 +2076,11 @@ census 8,935 functions, 16 of 175 extracted). After ENC-1693 the committed artif
 `sha256 0c0f073b…`, 5,437,968 B; the census gate printed `ok probe module == committed artifact`;
 the re-check above returned exactly the PRESENT/ABSENT split it now states, 16,972 functions,
 64 of 176 extracted; `validate-node.mjs` PASS.
+**Restamped** on the ENC-1711 branch (base `9ab52f3`), 2026-11-30 — `layout.pane@1` added two
+archive members (`LayoutBox.cpp`, `instructions/LayoutPane.cpp`), both extracted: the artifact is
+`sha256 c3209ca4…`, 5,483,691 B (+45,723); the re-check above returned the same PRESENT/ABSENT
+split, 17,049 functions, **66 of 178** extracted, the same 16 zero-code subsystems (`core/src/layout/`
+is the unrelated legacy layout subsystem, still zero); `validate-node.mjs` PASS.
 **Restamped** under ENC-1680, 2026-11-30 at `6d03295` + that branch, which rebuilds the artifact
 with a buffer-delete hook in `DcEngineHost` (2,986,694 → 3,034,126 bytes; a `std::function`, its lambda and
 the in-frame snapshot/rollback): `wasm-census.sh` still reports **148 total, 16 extracted**, the probe relink equals the new
