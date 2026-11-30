@@ -37,169 +37,18 @@ const char* toString(ManifestStatus s) {
     case ManifestStatus::BadParam: return "BadParam";
     case ManifestStatus::UnknownTopLevelKey: return "UnknownTopLevelKey";
     case ManifestStatus::UnknownVersion: return "UnknownVersion";
+    case ManifestStatus::UnknownColumn: return "UnknownColumn";
+    case ManifestStatus::TransformRejected: return "TransformRejected";
+    case ManifestStatus::DagCycle: return "DagCycle";
+    case ManifestStatus::TransformNotExecuted: return "TransformNotExecuted";
   }
   return "Unknown";
 }
 
 namespace {
 
-constexpr const char* kLanguageVersion = "dc-manifest/1";
-
 ManifestResult fail(ManifestStatus s, std::string msg) {
   return ManifestResult{s, std::move(msg)};
-}
-
-// Resolve a node's `type` (or the section default) to a registered unit.
-ManifestResult resolve(const InstructionRegistry& reg, const SectionDef& sec,
-                       const rapidjson::Value& node, const std::string& label,
-                       const InstructionDef*& out) {
-  std::string type;
-  auto it = node.FindMember("type");
-  if (it != node.MemberEnd()) {
-    if (!it->value.IsString()) {
-      return fail(ManifestStatus::BadParam, label + ": param 'type' must be string");
-    }
-    type = it->value.GetString();
-  } else {
-    type = sec.defaultType;
-  }
-  if (type.empty()) {
-    return fail(sec.unknownStatus,
-                label + ": missing 'type' (the instruction this node is)");
-  }
-
-  // name[@major]
-  std::string name = type;
-  int major = 1;  // bare names are major 1 under dc-manifest/1
-  const auto at = type.find('@');
-  if (at != std::string::npos) {
-    name = type.substr(0, at);
-    const std::string m = type.substr(at + 1);
-    const bool digits =
-        !m.empty() && m.size() <= 6 &&
-        std::all_of(m.begin(), m.end(), [](char c) { return std::isdigit(c); });
-    if (!digits || std::stoi(m) < 1) {
-      return fail(ManifestStatus::BadParam,
-                  label + ": '" + type + "' has a malformed @major");
-    }
-    major = std::stoi(m);
-  }
-  const std::string prefix = sec.prefix + ".";
-  if (name.find('.') == std::string::npos) {
-    name = prefix + name;
-  } else if (name.compare(0, prefix.size(), prefix) != 0) {
-    return fail(sec.unknownStatus, label + ": instruction '" + type +
-                                       "' does not belong in '" + sec.path() +
-                                       "' (expected '" + prefix + "*')");
-  }
-
-  const std::string full = name + "@" + std::to_string(major);
-  if (const InstructionDef* def = reg.find(name, major)) {
-    if (def->category != sec.category) {
-      return fail(sec.unknownStatus,
-                  label + ": instruction '" + full + "' is a " +
-                      toString(def->category) + " instruction, not " +
-                      toString(sec.category));
-    }
-    out = def;
-    return {};
-  }
-  const std::vector<int> majors = reg.majorsOf(name);
-  if (!majors.empty()) {
-    std::string have;
-    for (int mj : majors) have += (have.empty() ? "@" : ", @") + std::to_string(mj);
-    return fail(ManifestStatus::UnknownMajor,
-                label + ": unknown major '" + full + "' (registered: " + have + ")");
-  }
-  std::string known;
-  for (const auto* u : reg.inCategory(sec.category))
-    known += (known.empty() ? "" : ", ") + u->key();
-  return fail(sec.unknownStatus, label + ": unknown instruction '" + full +
-                                     "' (known " + toString(sec.category) + ": " +
-                                     (known.empty() ? "none" : known) + ")");
-}
-
-ManifestResult applyNode(const InstructionRegistry& reg, const SectionDef& sec,
-                         const rapidjson::Value& node, const std::string& label,
-                         ManifestModel& model) {
-  // Duplicate keys first, so a repeated `type` cannot pick its unit silently.
-  if (auto r = checkNoDuplicateKeys(node, label); !r.ok()) return r;
-  const InstructionDef* def = nullptr;
-  if (auto r = resolve(reg, sec, node, label, def); !r.ok()) return r;
-  const std::string where = label + " (" + def->key() + ")";
-  if (auto r = checkParams(node, def->params, where); !r.ok()) return r;
-  return def->apply(InstructionNode{node, where, *def}, model);
-}
-
-ManifestResult applySection(const InstructionRegistry& reg, const SectionDef& sec,
-                            const rapidjson::Value& doc, ManifestModel& model) {
-  auto top = doc.FindMember(sec.key.c_str());
-  if (top == doc.MemberEnd()) {
-    if (sec.required) {
-      return fail(ManifestStatus::MissingSection,
-                  "manifest: missing '" + sec.path() + "'");
-    }
-    return {};
-  }
-
-  const rapidjson::Value* value = &top->value;
-  if (!sec.wrapperKey.empty()) {
-    if (!value->IsObject()) {
-      return fail(ManifestStatus::MissingSection,
-                  "manifest: '" + sec.key + "' must be an object");
-    }
-    if (auto r = checkNoDuplicateKeys(*value, "manifest", sec.key + ".");
-        !r.ok())
-      return r;
-    for (auto it = value->MemberBegin(); it != value->MemberEnd(); ++it) {
-      if (sec.wrapperKey != it->name.GetString()) {
-        return fail(ManifestStatus::UnknownParam,
-                    "manifest: unknown key '" + sec.key + "." +
-                        it->name.GetString() + "'");
-      }
-    }
-    auto inner = value->FindMember(sec.wrapperKey.c_str());
-    if (inner == value->MemberEnd()) {
-      return fail(ManifestStatus::MissingSection,
-                  "manifest: missing '" + sec.path() + "'");
-    }
-    value = &inner->value;
-  }
-
-  if (sec.shape == SectionShape::Single) {
-    if (!value->IsObject()) {
-      return fail(ManifestStatus::MissingSection,
-                  "manifest: '" + sec.path() + "' must be an object");
-    }
-    return applyNode(reg, sec, *value, sec.path(), model);
-  }
-
-  if (!value->IsArray()) {
-    return fail(ManifestStatus::MissingSection,
-                "manifest: '" + sec.path() + "' must be an array");
-  }
-  if (sec.nonEmpty && value->Empty()) {
-    return fail(ManifestStatus::MissingSection, sec.path() + ": empty");
-  }
-  std::unordered_set<std::string> ids;
-  rapidjson::SizeType i = 0;
-  for (const auto& node : value->GetArray()) {
-    std::string label = sec.path() + "[" + std::to_string(i++) + "]";
-    if (!node.IsObject()) {
-      return fail(ManifestStatus::MissingSection, label + ": not an object");
-    }
-    auto idIt = node.FindMember("id");
-    if (idIt != node.MemberEnd() && idIt->value.IsString()) {
-      const std::string id = idIt->value.GetString();
-      if (!ids.insert(id).second) {
-        return fail(ManifestStatus::DuplicateId,
-                    sec.path() + ": duplicate id '" + id + "'");
-      }
-      label = sec.prefix + " '" + id + "'";
-    }
-    if (auto r = applyNode(reg, sec, node, label, model); !r.ok()) return r;
-  }
-  return {};
 }
 
 }  // namespace
@@ -221,46 +70,42 @@ ManifestResult Manifest::load(const std::string& jsonText,
   if (d.HasParseError() || !d.IsObject()) {
     return fail(ManifestStatus::BadJson, "manifest: invalid JSON object");
   }
-
-  // Top-level keys: `id`, `version`, and the registered sections. Anything else
-  // is an error naming the key (v0 never looked at unrecognised keys).
-  if (auto r = checkNoDuplicateKeys(d, "manifest"); !r.ok()) return r;
-  for (auto it = d.MemberBegin(); it != d.MemberEnd(); ++it) {
-    const std::string k = it->name.GetString();
-    if (k == "id" || k == "version") {
-      if (!it->value.IsString()) {
-        return fail(ManifestStatus::BadParam,
-                    "manifest: '" + k + "' must be a string");
-      }
-      continue;
-    }
-    if (!registry.section(k)) {
-      std::string known = "id, version";
-      for (const auto* s : registry.sections()) known += ", " + s->key;
-      return fail(ManifestStatus::UnknownTopLevelKey,
-                  "manifest: unknown top-level key '" + k + "' (known: " + known +
-                      ")");
-    }
-  }
-  auto ver = d.FindMember("version");
-  if (ver != d.MemberEnd() && kLanguageVersion != std::string(ver->value.GetString())) {
-    return fail(ManifestStatus::UnknownVersion,
-                std::string("manifest: unknown version '") + ver->value.GetString() +
-                    "' (this engine reads '" + kLanguageVersion + "')");
-  }
-  auto idIt = d.FindMember("id");
-  if (idIt != d.MemberEnd()) model_.manifestId = idIt->value.GetString();
-
-  for (const SectionDef* sec : registry.sections()) {
-    if (auto r = applySection(registry, *sec, d, model_); !r.ok()) return r;
-  }
-  return ManifestResult{};
+  // ENC-1709: the same walk ManifestValidator runs (Instruction.hpp).
+  return dispatchManifest(d, registry, model_);
 }
 
 // ===========================================================================
 // build() — re-fold auto-domains + run the encode pass per mark (§6.1 #3 gate)
 // ===========================================================================
 ManifestResult Manifest::build(const BufferByteSource& src, Id firstId) {
+  // 0) ENC-1709: transforms load (they are registered units, so the data-free
+  //    check and load agree), but build() does not run them — a transform output
+  //    has no bytes. Drawing from one, or auto-domaining over one, would render
+  //    an empty or stale frame with nothing rejected, so refuse it by name
+  //    instead (LIMITATIONS.md DC-L-1709).
+  for (const auto& md : model_.marks) {
+    const auto* s = model_.source(md.from);
+    if (s && !s->producer.empty()) {
+      return ManifestResult{
+          ManifestStatus::TransformNotExecuted,
+          "mark '" + md.id + "' draws from transform '" + s->producer +
+              "', and Manifest::build does not execute transforms",
+          md.id, "marks['" + md.id + "'].from"};
+    }
+  }
+  for (const auto& sd : model_.scales) {
+    if (!sd.autodomain) continue;
+    for (const auto& s : model_.sources) {
+      if (s.tableId == sd.domainTable && !s.producer.empty()) {
+        return ManifestResult{
+            ManifestStatus::TransformNotExecuted,
+            "scale '" + sd.id + "' auto-domains over transform '" + s.producer +
+                "', and Manifest::build does not execute transforms",
+            sd.id, "scales['" + sd.id + "'].domainFrom.data"};
+      }
+    }
+  }
+
   // 1) Re-fold every auto-domained scale over its live column(s) (O(Δ)). The
   //    scale's unit supplied the refold; build() knows no scale class.
   for (auto& sd : model_.scales) {

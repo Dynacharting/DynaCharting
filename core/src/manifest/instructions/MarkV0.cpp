@@ -210,7 +210,7 @@ ManifestResult applyV0Mark(const InstructionNode& node, ManifestModel& m,
     // §6.1 #1: field must resolve to a column of the mark's source.
     auto cit = src->columnByName.find(cd.field);
     if (cit == src->columnByName.end()) {
-      return {ManifestStatus::DanglingRef,
+      return {ManifestStatus::UnknownColumn,
               node.where + " channel '" + key + "': field '" + cd.field +
                   "' is not a column of source '" + decl.from + "'"};
     }
