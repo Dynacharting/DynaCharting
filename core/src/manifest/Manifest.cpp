@@ -705,7 +705,7 @@ ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& sto
 // ===========================================================================
 // rowsChanged() — ENC-1717: a non-append change to one table (SPEC D10)
 // ===========================================================================
-void Manifest::rowsChanged(Id tableId, std::size_t fromRow, bool shrank) {
+void Manifest::rowsChanged(Id tableId, std::size_t fromRow, bool shrank, bool liveAppend) {
   // The marks: keep the packed prefix [0, fromRow), so update() re-encodes only
   // the rows that moved. A shrink leaves store bytes past the new end that a
   // tail write would not overwrite, so that mark repacks.
@@ -727,7 +727,7 @@ void Manifest::rowsChanged(Id tableId, std::size_t fromRow, bool shrank) {
   fitRescan_ = true;
   extentRows_.clear();
   view_.hasExtent = false;
-  rowsNotAppend_ = true;
+  if (!liveAppend) rowsNotAppend_ = true;
 }
 
 // ===========================================================================

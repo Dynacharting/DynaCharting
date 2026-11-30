@@ -221,11 +221,13 @@ class ManifestSceneBinding {
   // that moved are re-encoded (Manifest::rowsChanged). The result's draw items
   // and store bytes equal ingesting the same rows in x order.
   //
+  // A stream source's rows are ALWAYS sorted by x: a live append that is not
+  // a tail write (behind the held tail — e.g. after a region past the head — or
+  // out of order within itself) is merged by x too, after held rows of equal x.
+  //
   // Refused, with nothing changed: no manifest; an unregistered stream or one
   // no loaded source uses; a non-finite or empty span; a payload that is not
-  // whole records; a non-finite value; a record whose x is outside [x0, x1);
-  // a bound source whose held rows are not sorted by x (a live append arrived
-  // out of order — the insertion point would be a guess).
+  // whole records; a non-finite value; a record whose x is outside [x0, x1).
   RegionResult ingestRegion(const std::string& stream, double x0, double x1,
                             const std::uint8_t* records, std::size_t len);
 
@@ -342,7 +344,6 @@ class ManifestSceneBinding {
   struct Rows {
     std::size_t count{0};
     // ENC-1717 — discovered space, for a source with an x lane (a stream).
-    bool sorted{true};   // every held row is in non-decreasing x order
     std::vector<XInterval> extents;  // ascending, disjoint, non-touching
     bool hasLiveEnd{false};
     double liveEnd{0.0};  // exclusive end of the live data seen (never evicted)
@@ -353,8 +354,10 @@ class ManifestSceneBinding {
   Id xColumnOf(const ManifestModel::Source& src) const;
   static void addExtent(std::vector<XInterval>& ext, XInterval iv);
   // Record a live append of `n` rows whose x values are `xs` (after it is in).
-  void noteLiveAppend(Rows& rows, const float* xs, std::size_t n, bool hadRows,
-                      float lastHeldX);
+  void noteLiveAppend(Rows& rows, const float* xs, std::size_t n);
+  // An append that is not a tail write (rows behind the held tail, or out of
+  // order among themselves): merged by x through replaceRows.
+  ManifestResult mergeAppend(std::vector<StagedRows>& staged);
   // Replace whole columns of the given sources, tell the manifest which rows
   // moved, and rebuild; roll every column back and repair the view on failure.
   struct Replacement {
@@ -363,7 +366,9 @@ class ManifestSceneBinding {
     std::size_t rows{0};
     std::size_t fromRow{0};  // first row that differs from what is held
   };
-  ManifestResult replaceRows(std::vector<Replacement>& repl);
+  // `liveAppend`: the new rows are a live append (merged by x), so follow.live@1
+  // may resume on them; a region or an eviction is not.
+  ManifestResult replaceRows(std::vector<Replacement>& repl, bool liveAppend = false);
   // Re-load the manifest and repack from the (restored) columns after a failed
   // rebuild, keeping the user's view (shared with appendRows).
   void recoverView(const ViewInputState& viewBefore);
