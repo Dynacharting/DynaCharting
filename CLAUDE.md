@@ -65,17 +65,17 @@ ctest --test-dir build -R dc_d1_1_smoke              # run a single test by name
 The **default** build (no `-DDC_FETCH_DAWN`) builds `dc` + the pure-logic tests only — no renderer, fast, and needs no graphics API. To get the renderer + render/golden tests, opt into Dawn (see below).
 
 > **A green default `ctest` proves nothing about the renderer (LIMITATIONS.md DC-L01).** The
-> default configure registers **200** of the repo's **252** tests; the other **52** — every
+> default configure registers **203** of the repo's **255** tests; the other **52** — every
 > Dawn render and golden-parity test, the tier-0 check below, and every test that knows which
 > way up the renderer draws (ENC-1432) — plus `dc_gpu`, `dc_json_host` and the four headless
 > servers are excluded at *configure* time, so nothing
 > reports them as missing. "200/200 passed" is compatible with the renderer being completely
 > broken. Verify with
-> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (200) against
-> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (252). The pair moves as tests are added
+> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (203) against
+> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (255). The pair moves as tests are added
 > (188/231 before ENC-984, 189/232 before ENC-995, 190/233 before ENC-1249, 190/236 before
 > ENC-1257, 191/238 before ENC-1251 and before ENC-1253, 193/240 measured at `f907f93` under
-> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709); the **gap** is the number that
+> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692); the **gap** is the number that
 > matters — it sat at **47** from ENC-1257 through ENC-1265, and **ENC-1432 moved it to 52** by
 > adding `dc_parity_origin` plus four Dawn-only negative controls. It is still exactly the
 > `DC_HAS_DAWN` block, every time: read the *difference*, not the left-hand number.
@@ -91,6 +91,15 @@ The **default** build (no `-DDC_FETCH_DAWN`) builds `dc` + the pure-logic tests 
 > auto-merged the two versions into a duplicated, orphaned copy of this blockquote with no
 > conflict and no marker. ENC-1277 folded them back together — it is the same silent
 > auto-merge that put two `DC-L14` headings in `LIMITATIONS.md`, one file over.)*
+
+**The manifest instruction catalogue is generated — never edit `docs/manifest/catalogue.{json,md}`
+by hand (ENC-1692, manifest-view-plan SPEC D8).** Both files are emitted from the instruction
+registry (`core/include/dc/manifest/Catalogue.hpp`). Changing any unit's doc, params schema,
+references or example — or adding a unit — means running `bash scripts/gen-manifest-catalogue.sh`
+and committing the result; `ctest -R dc_enc1692_catalogue` fails otherwise, printing the first
+differing line. The JSON carries a `fingerprint` that moves with any vocabulary change: it is what
+a consumer (forum, ENC-1703) records as the catalogue version a manifest was authored against.
+The AI grammar card (`ContextKit`) takes its instruction list from the same generator.
 
 CMake options: `DC_BUILD_TESTS` (default ON), `DC_WARNINGS_AS_ERRORS` (default OFF), `DC_FETCH_DAWN` (default OFF — see below).
 

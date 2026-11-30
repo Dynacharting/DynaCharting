@@ -158,6 +158,11 @@ gap UNCHANGED at **52**; default `ctest` 199/199 green. The `DC_HAS_DAWN` block 
 default-build test (`dc_enc1709_validator_parity`), taking the pair to **200/252** with the
 gap UNCHANGED at **52**; default `ctest` 200/200 green. The `DC_HAS_DAWN` block moved to
 `2021-2671` and still holds exactly 52 `add_test(`. No Dawn build was made.
+**Restamped** on the ENC-1692 branch (base `b877ca5`), 2026-11-30 — ENC-1692 added three
+default-build tests (`dc_enc1692_catalogue` and its two negative controls
+`dc_enc1692_negctl_mutate_{doc,schema}`), taking the pair to **203/255** with the gap UNCHANGED
+at **52**; default `ctest` 203/203 green. The `DC_HAS_DAWN` block moved to `2049-2699` and still
+holds exactly 52 `add_test(`. No Dawn build was made.
 
 ---
 
