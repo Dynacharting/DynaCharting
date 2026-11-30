@@ -231,12 +231,14 @@ ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& sto
     // store id is not ours to clear until we have put something in it (a host
     // may hold a control-path buffer there — ManifestSceneBinding refuses that
     // only for a mark about to be wired).
-    if (!incremental && (hadPacked || !res.bytes.empty())) {
+    const bool ownsStore = incremental || hadPacked || !res.bytes.empty();
+    if (!incremental && ownsStore) {
       store.setCpuData(vbId, res.bytes.empty() ? nullptr : res.bytes.data(),
                        static_cast<std::uint32_t>(res.bytes.size()));
     }
     res.drawItem.pipeline = md.pipeline;
-    packed_[md.id] = PackState{vbId, rows, std::move(key)};
+    // Only a mark whose bytes are in the store can append onto them next time.
+    if (ownsStore) packed_[md.id] = PackState{vbId, rows, std::move(key)};
 
     CompiledMark cm;
     cm.id = md.id;
