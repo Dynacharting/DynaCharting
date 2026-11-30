@@ -2,6 +2,8 @@
 // is never read.
 #include "FitV1.hpp"
 
+#include <cmath>
+
 namespace dc {
 namespace detail {
 
@@ -30,10 +32,10 @@ void registerFitFixedV1(InstructionRegistry& r) {
   d.apply = [](const InstructionNode& n, ManifestModel& m) -> ManifestResult {
     const double lo = n.json["min"].GetDouble();
     const double hi = n.json["max"].GetDouble();
-    if (!(lo < hi)) {
+    if (!(lo < hi) || !std::isfinite(hi - lo)) {
       return {ManifestStatus::BadParam,
-              n.where + ": 'min' must be less than 'max' (got " +
-                  std::to_string(lo) + " >= " + std::to_string(hi) + ")"};
+              n.where + ": 'min' must be less than 'max', with a finite span (got " +
+                  std::to_string(lo) + ", " + std::to_string(hi) + ")"};
     }
     return applyFitPolicy(
         n, m, [lo, hi](const ManifestModel::FitInput&, double& l, double& h) {

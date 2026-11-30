@@ -223,9 +223,19 @@ ManifestResult ManifestSceneBinding::applyLayout(const Manifest& m) {
 
 ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   const bool sameSize = widthPx == surfaceW_ && heightPx == surfaceH_;
+  // ENC-1697: a control-path delete of a fit transform leaves its marks with a
+  // dangling transformId (drawn as identity = the reference domain, not the
+  // fit). The host calls this every render, so repair it here too.
+  const bool fitsHealthy = std::all_of(
+      transforms_.begin(), transforms_.end(),
+      [&](const auto& p) { return scene_.hasTransform(p.second); });
   if (!hasLayout()) {
     surfaceW_ = widthPx;
     surfaceH_ = heightPx;
+    if (!fitsHealthy && manifest_) {
+      if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
+      return applyFitTransforms();
+    }
     return {};
   }
   // The control path may have deleted the reserved pane (taking the marks' draw
@@ -233,7 +243,7 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
   // the plot-box scissor). The host calls this every render, so repair it here
   // rather than waiting for the next ingest.
   const bool healthy = scene_.getPane(paneId()) && scene_.getTransform(transformId());
-  if (sameSize && healthy) return {};
+  if (sameSize && healthy && fitsHealthy) return {};
   // Refused BEFORE the size is recorded, so the next call retries the change.
   if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
   surfaceW_ = widthPx;
@@ -269,6 +279,24 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   if (!r.ok()) return r;
   r = checkReadableColumns(*next);
   if (!r.ok()) return r;
+
+  // ENC-1697: each fit's reserved transform id must be free (or already ours).
+  // Probe it by creating it — a control-path object of ANY kind there fails the
+  // create — so a squatter is refused here, by name, rather than adopted (and
+  // later deleted by clear()) or failing every ingest.
+  for (std::size_t i = 0; i < next->fits().size(); ++i) {
+    const Id tid = idBase_ + kTransformOffset + static_cast<Id>(i);
+    const bool ours = std::any_of(transforms_.begin(), transforms_.end(),
+                                  [&](const auto& p) { return p.second == tid; });
+    if (ours) continue;
+    std::string err;
+    if (!command(R"({"cmd":"createTransform","id":)" + std::to_string(tid) + "}", &err)) {
+      return fail(ManifestStatus::DuplicateId,
+                  "loadManifest: the fit transform id reserved for scale '" +
+                      next->fits()[i].scaleId + "' is taken: " + err);
+    }
+    command(R"({"cmd":"delete","id":)" + std::to_string(tid) + "}", nullptr);
+  }
 
   r = ensurePaneLayer();
   if (r.ok() && next->model().layout.declared) r = ensureTransform();  // ENC-1711

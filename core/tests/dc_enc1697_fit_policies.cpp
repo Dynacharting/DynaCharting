@@ -374,6 +374,59 @@ int main() {
     check(!scene.hasTransform(tid), "G: clear() deletes the fit transform");
   }
 
+  // ===== I. review fixes =====================================================
+  {
+    // A control-path object squatting on a fit's reserved transform id is
+    // refused at load, by name — of any kind — and is never adopted or deleted.
+    for (const char* squat : {"createTransform", "createBuffer"}) {
+      dc::Scene scene;
+      dc::ResourceRegistry reg;
+      dc::CommandProcessor cp{scene, reg};
+      dc::CpuBufferStore store;
+      dc::ManifestSceneBinding mb{cp, scene, store};
+      const dc::Id tid = dc::ManifestSceneBinding::kIdBase +
+                         dc::ManifestSceneBinding::kTransformOffset;
+      std::string cmd = std::string(R"({"cmd":")") + squat + R"(","id":)" +
+                        std::to_string(tid) +
+                        (std::string(squat) == "createBuffer" ? R"(,"byteLength":4})" : "}");
+      check(cp.applyJsonText(cmd).ok, std::string("I: control path took the fit id (") + squat + ")");
+      auto r = mb.load(pointManifest(kXAuto, R"({"type":"lifetime","scale":"sy"})"));
+      check(!r.ok() && has(r.message, "fit transform id") && has(r.message, "'sy'"),
+            std::string("I: load refuses a fit-id squatter (") + squat + ") [" + r.message + "]");
+      mb.clear();
+      if (std::string(squat) == "createTransform")
+        check(scene.hasTransform(tid), "I: ...and clear() leaves the squatter's transform alone");
+    }
+    // fixed bounds whose span overflows f64 are refused at load.
+    refusedByBoth(pointManifest(kXAuto, R"({"type":"fixed","scale":"sy","min":-1e308,"max":1e308})"),
+                  dc::ManifestStatus::BadParam, {"finite span"},
+                  "I: fit.fixed@1 with an overflowing span is refused");
+    // A control-path delete of a fit transform is repaired by the next render's
+    // setSurfaceSize (no dangling transformId left).
+    dc::Scene scene;
+    dc::ResourceRegistry reg;
+    dc::CommandProcessor cp{scene, reg};
+    dc::CpuBufferStore store;
+    dc::ManifestSceneBinding mb{cp, scene, store};
+    mb.load(pointManifest(kXAuto, R"({"type":"lifetime","scale":"sy"})"));
+    std::vector<double> xs(kX.begin(), kX.end()), ys(kY.begin(), kY.end());
+    mb.ingestColumns("d", {{"x", xs}, {"y", ys}});
+    const dc::Id tid = mb.fitTransformId("sy");
+    cp.applyJsonText(R"({"cmd":"delete","id":)" + std::to_string(tid) + "}");
+    check(!scene.hasTransform(tid), "I: the control path deleted the fit transform");
+    check(mb.setSurfaceSize(800, 600).ok() && scene.hasTransform(tid) &&
+              scene.getDrawItem(mb.drawItemIds()[0])->transformId == tid,
+          "I: the next setSurfaceSize recreates and reattaches it");
+  }
+  {
+    // A NaN x is never inside the window (Manifest with an external byte source).
+    Loaded L(pointManifest(kXAuto, R"({"type":"visibleX","scale":"sy"})"));
+    L.feed({1, 2, std::nanf("")}, {10, 11, 9999});
+    L.m.setVisibleXWindow(0, 3);
+    check(L.m.build(L.src).ok() && near(L.m.fit("sy")->hi, 11),
+          "I: visibleX skips a row whose x is NaN");
+  }
+
   // ===== H. composed with the layout box (ENC-1711): L after F, never F alone ==
   {
     dc::Scene scene;
