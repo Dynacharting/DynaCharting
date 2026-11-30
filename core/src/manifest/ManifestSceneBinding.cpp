@@ -282,6 +282,15 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   if (!r.ok()) return r;
   r = checkReadableColumns(*next);
   if (!r.ok()) return r;
+  // ENC-1695: a schema registered before the manifest must carry every field
+  // the manifest's stream sources use.
+  for (const auto& [bid, schema] : schemas_) {
+    r = checkStreamBinding(*next, schema);
+    if (!r.ok()) {
+      r.message = "loadManifest: " + r.message;
+      return r;
+    }
+  }
 
   // ENC-1697: each fit's reserved transform id must be free (or already ours).
   // Probe it by creating it — a control-path object of ANY kind there fails the
@@ -435,20 +444,34 @@ ManifestResult ManifestSceneBinding::ingestColumns(
     staged.emplace_back(col.bufferId, std::move(bytes));
   }
 
-  // 4) Append, rebuild, and on a (structural, so unexpected) build failure roll
-  //    the bytes back off so the view stays what it was.
+  std::vector<StagedRows> all(1);
+  all[0].sourceId = sourceId;
+  all[0].rows = n;
+  all[0].columns = std::move(staged);
+  return appendRows(all);
+}
+
+// 4) Append every staged source, rebuild ONCE, and on a (structural, so
+//    unexpected) build failure roll every source's bytes back off so the view
+//    stays what it was. Shared by ingestColumns and ingestFrame (ENC-1695).
+ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged) {
   std::vector<std::pair<Id, std::size_t>> before;
-  for (auto& [id, bytes] : staged) {
-    auto& dst = columns_[id];
-    before.emplace_back(id, dst.size());
-    dst.insert(dst.end(), bytes.begin(), bytes.end());
+  for (auto& s : staged) {
+    for (auto& [id, bytes] : s.columns) {
+      auto& dst = columns_[id];
+      before.emplace_back(id, dst.size());
+      dst.insert(dst.end(), bytes.begin(), bytes.end());
+    }
+    rows_[s.sourceId].count += s.rows;
   }
-  rows_[sourceId].count += n;
 
   ManifestResult r = rebuild();
   if (!r.ok()) {
-    for (auto& [id, size] : before) columns_[id].resize(size);
-    rows_[sourceId].count -= n;
+    // Reverse order: a column staged twice (two frames for one source are
+    // merged before staging, so this is defensive) unwinds to its first size.
+    for (auto it = before.rbegin(); it != before.rend(); ++it)
+      columns_[it->first].resize(it->second);
+    for (auto& s : staged) rows_[s.sourceId].count -= s.rows;
     // ENC-1710: refused by reconcile() before any scale folded or any byte was
     // written — the view is still the previous one, so leave it be (a re-load
     // and rebuild would meet the same refusal and unwire everything).
