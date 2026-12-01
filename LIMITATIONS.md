@@ -1897,7 +1897,7 @@ The wasm grew 5,855,478 → 6,062,962 B (+207,484). It has four limits:
 **Re-check.**
 ```bash
 cmake --build build --target dc_enc1695_source_stream && ./build/core/dc_enc1695_source_stream | tail -1   # ALL PASS
-grep -n "baseMs + x \* periodMs" core/src/manifest/ManifestSceneBinding.cpp      # (1) struck: the basis is applied (ENC-1748)
+grep -n "sch->baseMs" core/src/manifest/ManifestSceneBinding.cpp                  # (1) struck: the code applying the basis (ENC-1748)
 grep -n "updateRange" core/src/manifest/ManifestSceneBinding.cpp                  # (2): the refusal
 ```
 
@@ -2618,7 +2618,11 @@ takes a later record whose watermark is higher. Rows are one per tuple, sorted b
    as live data is — not "authoritative" for what it carries, as the `[x][fields]` region is.
 4. **A call carrying both layouts commits in two steps:** the `[x][fields]` sources, then the keyed
    ones. Every record is validated before either, so only a structural rebuild failure can split
-   them, and that rolls back the keyed sources alone.
+   them, and that rolls back the keyed sources alone: the call then returns that failure, while
+   its `ingestedRecords`, drop counters and discover step account for the `[x][fields]` part that
+   did commit. (The independent review found the keyed half reading freed sources when the
+   `[x][fields]` half re-loaded the manifest; keyed sources are now re-resolved by id —
+   `dc_enc1784_keyed_merge` F1, which is an ASan use-after-free on the pre-fix code.)
 5. **A rewrite that changes bytes repacks from row 0** (O(N)), on a fresh load of the manifest so
    every running fold forgets the superseded value — the same price as DC-L-1721, for the same
    reason. A rewrite that changes nothing, and new keys all after the held ones on a live frame,
@@ -2628,12 +2632,22 @@ takes a later record whose watermark is higher. Rows are one per tuple, sorted b
    fit/domain configurations differ without follow, 4 of 4 with it), so the keyed tests compare
    bytes under `fit.fixed@1` and a non-live stream, as ENC-1717's do.
 6. **A schema that redeclares a stream's keys while a source holds rows of it is refused**: held
-   tuples and step counts mean the old keys. Re-load the manifest to start the source over. An
-   identical re-registration is a no-op, as before.
+   tuples and step counts mean the old keys. The check compares with the keys recorded when the
+   rows were merged, so displacing the schema first (another schema on its buffer id or name)
+   does not get round it (review finding, `dc_enc1784_keyed_merge` F2). Re-load the manifest to
+   start the source over. An identical re-registration is a no-op, as before.
+7. **Rows are sorted by the schema's whole key tuple, in schema key order** — not by the keys a
+   source lists, nor in its order. A source that lists a subset of the keys, or lists them in
+   another order, holds a key column that need not be monotonic, and two rows can show the same
+   values in every listed column (they differ in an unlisted key).
+8. **A COMPACT FLOAT64 key is one key per decoded value, not per step count.** The tuple is the
+   decoded `base + n * step`; if the declared step is so small against the base that two counts
+   round to one value, they merge as one key and the column shows the winning record's count. A
+   producer declaring such a grid has declared keys that cannot be told apart.
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1784_keyed_merge --output-on-failure      # P, A–E: acceptance, live/region, 24 shuffles, columns, binding
+ctest --test-dir build -R dc_enc1784_keyed_merge --output-on-failure      # P, A–F: acceptance, live/region, 24 shuffles, columns, binding, review findings
 grep -n 'inWm\[i\] > ' core/src/manifest/KeyedRecords.cpp                  # the rule: strictly higher only (2 sites)
 node packages/dc-wasm/scripts/validate-node.mjs | grep 'ENC-1784' -A12     # the merge on the shipped module
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh dc::planKeyedMerge   # PRESENT
