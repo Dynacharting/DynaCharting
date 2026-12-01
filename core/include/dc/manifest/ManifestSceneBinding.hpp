@@ -340,8 +340,9 @@ class ManifestSceneBinding {
   // Every other key is left out, which asks for all of it (SPEC D-s (i)): a
   // time x price view asks for a time range with the full price range. Steps
   // are clamped to |n| <= 2^24, the steps a key column can hold exactly
-  // (keyColumnValue): space outside that could never be held, so it is never
-  // asked for.
+  // (keyColumnValue), and to those whose value base + n * step is a real point
+  // of the key (no int64 wrap, no infinite float64): space outside that could
+  // never be held or named by a range, so it is never asked for.
   struct RegionRequest {
     std::uint64_t id{0};  // increasing per binding, never reused
     std::string source;   // the manifest source id
