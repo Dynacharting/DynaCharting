@@ -147,6 +147,14 @@ std::size_t litCount(const Frame& f) {
   return n;
 }
 
+std::string litStr(const Frame& f) {
+  std::string s;
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x)
+      if (litAt(f, x, y)) s += "(" + std::to_string(x) + "," + std::to_string(y) + ")";
+  return s;
+}
+
 std::string rowsStr(const std::vector<int>& r) {
   std::string s = "[";
   for (std::size_t i = 0; i < r.size(); ++i) s += (i ? "," : "") + std::to_string(r[i]);
@@ -189,7 +197,8 @@ int main() {
   check(!f1.empty(), "frame 1 read back");
   const int mid0 = W / 2 - 2, mid1 = W / 2 + 1;
   const auto rows1 = litRows(f1, mid0, mid1);
-  std::printf("  frame 1: lit=%zu middle-column rows=%s\n", litCount(f1), rowsStr(rows1).c_str());
+  std::printf("  frame 1: lit=%zu middle-column rows=%s %s\n", litCount(f1),
+              rowsStr(rows1).c_str(), litStr(f1).c_str());
   check(rows1.size() == 1, "frame 1: exactly one point in the middle column");
 
   // Rewrite the middle key in place: a higher watermark wins (ENC-1784).
@@ -208,7 +217,8 @@ int main() {
 
   const auto rows2 = litRows(f2, mid0, mid1);
   const auto rowsC = litRows(fc, mid0, mid1);
-  std::printf("  redraw : lit=%zu middle-column rows=%s\n", litCount(f2), rowsStr(rows2).c_str());
+  std::printf("  redraw : lit=%zu middle-column rows=%s %s\n", litCount(f2),
+              rowsStr(rows2).c_str(), litStr(f2).c_str());
   std::printf("  cold   : lit=%zu middle-column rows=%s\n", litCount(fc), rowsStr(rowsC).c_str());
 
   // C. The check can fail: the cold draw of the new data is not frame 1.
