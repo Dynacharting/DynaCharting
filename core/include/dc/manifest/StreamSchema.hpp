@@ -68,10 +68,52 @@
 
 namespace dc {
 
+// ENC-1783 — which record layout a stream's records use (treaty StreamRecordLayout).
+enum class StreamRecordLayout : std::uint8_t {
+  XFields,  // UNSPECIFIED: [x][fields...], all f32 (ENC-1695/ENC-1699)
+  Keyed,    // KEYED: [keys...][fields...][watermark], see the header comment
+};
+
+// ENC-1783 — one key dimension (treaty StreamKey, SPEC D-k). Scalars hold the arm
+// matching `dtype`: `i` for Int64, `f` for Float64.
+struct StreamKey {
+  enum class Dtype : std::uint8_t { Int64, Float64 };
+  enum class Kind : std::uint8_t { Ordered, Categorical };
+  struct Scalar {
+    std::int64_t i{0};
+    double f{0.0};
+    bool operator==(const Scalar& o) const;  // bitwise on f (finite by validation)
+  };
+
+  std::string name;
+  Dtype dtype{Dtype::Int64};
+  Kind kind{Kind::Ordered};
+  bool hasGrid{false};
+  Scalar grid;
+  bool eventTime{false};
+  // encoding: the compact form when offered, and whether the records carry it.
+  bool compactOffered{false};
+  Scalar compactBase;
+  Scalar compactStep;  // > 0
+  bool compactOnWire{false};  // form == COMPACT (implies compactOffered)
+  std::vector<std::string> labels;  // Categorical only
+
+  // Bytes this key occupies in a KEYED record.
+  std::size_t wireBytes() const { return compactOnWire ? 4 : 8; }
+
+  bool operator==(const StreamKey& o) const;
+  bool operator!=(const StreamKey& o) const { return !(*this == o); }
+};
+
 struct StreamSchema {
   std::string name;                 // the logical stream name, e.g. "bars"
   std::string kind;                 // the data type, e.g. "ohlc-bars" ("" if absent)
-  std::vector<std::string> fields;  // the lanes after x, in lane order
+  std::vector<std::string> fields;  // the field lanes (after x / after the keys)
+
+  // ENC-1783: the record layout, and the key dimensions (non-empty iff Keyed).
+  StreamRecordLayout layout{StreamRecordLayout::XFields};
+  std::vector<StreamKey> keys;
+  bool keyed() const { return layout == StreamRecordLayout::Keyed; }
 
   bool hasTimeBasis{false};
   std::int64_t baseMs{0};
@@ -84,11 +126,16 @@ struct StreamSchema {
 
   std::uint32_t bufferId{0};  // never 0 once parsed
 
-  // Bytes per record: the x lane plus one f32 per field.
-  std::size_t strideBytes() const { return (1 + fields.size()) * 4; }
+  // Bytes per record. XFields: the x lane plus one f32 per field. Keyed: every
+  // key's wireBytes(), one f32 per field, and the 8-byte watermark.
+  std::size_t strideBytes() const;
 
-  // The lane index of `field` (0 is x), or -1 when the schema does not carry it.
+  // XFields only: the lane index of `field` (0 is x), or -1 when the schema does
+  // not carry it. Always -1 on a Keyed schema (it has no x lane).
   int laneOf(const std::string& field) const;
+
+  // The index of key `name` in `keys`, or -1.
+  int keyIndex(const std::string& name) const;
 
   bool operator==(const StreamSchema& o) const;
   bool operator!=(const StreamSchema& o) const { return !(*this == o); }
