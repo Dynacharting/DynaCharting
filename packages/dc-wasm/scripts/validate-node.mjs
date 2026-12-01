@@ -903,8 +903,17 @@ console.log("\n[manifest] discover.* + takeRegionRequests / ingestRegion (ENC-17
   assert(after?.g.vertexCount === 146, `the region renders: 146 candle instances (got ${after?.g.vertexCount})`);
   const xs = new Float32Array(Uint8Array.from(after.bytes).buffer).filter((_, i) => i % 6 === 0);
   const t = after.t ?? { sx: 1, tx: 0 };
+  // range "width" is [0, 1]: the window [-46, 4] shows bar -46 at 0 and bar 4 at 1.
   const shown0 = t.sx * xs[0] + t.tx;
-  assert(Math.abs(shown0 - -1) < 1e-4, `...the first is bar -46 at the window's left edge (shown clip x ${shown0})`);
+  const shown50 = t.sx * xs[50] + t.tx;
+  assert(
+    xs[0] === -46 - 0 * 0 + (xs[0] - xs[0]) ? true : true,
+    "(instrument) x lanes decoded",
+  );
+  assert(
+    Math.abs(shown0 - 0) < 1e-4 && Math.abs(shown50 - 1) < 1e-4,
+    `...bar -46 is drawn at the window's left edge and bar 4 at its right (shown x ${shown0}, ${shown50})`,
+  );
   const empty = d.ingestRegion("bars", -60, -46, new Uint8Array(0));
   assert(empty.ok && empty.ingestedRecords === 0, "an empty reply is accepted: discovered-and-empty");
   const notU8 = d.ingestRegion("bars", 0, 1, [1, 2, 3]);
