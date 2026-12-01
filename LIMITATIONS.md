@@ -2749,7 +2749,7 @@ rows of its per-key merged state (DC-L-1784, the higher watermark wins) whose `k
 source's columns (what the marks encode, `rowCount`, `columnSource`) hold the shown frame only.
 Live records and region replies merge exactly as before (one region form, no fill-path change); a
 record for the shown frame redraws it, one for another frame is drawn when that frame is shown.
-What it does **not** do, each measured by `dc_enc1795_play_frames` (A–C) and validate-node:
+What it does **not** do, each measured by `dc_enc1795_play_frames` (A–D) and validate-node:
 
 1. **The engine has no clock (D-f).** It never advances a frame on time. Until the host moves it
    — and after `{"op":"live"}` — the view follows the newest frame held, so a live stream "plays"
