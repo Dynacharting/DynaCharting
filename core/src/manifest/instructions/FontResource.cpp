@@ -82,8 +82,11 @@ void registerFontResourceV1(InstructionRegistry& r) {
       "`src` to font bytes and loads them through the engine's own text system "
       "(stb_truetype glyph atlas, SDF text). Until the font arrives, axes draw "
       "their spines and ticks and guideWarnings() says the text is waiting on "
-      "this font. One font per manifest; it replaces whatever font the host's "
-      "atlas held.";
+      "this font. One font per manifest, in the host's one glyph atlas: a single "
+      "TTF/OTF face (not a collection), and glyphs the atlas already rasterised "
+      "from an earlier, different font are not redrawn (LIMITATIONS.md "
+      "DC-L-1796). Serve fonts you trust: the text system is not a hardened "
+      "font parser.";
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-font-resource",
 "data":{"sources":[{"id":"d","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}}]},
 "layout":{"type":"pane"},

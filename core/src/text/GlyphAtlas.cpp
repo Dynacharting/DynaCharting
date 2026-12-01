@@ -31,35 +31,71 @@ std::uint32_t be32(const std::uint8_t* p) {
          (std::uint32_t(p[2]) << 8) | std::uint32_t(p[3]);
 }
 
-// ENC-1796 — are these bytes a font stb_truetype can open? Before this,
+std::uint32_t be16(const std::uint8_t* p) { return (std::uint32_t(p[0]) << 8) | p[1]; }
+
+// ENC-1796 — are these bytes a single font stb_truetype can open? Before this,
 // loadFont took ANY bytes and reported success, the parse failed later inside
-// ensureGlyphs, and text silently drew nothing. stbtt reads its table directory
-// without a length, so the directory and every table record are bounds-checked
-// HERE first; only then is stbtt_InitFont asked.
+// ensureGlyphs, and text silently drew nothing.
+//
+// stb_truetype reads without lengths, so the structures stbtt_InitFont and the
+// cmap / hmtx / loca lookups read are bounds-checked here first: the table
+// directory, every table record, and the minimum sizes of head, hhea, maxp,
+// hmtx, loca and cmap (with its encoding records). THIS IS NOT A HARDENED
+// PARSER: per-glyph data (glyf outlines, CFF charstrings, cmap subtable bodies)
+// is still read unchecked by stb_truetype, so a deliberately malformed font can
+// read out of bounds. Serve fonts you trust (LIMITATIONS.md DC-L-1796).
+//
+// A collection (`ttcf`) is refused: ensureGlyphs opens face 0 at offset 0.
+struct Table {
+  std::uint64_t off{0}, len{0};
+  bool present{false};
+};
+
 bool isParseableFont(const std::uint8_t* data, std::size_t len) {
   if (!data || len < 12) return false;
-  std::size_t off = 0;
-  if (std::memcmp(data, "ttcf", 4) == 0) {  // a collection: its first face
-    if (len < 16) return false;
-    off = be32(data + 12);
-  }
-  if (off > len || len - off < 12) return false;
-  const std::uint8_t* d = data + off;
-  const std::uint32_t tag = be32(d);
-  if (tag != 0x00010000u && std::memcmp(d, "true", 4) != 0 && std::memcmp(d, "OTTO", 4) != 0 &&
-      std::memcmp(d, "typ1", 4) != 0)
-    return false;
-  const std::size_t numTables = (std::size_t(d[4]) << 8) | d[5];
-  if (numTables == 0 || (len - off - 12) / 16 < numTables) return false;
+  const std::uint32_t tag = be32(data);
+  if (tag != 0x00010000u && std::memcmp(data, "true", 4) != 0 &&
+      std::memcmp(data, "OTTO", 4) != 0 && std::memcmp(data, "typ1", 4) != 0 &&
+      std::memcmp(data, "1\0\0\0", 4) != 0)
+    return false;  // includes `ttcf`
+  const std::size_t numTables = be16(data + 4);
+  if (numTables == 0 || (len - 12) / 16 < numTables) return false;
+  Table head, hhea, maxp, hmtx, loca, glyf, cmap, cff;
   for (std::size_t i = 0; i < numTables; ++i) {
-    const std::uint8_t* rec = d + 12 + 16 * i;
-    const std::uint64_t tOff = be32(rec + 8);
-    const std::uint64_t tLen = be32(rec + 12);
-    if (tOff + tLen > len) return false;
+    const std::uint8_t* rec = data + 12 + 16 * i;
+    Table t{be32(rec + 8), be32(rec + 12), true};
+    if (t.off + t.len > len) return false;
+    if (std::memcmp(rec, "head", 4) == 0) head = t;
+    else if (std::memcmp(rec, "hhea", 4) == 0) hhea = t;
+    else if (std::memcmp(rec, "maxp", 4) == 0) maxp = t;
+    else if (std::memcmp(rec, "hmtx", 4) == 0) hmtx = t;
+    else if (std::memcmp(rec, "loca", 4) == 0) loca = t;
+    else if (std::memcmp(rec, "glyf", 4) == 0) glyf = t;
+    else if (std::memcmp(rec, "cmap", 4) == 0) cmap = t;
+    else if (std::memcmp(rec, "CFF ", 4) == 0) cff = t;
   }
-  if (stbtt_GetFontOffsetForIndex(data, 0) < 0) return false;
+  if (!head.present || head.len < 54) return false;
+  if (!hhea.present || hhea.len < 36) return false;
+  if (!maxp.present || maxp.len < 6) return false;
+  if (!cmap.present || cmap.len < 4) return false;
+  const std::uint64_t numGlyphs = be16(data + maxp.off + 4);
+  const std::uint64_t numLongHor = be16(data + hhea.off + 34);
+  if (!hmtx.present || numLongHor == 0 || hmtx.len < 4 * numLongHor) return false;
+  // cmap: every encoding record, and the subtable header it points at.
+  const std::uint64_t nSub = be16(data + cmap.off + 2);
+  if (cmap.len < 4 + 8 * nSub) return false;
+  for (std::uint64_t i = 0; i < nSub; ++i) {
+    const std::uint64_t sub = be32(data + cmap.off + 4 + 8 * i + 4);
+    if (sub + 4 > cmap.len) return false;
+  }
+  if (glyf.present) {  // TrueType outlines: loca must cover every glyph
+    const bool shortLoca = be16(data + head.off + 50) == 0;
+    if (!loca.present || loca.len < (numGlyphs + 1) * (shortLoca ? 2u : 4u)) return false;
+  } else if (!cff.present) {
+    return false;  // neither outline format
+  }
   stbtt_fontinfo info;
-  return stbtt_InitFont(&info, data, static_cast<int>(off)) != 0;
+  return stbtt_InitFont(&info, data, 0) != 0;
 }
 
 }  // namespace

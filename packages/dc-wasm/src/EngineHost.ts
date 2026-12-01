@@ -264,7 +264,7 @@ export class EngineHost {
   // Font bytes for the SDF glyph atlas, buffered until ready (ENC-715). Only the
   // last loadFont before ready is kept — a font load replaces the atlas font.
   private pendingFont: Uint8Array | null = null;
-  private pendingFontReport: ((ok: boolean) => void) | null = null;
+  private pendingFontReport: ((ok: boolean | null) => void) | null = null;
   // ENC-1743 — manifest-path calls buffered while the core is not ready or a
   // render is in flight, applied in arrival order (schema → manifest → frames,
   // SPEC D12). Only ingestFrame ops count against MAX_QUEUE; a schema, a
@@ -770,20 +770,27 @@ export class EngineHost {
    * @param fontBytes the raw TTF/OTF file bytes.
    */
   loadFont(fontBytes: Uint8Array): boolean {
+    // The atlas no longer holds the manifest's font (ENC-1796): a manifest that
+    // declares it again resolves it again.
+    this.manifestFontLoaded = "";
     return this.loadFontThen(fontBytes, null);
   }
 
   // loadFont, plus `report` called with the core's REAL load result — at once
   // when the core takes it now, or when a buffered font is finally applied (the
   // optimistic `true` a buffered loadFont returns says nothing about the bytes).
-  // A later loadFont supersedes a buffered one, and its report with it.
-  private loadFontThen(fontBytes: Uint8Array, report: ((ok: boolean) => void) | null): boolean {
+  // A later loadFont supersedes a still-buffered one: that one is never applied
+  // (it would land on top of the newer font), and its report gets `null`.
+  private loadFontThen(fontBytes: Uint8Array, report: ((ok: boolean | null) => void) | null): boolean {
     this.frameDirty = true;
+    const superseded = this.pendingFontReport;
+    this.pendingFontReport = null;
     // Apply immediately only when ready AND no render is in flight (the WASM core
     // is single-async-op; touching it mid-render aborts the runtime — the same
     // guard as setTexturePixels/enqueueData).
     if (this.ready && this.core && !this.rendering) {
-      this.pendingFontReport = null;
+      this.pendingFont = null;
+      superseded?.(null);
       const ok = this.core.loadFont(fontBytes);
       report?.(ok);
       return ok;
@@ -791,6 +798,7 @@ export class EngineHost {
     // Copy so a caller-reused buffer can't mutate the buffered font.
     this.pendingFont = fontBytes.slice();
     this.pendingFontReport = report;
+    superseded?.(null);
     return true;
   }
 
@@ -815,7 +823,13 @@ export class EngineHost {
     this.manifestFontInFlight = src;
     const settle = (ok: boolean, error: string) => {
       if (this.manifestFontInFlight === src) this.manifestFontInFlight = "";
+      // The atlas now holds these bytes (or kept its font) either way, so a
+      // later manifest naming `src` can skip the fetch only when `ok`.
       if (ok) this.manifestFontLoaded = src;
+      else if (this.manifestFontLoaded === src) this.manifestFontLoaded = "";
+      // Superseded while buffered behind a render (another manifest, a clear):
+      // nobody is waiting on this outcome any more.
+      if (this.manifestFontWanted !== src) return;
       this.reportManifestFont({ op: "manifestFont", ok, error, deferred: true, font: src });
     };
     // A resolver that throws synchronously is a rejection like any other.
@@ -829,9 +843,14 @@ export class EngineHost {
             return;
           }
           const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-          this.loadFontThen(u8, (ok) =>
-            settle(ok, ok ? "" : `FontRejected: font '${src}' is not a TTF/OTF the glyph atlas can parse`),
-          );
+          this.loadFontThen(u8, (ok) => {
+            if (ok === null) {
+              // A later loadFont replaced it before it was applied.
+              settle(false, `FontSuperseded: font '${src}' was replaced by a later loadFont before it was applied`);
+            } else {
+              settle(ok, ok ? "" : `FontRejected: font '${src}' is not a single TTF/OTF the glyph atlas can parse`);
+            }
+          });
         },
         (e: unknown) => {
           if (this.manifestFontWanted !== src) {

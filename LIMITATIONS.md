@@ -2523,7 +2523,7 @@ DC-L-1112), or raise the constant as a decision on its own ticket.
 
 ---
 
-## DC-L-1796 — A manifest declares ONE font, it shares the host's one atlas, and a second font does not re-rasterise glyphs already packed 🟡
+## DC-L-1796 — A manifest declares ONE trusted, single-face font in the host's one atlas, and a second font does not re-rasterise glyphs already packed 🟡
 
 **Claim.** `font.resource@1` (ENC-1796) gives a manifest exactly one font, and that font goes into
 the host's **single** `GlyphAtlas` — the same atlas the recipe/control path's `textSDF@1` text
@@ -2542,14 +2542,26 @@ uses. Three consequences:
    unless the host passes `resolveFont`, so a manifest authored centrally (forum) must name a URL
    every browser host can reach, or every host must supply a resolver for its references.
 
+4. **Single faces only, and trusted fonts only.** A collection (`.ttc`) is refused, because
+   `ensureGlyphs` opens face 0 at offset 0. CFF2 variable fonts are refused (stb_truetype has
+   no CFF2). And **stb_truetype is not a hardened parser**: `loadFont` bounds-checks the table
+   directory and the fixed-size tables `stbtt_InitFont` and the metric/cmap lookups read (head,
+   hhea, maxp, hmtx, loca, cmap encoding records), but per-glyph data (glyf outlines, CFF
+   charstrings, cmap subtable bodies) is still read unchecked, so a deliberately malformed font
+   can read out of bounds (in wasm: a trap). Since `src` comes from a manifest, serve fonts you
+   control.
+
 What is *not* a limitation any more: before ENC-1796 `loadFont` accepted any bytes and reported
-success, so a bad font drew nothing silently. It now refuses bytes stb_truetype cannot open
-(bounds-checked table directory + `stbtt_InitFont`) and keeps the previous font.
+success, so a bad font drew nothing silently. It now refuses bytes it cannot open and keeps the
+previous font — and the wasm host keeps its own text path (`setTextGeometry`, `measureText`) on
+that font too. Measured over this box's `/usr/share/fonts`: **207 of 208** `.ttf`/`.otf` load (the
+one refusal is `Cantarell-VF.otf`, CFF2), 193 of them lay out `10:30`; the other 14 are script or
+symbol faces with no Latin digits, which an axis reports as "no glyph", not silently.
 
 **Re-check.**
 ```bash
 grep -n -A8 'bool GlyphAtlas::loadFont' core/src/text/GlyphAtlas.cpp   # assigns fontData_; never clears glyphs_
-ctest --test-dir build -R dc_enc1796_manifest_font --output-on-failure  # E: junk refused, good font kept
+ctest --test-dir build -R dc_enc1796_manifest_font --output-on-failure  # E: junk, TTC, short head refused; good font kept
 ```
 
 **Working around it.** Use one font per host. To switch faces, construct a new host (or clear the

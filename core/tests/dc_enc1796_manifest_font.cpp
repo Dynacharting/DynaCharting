@@ -267,6 +267,31 @@ int main() {
       std::fclose(f);
     }
     check(!atlas.loadFont(font.data(), 512), "E: a truncated font is refused");
+    // A collection wrapping the real font: refused (ensureGlyphs opens face 0
+    // at offset 0, so an accepted TTC would draw nothing).
+    {
+      std::vector<std::uint8_t> ttc = {'t', 't', 'c', 'f', 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 16};
+      ttc.insert(ttc.end(), font.begin(), font.end());
+      check(!atlas.loadFont(ttc.data(), static_cast<std::uint32_t>(ttc.size())),
+            "E: a TTC collection is refused");
+    }
+    // A `head` record pointing at the end of the file with length 0: the
+    // directory is in bounds, but stbtt_InitFont would read head+50 past it.
+    {
+      std::vector<std::uint8_t> evil = font;
+      const std::size_t n = (std::size_t(evil[4]) << 8) | evil[5];
+      bool patched = false;
+      for (std::size_t i = 0; i < n; ++i) {
+        std::uint8_t* rec = evil.data() + 12 + 16 * i;
+        if (std::memcmp(rec, "head", 4) != 0) continue;
+        const std::uint32_t at = static_cast<std::uint32_t>(evil.size());
+        rec[8] = at >> 24; rec[9] = (at >> 16) & 0xff; rec[10] = (at >> 8) & 0xff; rec[11] = at & 0xff;
+        rec[12] = rec[13] = rec[14] = rec[15] = 0;
+        patched = true;
+      }
+      check(patched && !atlas.loadFont(evil.data(), static_cast<std::uint32_t>(evil.size())),
+            "E: a head table shorter than stbtt reads is refused (no read past the end)");
+    }
     check(atlas.loadFont(font.data(), static_cast<std::uint32_t>(font.size())) && atlas.fontLoaded(),
           "E: the real font loads");
     check(!atlas.loadFont(junk, sizeof junk) && atlas.fontLoaded(),

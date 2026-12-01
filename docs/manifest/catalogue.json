@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:7c0bb638ebb3835c",
+  "fingerprint": "fnv1a64:8a203e3ad1850aad",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -1299,7 +1299,7 @@
       "major": 1,
       "category": "resource",
       "modifier": false,
-      "doc": "The font the manifest's text is drawn with: axis tick labels and titles. The engine records the reference and never fetches it; the host resolves `src` to font bytes and loads them through the engine's own text system (stb_truetype glyph atlas, SDF text). Until the font arrives, axes draw their spines and ticks and guideWarnings() says the text is waiting on this font. One font per manifest; it replaces whatever font the host's atlas held.",
+      "doc": "The font the manifest's text is drawn with: axis tick labels and titles. The engine records the reference and never fetches it; the host resolves `src` to font bytes and loads them through the engine's own text system (stb_truetype glyph atlas, SDF text). Until the font arrives, axes draw their spines and ticks and guideWarnings() says the text is waiting on this font. One font per manifest, in the host's one glyph atlas: a single TTF/OTF face (not a collection), and glyphs the atlas already rasterised from an earlier, different font are not redrawn (LIMITATIONS.md DC-L-1796). Serve fonts you trust: the text system is not a hardened font parser.",
       "params": [
         {
           "name": "src",
