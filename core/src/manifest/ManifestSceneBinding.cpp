@@ -2145,6 +2145,24 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
                       "the source over");
     }
   }
+  // ENC-1838: with no rows of this stream held anywhere, its key bases mean
+  // nothing yet: the next data chooses them afresh (under this schema's grid).
+  {
+    bool held = false;
+    if (manifest_) {
+      for (const auto& src : manifest_->model().sources) {
+        if (src.stream != s.name || !src.keyed()) continue;
+        auto ks = keyed_.find(src.id);
+        held = held || (ks != keyed_.end() && !ks->second.keys.empty());
+      }
+    }
+    if (!held) {
+      const std::string prefix = keyBaseKey(s.name, "");
+      for (auto it = keyBases_.begin(); it != keyBases_.end();)
+        it = it->first.compare(0, prefix.size(), prefix) == 0 ? keyBases_.erase(it)
+                                                              : std::next(it);
+    }
+  }
   // ENC-1786 (review finding): requests in flight and a starting range already
   // asked are held in the discover key's STEPS. If the new schema moves those
   // steps (another dtype, base or step), they name other values now: drop that
