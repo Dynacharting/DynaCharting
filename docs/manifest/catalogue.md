@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:7c0bb638ebb3835c`
+- Fingerprint: `fnv1a64:8a203e3ad1850aad`
 - 34 instructions in 11 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -878,7 +878,7 @@ Example:
 
 Category: **resource**
 
-The font the manifest's text is drawn with: axis tick labels and titles. The engine records the reference and never fetches it; the host resolves `src` to font bytes and loads them through the engine's own text system (stb_truetype glyph atlas, SDF text). Until the font arrives, axes draw their spines and ticks and guideWarnings() says the text is waiting on this font. One font per manifest; it replaces whatever font the host's atlas held.
+The font the manifest's text is drawn with: axis tick labels and titles. The engine records the reference and never fetches it; the host resolves `src` to font bytes and loads them through the engine's own text system (stb_truetype glyph atlas, SDF text). Until the font arrives, axes draw their spines and ticks and guideWarnings() says the text is waiting on this font. One font per manifest, in the host's one glyph atlas: a single TTF/OTF face (not a collection), and glyphs the atlas already rasterised from an earlier, different font are not redrawn (LIMITATIONS.md DC-L-1796). Serve fonts you trust: the text system is not a hardened font parser.
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
