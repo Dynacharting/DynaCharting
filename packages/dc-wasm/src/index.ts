@@ -17,6 +17,7 @@ export type {
   ControlRejection,
   ManifestOp,
   ManifestOutcome,
+  RegionRequest,
 } from "./EngineHost";
 
 // ENC-778 (Canvas & Tabs Redesign): capture the current framebuffer as a

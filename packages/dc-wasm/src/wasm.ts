@@ -203,6 +203,23 @@ export interface DcEngineHostInstance {
   setViewportInput(json: string): { ok: boolean; error: string };
   /** The view's window as JSON: loaded, following, x0/x1, extent, transform (ENC-1698). */
   viewportState(): string;
+  /**
+   * Take (and clear) the queued region requests (ENC-1718, SPEC D10), as a JSON
+   * array `[{"id","source","stream","x0","x1"}]`, x in bar ordinals, half-open.
+   * Queued when the view enters undiscovered space under `discover.onEnter@1`.
+   */
+  takeRegionRequests(): string;
+  /**
+   * Ingest region [x0, x1) of `stream` (ENC-1717/1718): whole D9 records
+   * `[x][fields…]` (f32 LE, no frame header). An empty array marks the region
+   * discovered-and-empty.
+   */
+  ingestRegion(
+    stream: string,
+    x0: number,
+    x1: number,
+    records: Uint8Array,
+  ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
   delete(): void;
 }
 
