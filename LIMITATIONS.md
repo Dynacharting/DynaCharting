@@ -2626,10 +2626,18 @@ or ns). What it does not do:
    an ns value is held to 2^37 ns, so a bar is drawn up to **68.7 s** from its time and
    `viewportState().time.t0` measured 41.6 s early for a bar at 00:03. The **ticks are exact**
    clock times (chosen in ms, placed in double). Prefer `keyForm: compact` for a time key.
-4. **One scale maps one column's clock.** Two columns on one time scale must agree on stream, key
-   and `keyForm` preference; two sources of one stream preferring different forms of the key are
-   refused at load ("under another keyForm"), as are the x lane and a key on one scale.
-5. **Size: +10,553 B of `.wasm`** (1,899,333 → 1,909,886). No new Embind method (42), no new
+4. **One scale maps one column's clock.** Two columns on one time scale must agree on stream and
+   key at load, and on the form **in effect** once the schema is known: no preference and
+   `compact` on a compact-on-wire stream are one form and load; `compact` and `full` are refused
+   by name ("…hold key 'time' in different forms"), whichever of schema and manifest arrives
+   second. The x lane and a key on one scale are refused at load. (The first cut compared the raw
+   preferences and refused the one-form case; the independent review found it.)
+5. **A schema that changes a key's wire form changes a literal domain's meaning.** With no
+   `keyForm` preference, a column holds the form the records carry. Replacing the schema with
+   one carrying the other form **while no rows are held** is accepted (the DC-L-1784 (6)
+   redeclare guard fires only over held rows), and a literal `domain: [0, 60]` then means 60 ns
+   instead of 60 steps; the axis relabels with no warning. State `keyForm` to pin it.
+6. **Size: +10,912 B of `.wasm`** (1,899,333 → 1,910,245). No new Embind method (42), no new
    translation unit (85 of 197), the `.js` glue byte-identical.
 
 **Re-check.**

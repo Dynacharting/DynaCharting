@@ -191,24 +191,12 @@ std::vector<float> guideSegments(Host& h) {
   return out;
 }
 
-// The same clock lookup the binding gives its guides (by scale id).
+// The binding's own clock lookup — the one its guides use (by scale id).
 dc::GuideContext context(Host& h, const dc::GuideMeasure& measure) {
   const dc::Manifest& m = *h.mb.manifest();
   dc::GuideContext ctx{m, m.model().layout, h.mb.plotBox(), measure};
-  ctx.streamTimeBasis = [&h, &m](const std::string& scaleId, double& b, double& p) {
-    const dc::ManifestModel::ScaleEntry* e = m.model().scaleEntry(scaleId);
-    if (!e || e->ordinalStream.empty()) return false;
-    const dc::StreamSchema* s = h.mb.streamSchemaByName(e->ordinalStream);
-    if (!s) return false;
-    bool compact = false;
-    if (!e->ordinalKey.empty()) {
-      const int ki = s->keyIndex(e->ordinalKey);
-      compact = e->ordinalKeyForm >= 0
-                    ? e->ordinalKeyForm ==
-                          static_cast<int>(dc::ManifestModel::Source::KeyForm::Compact)
-                    : ki >= 0 && s->keys[static_cast<std::size_t>(ki)].compactOnWire;
-    }
-    return dc::streamColumnClock(*s, e->ordinalKey, compact, b, p);
+  ctx.streamTimeBasis = [&h](const std::string& scaleId, double& b, double& p) {
+    return h.mb.scaleClock(scaleId, b, p);
   };
   return ctx;
 }
@@ -419,20 +407,50 @@ int main() {
   }
 
   // ===== E. one scale maps one column's clock ===============================
+  // Judged on the form IN EFFECT (review finding): no preference and
+  // `compact` hold the same column on a compact-on-wire stream.
   {
-    std::printf("E. two forms of one key on one scale\n");
-    const std::string m = R"({"version":"dc-manifest/1","id":"e",
+    std::printf("E. two sources of one key on one scale\n");
+    auto two = [](const std::string& fa, const std::string& fb) {
+      auto pref = [](const std::string& f) {
+        return f.empty() ? std::string() : R"(,"keyForm":{"time":")" + f + R"("})";
+      };
+      return R"({"version":"dc-manifest/1","id":"e",
 "data":{"sources":[
-  {"id":"a","type":"stream","stream":"bars","keys":["time"],"fields":["c"],"consume":"latestPerBucket","keyForm":{"time":"compact"}},
-  {"id":"b","type":"stream","stream":"bars","keys":["time"],"fields":["c"],"consume":"latestPerBucket","keyForm":{"time":"full"}}]},
+  {"id":"a","type":"stream","stream":"bars","keys":["time"],"fields":["c"],"consume":"latestPerBucket")" +
+             pref(fa) + R"(},
+  {"id":"b","type":"stream","stream":"bars","keys":["time"],"fields":["c"],"consume":"latestPerBucket")" +
+             pref(fb) + R"(}]},
 "scales":[{"id":"xt","type":"time","domain":[0,60],"range":[-1,1]},{"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"ma","type":"line","from":"a","pipeline":"line2d@1","encoding":{"x":{"scale":"xt","field":"time"},"y":{"scale":"sy","field":"c"}}},
   {"id":"mb","type":"line","from":"b","pipeline":"line2d@1","encoding":{"x":{"scale":"xt","field":"time"},"y":{"scale":"sy","field":"c"}}}],
-"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":1}]})";
-    dc::Manifest man;
-    const auto r = man.load(m);
-    check(!r.ok() && has(r.message, "under another keyForm"),
-          "E: two keyForms of one key on one scale are refused [" + r.message + "]");
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":1}],"follow":{"type":"follow.live@1"}})";
+    };
+    {
+      Host h;
+      h.mb.registerStreamSchema(schema(Wire::Compact));
+      const auto r = h.mb.load(two("", "compact"));
+      check(r.ok(), "E: no preference + `compact` on a compact-on-wire stream: one form, loads [" +
+                        r.message + "]");
+      double b = 0, p = 0;
+      check(h.mb.scaleClock("xt", b, p) && b == kBaseMs && p == 60000.0,
+            "E: ...and its clock is the step-count clock");
+    }
+    {
+      Host h;
+      h.mb.registerStreamSchema(schema(Wire::Compact));
+      const std::string m = loadMsg(h, two("compact", "full"));
+      check(!m.empty() && has(m, "different forms") && has(m, "scale 'xt'"),
+            "E: `compact` + `full` hold two forms: refused by name [" + m + "]");
+    }
+    {
+      Host h;  // manifest first: no preference + `full` resolves only with the schema
+      check(h.mb.load(two("", "full")).ok(), "E: no preference + `full`, no schema yet: loads");
+      const auto r = h.mb.registerStreamSchema(schema(Wire::Compact));
+      check(!r.ok() && has(r.message, "different forms"),
+            "E: ...then a compact-on-wire schema makes them two forms: refused [" + r.message +
+                "]");
+    }
   }
 
   // ===== F. schema after the manifest ========================================

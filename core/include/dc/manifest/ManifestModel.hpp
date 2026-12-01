@@ -231,13 +231,16 @@ struct ManifestModel {
     // lane), whose clock the key's declared encoding gives (streamColumnClock,
     // StreamSchema.hpp): the event-time key, as a compact step count or as full
     // nanoseconds. Which form the column holds is the source's keyForm
-    // preference for that key (`ordinalKeyForm`, absent: the form the records
-    // carry), so every column a scale maps must agree on stream, key AND that.
+    // preference for that key (absent: the form the records carry). Every
+    // column a scale maps must agree on stream and key here, and on the form
+    // IN EFFECT once the schema is known (the host binding checks that: a
+    // preference and no preference can mean the same form).
     bool acceptsStreamX{false};
     std::string ordinalStream;
     std::string ordinalKey;
-    // -1: no keyForm preference for the key; else a Source::KeyForm value.
-    int ordinalKeyForm{-1};
+    // The distinct keyForm preferences of the bound columns: -1 for none, else
+    // a Source::KeyForm value. All resolve to one form (checked at binding).
+    std::vector<int> ordinalKeyForms;
     bool timestampBound{false};  // a timestamp column is bound (domainFrom / mark)
 
     bool acceptsDType(DType d) const {
