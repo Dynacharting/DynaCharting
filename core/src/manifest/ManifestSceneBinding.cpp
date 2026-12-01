@@ -376,7 +376,10 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   bucketIndex_.clear();  // ENC-1721
   hasXWindow_ = false;
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
-  return sync(*manifest_);
+  queue_.clear();  // ENC-1718: requests were for the previous view
+  inFlight_.clear();
+  if (ManifestResult s = sync(*manifest_); !s.ok()) return s;
+  return discoverStep();
 }
 
 // ===========================================================================
@@ -504,7 +507,8 @@ ManifestResult ManifestSceneBinding::ingestColumns(
   all[0].sourceId = sourceId;
   all[0].rows = n;
   all[0].columns = std::move(staged);
-  return appendRows(all);
+  if (ManifestResult r = appendRows(all); !r.ok()) return r;
+  return discoverStep();  // ENC-1718: a follow may have moved the view
 }
 
 // 4) Append every staged source, rebuild ONCE, and on a (structural, so
@@ -988,10 +992,15 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     }
   }
   // Discovered — with or without records (discovered-and-empty, SPEC §2.3).
-  for (const auto* src : bound) addExtent(rows_[src->id].extents, XInterval{x0, x1});
+  for (const auto* src : bound) {
+    addExtent(rows_[src->id].extents, XInterval{x0, x1});
+    subtractExtent(inFlight_[src->id], XInterval{x0, x1});  // ENC-1718: answered
+  }
   out.ingestedRecords = m * bound.size();
   out.replacedRows = replaced;
   out.firstChangedRow = firstChanged;
+  // ENC-1718: the region may lie outside a discover.bound@1 (a late reply).
+  if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
   return out;
 }
 
@@ -1251,6 +1260,17 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                                 units + "). There is no default follow (SPEC D5)",
                             src.id, "follow"};
     }
+    // ENC-1718 (Nick, on the ticket): a discovered source measures its space in
+    // bars, so its stream must be bucketed — an unbucketed stream carries no
+    // time basis and its x is no bar ordinal.
+    if (const auto* d = m.model().findDiscover(src.id); d && !s.hasTimeBasis) {
+      return ManifestResult{ManifestStatus::MissingSection,
+                            label + ": " + (d->rediscover ? d->rediscoverPath : d->boundPath) +
+                                " discovers this source in bars, but the stream's schema "
+                                "has no timeBasis (an unbucketed stream has no bars to "
+                                "discover)",
+                            src.id, "discover"};
+    }
     for (const auto& f : src.streamFields) {
       if (s.laneOf(f) >= 0) continue;
       std::string carried;
@@ -1287,7 +1307,7 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
       ++it;
   }
   schemas_.emplace(s.bufferId, std::move(s));
-  return {};
+  return discoverStep();  // ENC-1718: the stream can now be asked for regions
 }
 
 const StreamSchema* ManifestSceneBinding::streamSchema(std::uint32_t bufferId) const {
@@ -1511,6 +1531,14 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   dropUnboundBytes_ += unboundBytes;
   out.ingestedRecords = records;
   out.droppedFrames = static_cast<std::size_t>(unregFrames + unboundFrames);
+  // ENC-1718: a follow may have moved the view; a bound evicts behind it. The
+  // records are in either way, so a discover failure is reported, not undone.
+  if (!staged.empty()) {
+    if (ManifestResult r = discoverStep(); !r.ok()) {
+      r.message = "ingestFrame: " + r.message;
+      out.result = r;
+    }
+  }
   return out;
 }
 
@@ -1884,8 +1912,11 @@ ManifestResult ManifestSceneBinding::setViewportInput(const ViewportInput& in) {
   const ViewInputState before = manifest_->viewInput();
   if (ManifestResult r = manifest_->viewportInput(in); !r.ok()) return r;
   ManifestResult r = refitOnly();
-  if (!r.ok()) manifest_->setViewInput(before);
-  return r;
+  if (!r.ok()) {
+    manifest_->setViewInput(before);
+    return r;
+  }
+  return discoverStep();  // ENC-1718: the view may have entered undiscovered space
 }
 
 ManifestResult ManifestSceneBinding::setViewportInput(const std::string& json) {
@@ -2201,6 +2232,8 @@ void ManifestSceneBinding::clear() {
   columns_.clear();
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
+  queue_.clear();        // ENC-1718
+  inFlight_.clear();
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();
   dropUnregFrames_ = dropUnregBytes_ = dropUnboundFrames_ = dropUnboundBytes_ = 0;
