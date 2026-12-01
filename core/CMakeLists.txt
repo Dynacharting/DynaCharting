@@ -1218,6 +1218,19 @@ if (DC_BUILD_TESTS)
     )
     add_test(NAME dc_enc1810_sdf_text_aa COMMAND dc_enc1810_sdf_text_aa)
     add_test(NAME dc_enc1810_sdf_text_aa_legacy COMMAND dc_enc1810_sdf_text_aa --legacy)
+    # The ticket's font (Liberation Sans, what customer-layer serves), when the
+    # box has it; the repo's own test font is Fira Sans. Absent, it is not
+    # registered, and configure says so rather than skipping silently.
+    find_file(DC_LIBERATION_SANS LiberationSans-Regular.ttf
+      PATHS /usr/share/fonts /usr/share/fonts/truetype /usr/local/share/fonts
+      PATH_SUFFIXES liberation-sans-fonts liberation-sans liberation truetype/liberation
+      NO_DEFAULT_PATH)
+    if (DC_LIBERATION_SANS)
+      add_test(NAME dc_enc1810_sdf_text_aa_liberation
+               COMMAND dc_enc1810_sdf_text_aa --font "${DC_LIBERATION_SANS}")
+    else()
+      message(STATUS "dc_enc1810_sdf_text_aa_liberation NOT registered: no LiberationSans-Regular.ttf")
+    endif()
     # Asserts WHAT failed, not that something did (ENC-1432): the AA check.
     set_tests_properties(dc_enc1810_sdf_text_aa_legacy PROPERTIES
       PASS_REGULAR_EXPRESSION "FAIL: every glyph anti-aliased \\(partial-pixel share >= [0-9.]+ of the reference's\\): [1-9]")

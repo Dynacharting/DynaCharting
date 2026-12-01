@@ -264,13 +264,15 @@ int main(int argc, char** argv) {
   // stb's area raster (corr), its per-pixel error is small (mae), and it keeps
   // at least 60% of the reference's share of partial-coverage pixels.
   constexpr double kMinCorr = 0.93, kMaxMae = 0.06, kMinPartialShare = 0.6;
-  // The margin pin: each glyph draws at least this much coverage (in pixel
-  // units) outside its ink box. A quad cut at the ink box draws exactly 0.
-  constexpr double kMinOutsideInk = 0.25;
+  // The margin pin: summed over the sweep, the glyphs draw at least this much
+  // coverage (in pixel units) outside their ink boxes. Per glyph it depends on
+  // where the outline falls in its pixel, and can be 0; a quad cut at the ink
+  // box (the pre-ENC-1810 layout, or a dropped GlyphInfo::pad) draws exactly 0.
+  constexpr double kMinOutsideInkTotal = 20.0;
 
   auto runAll = [&](const Coverage& cov, bool report) {
-    int bad = 0, aaBad = 0, marginBad = 0;
-    double minOutside = 1e9;
+    int bad = 0, aaBad = 0;
+    double outsideTotal = 0;
     for (float layoutPx : {11.0f, 13.0f})
       for (float dpr : {1.0f, 2.0f})
         for (const char* text : {"Price", "18:58:30"})
@@ -283,8 +285,7 @@ int main(int argc, char** argv) {
               const bool aaOk = share >= kMinPartialShare;
               if (!shapeOk) ++bad;
               if (!aaOk) ++aaBad;
-              if (s.outsideInk < kMinOutsideInk) ++marginBad;
-              minOutside = std::min(minOutside, s.outsideInk);
+              outsideTotal += s.outsideInk;
               if (report && (!shapeOk || !aaOk || penFrac == 0.0f))
                 std::printf("    %4.0fpx dpr%.0f pen+%.2f '%c': corr %.3f mae %.3f partial %2d/%2d"
                             " (ref %2d/%2d, share %.2f) outside-ink %.2f%s\n",
@@ -293,15 +294,15 @@ int main(int argc, char** argv) {
                             shapeOk && aaOk ? "" : "  <-- FAIL");
             }
           }
-    if (report) std::printf("    min outside-ink coverage %.2f px\n", minOutside);
-    return std::make_tuple(bad, aaBad, marginBad);
+    if (report) std::printf("    outside-ink coverage, whole sweep: %.2f px\n", outsideTotal);
+    return std::make_tuple(bad, aaBad, outsideTotal);
   };
 
   std::printf("B. \"Price\" and \"18:58:30\" at 11/13 px, DPR 1/2, vs stb's exact-area raster\n");
   const auto mine = runAll(legacyAsMain ? legacy : current, true);
-  check(std::get<2>(mine) == 0, "every glyph draws its AA ramp past the ink box (>= " +
-                                    std::to_string(kMinOutsideInk) + " px of coverage): " +
-                                    std::to_string(std::get<2>(mine)) + " failing");
+  check(std::get<2>(mine) >= kMinOutsideInkTotal,
+        "the glyphs draw their AA ramps past the ink box: " + std::to_string(std::get<2>(mine)) +
+            " px of coverage (>= " + std::to_string(kMinOutsideInkTotal) + ")");
   check(std::get<0>(mine) == 0, "every glyph intact (corr >= " + std::to_string(kMinCorr) + ", mae <= " +
                              std::to_string(kMaxMae) + "): " + std::to_string(std::get<0>(mine)) + " failing");
   check(std::get<1>(mine) == 0, "every glyph anti-aliased (partial-pixel share >= " +
