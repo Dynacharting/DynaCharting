@@ -18,6 +18,7 @@ export type {
   ManifestOp,
   ManifestOutcome,
   RegionRequest,
+  KeyRange,
 } from "./EngineHost";
 
 // ENC-778 (Canvas & Tabs Redesign): capture the current framebuffer as a

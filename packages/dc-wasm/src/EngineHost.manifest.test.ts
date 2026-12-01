@@ -473,6 +473,118 @@ describe("EngineHost rediscovery (ENC-1718) — real wasm", () => {
   });
 });
 
+// ENC-1785 — a two-key (time x price) view on the real wasm: the request names
+// the time range only (all prices), and an empty answer is never re-asked.
+describe("EngineHost keyed rediscovery (ENC-1785) — real wasm", () => {
+  const BASE = 1764460800000000000n;
+  const STEP = 60000000000n;
+  const tpSchema = {
+    name: "tp",
+    fields: [{ name: "size", dtype: "STREAM_FIELD_DTYPE_FLOAT32" }],
+    live: true,
+    bufferId: 9,
+    recordLayout: "STREAM_RECORD_LAYOUT_KEYED",
+    keys: [
+      {
+        name: "time",
+        dtype: "STREAM_KEY_DTYPE_INT64",
+        kind: "STREAM_KEY_KIND_ORDERED",
+        eventTime: true,
+        encoding: {
+          form: "STREAM_KEY_ENCODING_FORM_COMPACT",
+          compact: {
+            base: { int64Value: BASE.toString() },
+            step: { int64Value: STEP.toString() },
+            countDtype: "STREAM_KEY_COUNT_DTYPE_INT32",
+          },
+        },
+      },
+      { name: "price", dtype: "STREAM_KEY_DTYPE_FLOAT64", kind: "STREAM_KEY_KIND_ORDERED", encoding: {} },
+    ],
+  };
+  const tpManifest = {
+    version: "dc-manifest/1",
+    id: "enc1785",
+    data: {
+      sources: [
+        { id: "d", type: "stream", stream: "tp", keys: ["time", "price"], fields: ["size"], consume: "latestPerBucket" },
+      ],
+    },
+    scales: [
+      { id: "sx", type: "linear", domain: [0, 10], range: "width" },
+      { id: "sy", type: "linear", range: "height" },
+    ],
+    marks: [
+      {
+        id: "m",
+        type: "line",
+        from: "d",
+        pipeline: "line2d@1",
+        encoding: { x: { scale: "sx", field: "time" }, y: { scale: "sy", field: "price" } },
+      },
+    ],
+    fit: [{ type: "fit.fixed@1", scale: "sy", min: 90, max: 110 }],
+    follow: { type: "follow.live@1" },
+    discover: [{ type: "discover.onEnter@1", source: "d" }],
+  };
+  // KEYED records: [time i32 step][price f64][size f32][watermark i64].
+  function keyedFrame(from: number, to: number): Uint8Array {
+    const stride = 4 + 8 + 4 + 8;
+    const f = new Uint8Array(13 + (to - from) * stride);
+    const dv = new DataView(f.buffer);
+    dv.setUint8(0, 1);
+    dv.setUint32(1, 9, true);
+    dv.setUint32(5, 0, true);
+    dv.setUint32(9, (to - from) * stride, true);
+    for (let n = from; n < to; n++) {
+      const o = 13 + (n - from) * stride;
+      dv.setInt32(o, n, true);
+      dv.setFloat64(o + 4, 100 + (n % 4) * 0.25, true);
+      dv.setFloat32(o + 12, 1 + (n % 3), true);
+      dv.setBigInt64(o + 16, 1n, true);
+    }
+    return f;
+  }
+
+  it("requests a time range with the full price range; an empty answer is not re-asked", async () => {
+    const host = await readyHost();
+    expect(host.registerStreamSchema(JSON.stringify(tpSchema)).ok).toBe(true);
+    const lr = host.loadManifest(JSON.stringify(tpManifest));
+    expect(lr.error).toBe("");
+    expect(host.ingestFrame(keyedFrame(100, 120)).ok).toBe(true);
+    // The follow window's first look (the space just before the data): answer it empty.
+    for (const q of host.takeRegionRequests()!) {
+      expect(host.ingestRegionRanges(q.stream, q.ranges!, new Uint8Array(0)).ok).toBe(true);
+    }
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -1 })).ok).toBe(true);
+    const q = host.takeRegionRequests()!;
+    expect(q).toHaveLength(1);
+    expect(q[0]).toMatchObject({ source: "d", stream: "tp" });
+    // One range, over time, inclusive, exact int64 ns as strings; price not named.
+    expect(q[0].ranges).toEqual([
+      {
+        key: "time",
+        lo: { int64Value: (BASE + BigInt(q[0].x0) * STEP).toString() },
+        hi: { int64Value: (BASE + BigInt(q[0].x1 - 1) * STEP).toString() },
+      },
+    ]);
+    const r = host.ingestRegionRanges("tp", q[0].ranges!, new Uint8Array(0));
+    expect(r).toMatchObject({ op: "ingestRegionRanges", ok: true, deferred: false, ingestedRecords: 0 });
+    // Discovered-and-empty: panning over it again, and away and back, asks nothing.
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 })).ok).toBe(true);
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 })).ok).toBe(true);
+    expect(host.takeRegionRequests()).toEqual([]);
+    expect(host.setViewportInput(JSON.stringify({ op: "reset" })).ok).toBe(true);
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -1 })).ok).toBe(true);
+    expect(host.takeRegionRequests()).toEqual([]);
+    // [x0, x1) on a keyed stream is refused, naming the ranges form.
+    const bad = host.ingestRegion("tp", 0, 1, new Uint8Array(0));
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain("ingestRegionRanges");
+    host.shutdown();
+  });
+});
+
 // ENC-1748 — scale.time@1 over the stream's ordinal x, through the schema's
 // timeBasis, via EngineHost on the real wasm.
 describe("EngineHost stream time axis (ENC-1748) — real wasm", () => {
