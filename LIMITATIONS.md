@@ -2578,6 +2578,50 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 
 ---
 
+## DC-L-1783 — KEYED records decode, but nothing lands them in a view yet, and the decoder is not in the shipped wasm 🟡
+
+**Claim.** ENC-1783 adds the versioned KEYED record layout (treaty ENC-1758
+`StreamSchema.record_layout = KEYED`; chart-fill SPEC D-m): `registerStreamSchema` accepts a
+KEYED schema under every treaty key rule, and `dc::decodeKeyedRecords` (`KeyedRecords.hpp`)
+decodes its records by applying each key's DECLARED encoding — one lane plan, one loop, for any
+number of keys. Three things it does not do yet:
+
+1. **Decoded records reach no source.** Keeping one value per key tuple with the higher
+   watermark winning is the per-key merge (ENC-1784). Until then `checkStreamBinding` refuses a
+   `source.stream@1` bound to a KEYED stream by name — when the schema arrives under a loaded
+   manifest, and when a manifest loads over a registered KEYED schema — so a KEYED frame is
+   never misread as `[x][fields]`; with no binding it is counted and dropped as unregistered.
+2. **So the decoder is not in the browser module.** Nothing in `dc_engine_host.cpp` names it, so
+   wasm-ld never extracts `KeyedRecords.cpp.o` (DC-L-1112's mechanism). The wasm DOES carry the
+   KEYED schema parsing, because `registerStreamSchema` is bound. Landing records (ENC-1784)
+   brings the decoder in.
+3. **A COMPACT INT64 key wraps instead of failing** when `base + n * step` leaves int64: treaty
+   pins two's-complement arithmetic and makes such a value unrepresentable rather than an
+   error, so the producer must not emit it. Categorical `labels` are parsed and held, unused.
+
+**The bytes are pinned here, for ENC-1781 (embassy) to pack**, in `StreamSchema.hpp`'s header
+comment: per record, packed little-endian with no padding — each key in `keys` order (FULL
+INT64 → int64, FULL FLOAT64 → binary64, COMPACT → int32 step count), each field in `fields`
+order (binary32), then a **watermark as int64**. The watermark's width, position and
+"opaque, compare-only, higher wins" reading are this ticket's choice (treaty left the bytes
+to ENC-1781/1783; the krn producer, ENC-1762, owns its unit), recorded for Nick's review.
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1783_keyed_ingest --output-on-failure   # A–F, incl. F's refusal
+grep -n 'KEYED layout' core/src/manifest/ManifestSceneBinding.cpp        # the binding refusal
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh dc::decodeKeyedRecords   # ABSENT
+```
+
+**Working around it.** None needed before ENC-1781 packs KEYED records; nothing sends them.
+
+**Ticket.** ENC-1784 (land them: the per-key merge), which retires (1) and (2).
+
+**Verified at** the ENC-1783 branch (base `5aa4ec1`), 2026-12-01 — the ctest and grep re-checks
+as shown; the census line after the wasm rebuild.
+
+---
+
 ## DC-L-1756 — The browser wasm is -O3 now, so it no longer declares its wasm features, carries no runtime assertions, and a C++ exception escaping to JS has no message 🟡
 
 **Claim.** Until ENC-1756 `build-wasm.sh` passed no `-O` flag, so every committed
