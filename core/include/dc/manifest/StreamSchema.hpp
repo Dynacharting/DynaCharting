@@ -155,4 +155,28 @@ struct StreamSchema {
 // unspecified and the result names the offending key or value.
 ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out);
 
+// ENC-1785 — one range of a region over a KEYED stream's key space (treaty
+// dataplane.v1 KeyRange, ENC-1759; chart-fill SPEC D-l, D-s (i)). INCLUSIVE
+// [lo, hi], in the key's OWN units and dtype (the FULL form, never a compact step
+// count: the compact form is a record encoding, not a coordinate system). A key
+// a region does not name is unbounded: the region covers every value of it.
+struct KeyRange {
+  int key{-1};       // index into the schema's keys
+  std::string name;  // the key's name
+  StreamKey::Scalar lo;
+  StreamKey::Scalar hi;
+};
+
+// Parse a JSON array of protojson KeyRange ({"key","lo":{int64Value|float64Value},
+// "hi":{…}}) against `schema`. Refused, naming the range, exactly where treaty
+// calls a request malformed: a key the stream does not declare, a CATEGORICAL
+// key, a key named twice, lo or hi unset, an arm that does not match the key's
+// dtype, a non-finite FLOAT64 bound, lo > hi. Also refused on a stream in the
+// [x][fields] layout (it has no keys). `[]` is valid: the whole stream.
+ManifestResult parseKeyRanges(const std::string& json, const StreamSchema& schema,
+                              std::vector<KeyRange>& out);
+// The protojson form of `ranges` (int64 as decimal strings, float64 exact), the
+// form parseKeyRanges reads back unchanged.
+std::string keyRangesJson(const StreamSchema& schema, const std::vector<KeyRange>& ranges);
+
 }  // namespace dc
