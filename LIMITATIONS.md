@@ -2503,7 +2503,7 @@ a target: this is heavy software and its current size is acceptable. Three thing
 2. **It measures the committed bytes, not a build.** The wasm is committed and rebuilt by hand
    (CLAUDE.md, *WASM / browser build*), so a source change that would grow it does not trip the
    budget until someone rebuilds and commits the artifact.
-3. **It covers the `.wasm` only.** `dc_engine_host.js` (~275 KB) and the transfer
+3. **It covers the `.wasm` only.** `dc_engine_host.js` (~275 KB at -O0; 119 KB since ENC-1756) and the transfer
    (compressed) size are not budgeted.
 
 > **Restamped by ENC-1756 (2026-12-01):** the module is now linked at `-O3` and is
@@ -2586,10 +2586,12 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 > IMPORT, EXPORT, FUNCTION and ELEM change bytes, so the probe could never pass its own gate.
 > `wasm-census.sh` now relinks with only `-Wl,--Map` and `-Wl,--why-extract`, requires the
 > probe to equal the artifact **byte for byte, with no strip**, and reads demangled function
-> names from the link map's CODE section. So PRESENT now means *emitted by wasm-ld* (after
-> `--gc-sections`, before wasm-opt). wasm-opt may then inline a small function into its callers,
-> so its code is there without a function index of its own. ABSENT is unchanged: wasm-opt adds
-> no code. At `bcbef0b` (ENC-1756 merged with ENC-1796): `ok probe module == committed artifact,
+> names from the link map's CODE section. So PRESENT now means *linked*, i.e. emitted by wasm-ld
+> after `--gc-sections` and before wasm-opt. wasm-opt then inlines, merges identical functions and
+> drops what became unreachable. Of 2,502 unique link-map names, 1,713 survive as their own
+> function in a `--profiling-funcs` build (`dc::EncodePass::compileInto` is inlined, for one), so a
+> PRESENT function's code may live on in its callers, or as an identical twin, or not at all.
+> ABSENT is unchanged: wasm-opt adds no code. At `bcbef0b` (ENC-1756 merged with ENC-1796): `ok probe module == committed artifact,
 > byte for byte (sha256 6c3c4d457cd74f11…)`, **84 of 196** extracted, the same 16 zero-code
 > subsystems, EncodePass/LinearScale PRESENT, serializeScene/Recipe ABSENT. The gate was seen
 > to fail: with the -O0 artifact put back in place it exits **2**. The `--profiling-funcs`
