@@ -2454,6 +2454,10 @@ a browser app and a ratio-2 screen drew 13 px labels at 6.5 px. `EngineHost.setP
 now forwards to it on the manifest-path queue (never overtaking an earlier `loadManifest`; it holds
 across manifests). Re-check: `pnpm exec vitest run packages/dc-wasm/src/EngineHost.pixelRatio.test.ts`
 (ratio 2: 128 device-px gutter and label glyphs 2x as tall; ratio 1 byte-identical to never calling it).
+**Still open:** the ratio reaches gutters, axis fonts and axis line widths only — a manifest
+**data** mark gets no `lineWidth`, so at ratio 2 a data line is physically half as thick
+(`grep -n lineWidth core/src/manifest/ManifestSceneBinding.cpp`: only `styleCmd` and the guide
+site). Ticket ENC-1813.
 
 ---
 
