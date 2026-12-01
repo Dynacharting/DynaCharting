@@ -1346,6 +1346,159 @@ console.log("\n[manifest] scale.time@1 over a stream's ordinal x (ENC-1748)");
 }
 
 // ---------------------------------------------------------------------------
+// 3g2. scale.time@1 over a KEYED stream's event-time key — ENC-1805 (chart-fill
+//      SPEC D-m, D-h). A keyed schema has no timeBasis; the key's declared
+//      encoding is its clock (int64 ns of event time). COMPACT: the column is
+//      the step count n, t = base + n * step — every x tick segment sits at
+//      n = (T - base) / step with T on the clock grid and not on a round n
+//      (base 00:03), the 01:15 tick pinned at n = 72. FULL: the column is the
+//      ns value itself — every tick at v = T * 1e6 ns, on the clock grid. A key
+//      that is not the event-time key is refused by name.
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] scale.time@1 over a keyed event-time key (ENC-1805)");
+{
+  const baseMs = 1764460800000 + 3 * 60000; // 2025-11-30 00:03 UTC
+  const baseNs = BigInt(baseMs) * 1000000n;
+  const keyedBars = ({ wire, stepNs, eventTime = true, live = true }) => JSON.stringify({
+    name: "kbars", kind: "ohlc-bars", bufferId: 11, live,
+    fields: ["o", "h", "l", "c"].map((name) => ({ name, dtype: "STREAM_FIELD_DTYPE_FLOAT32" })),
+    recordLayout: "STREAM_RECORD_LAYOUT_KEYED",
+    keys: [{
+      name: "time", dtype: "STREAM_KEY_DTYPE_INT64", kind: "STREAM_KEY_KIND_ORDERED",
+      ...(eventTime ? { eventTime: true } : {}), grid: { int64Value: String(stepNs) },
+      encoding: {
+        ...(wire === "compact" ? { form: "STREAM_KEY_ENCODING_FORM_COMPACT" } : {}),
+        compact: { base: { int64Value: String(baseNs) }, step: { int64Value: String(stepNs) },
+          countDtype: "STREAM_KEY_COUNT_DTYPE_INT32" },
+      },
+    }],
+  });
+  const kView = (xScale, follow) => ({
+    version: "dc-manifest/1", id: "enc1805-keyed-time",
+    data: { sources: [{ id: "bars", type: "stream", stream: "kbars", keys: ["time"],
+      fields: ["o", "h", "l", "c"], consume: "latestPerBucket" }] },
+    layout: { type: "pane" },
+    scales: [xScale, { id: "sy", type: "linear", range: "height" }],
+    marks: [{
+      id: "candles", type: "candle", from: "bars", pipeline: "instancedCandle@1",
+      encoding: {
+        x: { scale: "xt", field: "time" },
+        yOpen: { scale: "sy", field: "o" }, yClose: { scale: "sy", field: "c" },
+        yHigh: { scale: "sy", field: "h" }, yLow: { scale: "sy", field: "l" },
+        width: { value: 0.004 },
+      },
+    }],
+    fit: [{ type: "fit.visibleX@1", scale: "sy" }],
+    ...(follow ? { follow: { type: "follow.live@1" } } : {}),
+    axes: [{ type: "x", scale: "xt" }],
+  });
+  // Records [key][o h l c][watermark]: key int32 n (compact) or int64 ns (full).
+  const kFrame = (wire, from, to, stepNs) => {
+    const kb = wire === "compact" ? 4 : 8, stride = kb + 16 + 8;
+    const out = new Uint8Array(13 + (to - from) * stride);
+    const dv = new DataView(out.buffer);
+    dv.setUint8(0, 1);
+    dv.setUint32(1, 11, true);
+    dv.setUint32(9, (to - from) * stride, true);
+    for (let i = from; i < to; ++i) {
+      let o = 13 + (i - from) * stride;
+      if (wire === "compact") dv.setInt32(o, i, true);
+      else dv.setBigInt64(o, baseNs + BigInt(i) * BigInt(stepNs), true);
+      o += kb;
+      const op = 100 + 20 * Math.sin(0.13 * i), cl = op + (i % 2 ? 1.5 : -1.25);
+      for (const v of [op, Math.max(op, cl) + 1, Math.min(op, cl) - 1, cl]) { dv.setFloat32(o, v, true); o += 4; }
+      dv.setBigInt64(o, 1n, true);
+    }
+    return out;
+  };
+  // The x tick segments the module drew, as values of the scale's column.
+  const tickValues = (h) => {
+    const vs = JSON.parse(h.viewportState());
+    const doc = JSON.parse(h.getSceneDocument(false));
+    const plot = doc.panes?.[String(MANIFEST_BASE + 1)]?.region;
+    const lineItem = Object.entries(doc.drawItems ?? {}).find(([id, d]) => Number(id) >= GUIDE_BASE && d.pipeline === "lineAA@1")?.[1];
+    const seg = lineItem && new Float32Array(Uint8Array.from(h.getRenderBufferBytes(doc.geometries[String(lineItem.geometryId)].vertexBufferId)).buffer);
+    const out = [], ms = [];
+    for (let i = 0; seg && i + 3 < seg.length; i += 4) {
+      if (seg[i] !== seg[i + 2]) continue;
+      const u = (seg[i] - plot.clipXMin) / (plot.clipXMax - plot.clipXMin);
+      out.push(vs.x0 + u * (vs.x1 - vs.x0));
+      // Through the clock window (17 digits); x0/x1 print 9, ~5 s at ns scale.
+      if (vs.time) ms.push(vs.time.t0 + u * (vs.time.t1 - vs.time.t0));
+    }
+    return { vs, out, ms };
+  };
+  const hosts = [];
+  const mk = (schemaJson, view) => {
+    const h = new Module.DcEngineHost();
+    hosts.push(h);
+    assert(h.loadFont(new Uint8Array(fontBytes)) === true, "loadFont(test_font.ttf)");
+    const r = h.registerStreamSchema(schemaJson);
+    assert(r.ok, `keyed bars schema registers${r.ok ? "" : ` — ${r.error}`}`);
+    const l = h.loadManifest(JSON.stringify(view));
+    assert(l.ok, `scale.time@1 on keyed key 'time' loads${l.ok ? "" : ` — ${l.error}`}`);
+    return h;
+  };
+  const hhmm = (t) => new Date(Math.round(t)).toISOString().slice(11, 16);
+
+  // COMPACT: base 00:03, 1-minute steps; a 60-step window following live.
+  {
+    const stepNs = 60000n * 1000000n;
+    const h = mk(keyedBars({ wire: "compact", stepNs }), kView({ id: "xt", type: "time", domain: [0, 60], range: [-1, 1] }, true));
+    await h.render(AW, AH);
+    const fr = h.ingestFrame(kFrame("compact", 0, 120, stepNs));
+    assert(fr.ok && fr.ingestedRecords === 120 && fr.droppedFrames === 0, `compact: 120 keyed bars ingest (${JSON.stringify(fr)})`);
+    assert(h.guideWarnings() === "[]", `compact: no guide warnings (${h.guideWarnings()})`);
+    const { vs, out: ns } = tickValues(h);
+    assert(vs.time && vs.time.t0 === baseMs + vs.x0 * 60000 && vs.time.t1 === baseMs + vs.x1 * 60000,
+      `compact: viewportState's time window is base + n * step (${JSON.stringify(vs.time)} for n [${vs.x0}, ${vs.x1}])`);
+    const tMs = ns.map((n) => baseMs + n * 60000);
+    const step = tMs.length >= 2 ? Math.round((tMs[1] - tMs[0]) / 60000) * 60000 : 0;
+    const off = tMs.map((t) => Math.abs(t - Math.round(t / step) * step)).reduce((a, b) => Math.max(a, b), 0);
+    assert(tMs.length >= 3 && step > 0 && off < 1000,
+      `compact: ${tMs.length} x ticks on the ${step / 60000}-minute CLOCK grid (worst ${off.toFixed(1)} ms off): ${tMs.map(hhmm).join(" ")}`);
+    const stepN = step / 60000;
+    assert(ns.filter((n) => Math.abs(n - Math.round(n / stepN) * stepN) < 0.05).length === 0,
+      `compact: ...and none on a round step count (n ${ns.map((n) => n.toFixed(2)).join(", ")})`);
+    assert(ns.some((n) => Math.abs(n - 72) < 0.01), "compact: pinned — the 01:15 UTC tick is at n = 72 = (01:15 - 00:03) / 1 min");
+  }
+
+  // FULL: the key travels as int64 ns; 10-minute bars, auto-domain, not live.
+  {
+    const stepNs = 10n * 60000n * 1000000n;
+    const h = mk(keyedBars({ wire: "full", stepNs, live: false }),
+      kView({ id: "xt", type: "time", domainFrom: { data: "bars", field: "time" }, range: [-1, 1] }, false));
+    await h.render(AW, AH);
+    const fr = h.ingestFrame(kFrame("full", 0, 114, stepNs));
+    assert(fr.ok && fr.ingestedRecords === 114, `full: 114 keyed bars ingest (${JSON.stringify(fr)})`);
+    assert(h.guideWarnings() === "[]", `full: no guide warnings (${h.guideWarnings()})`);
+    const { vs, ms: tMs } = tickValues(h);
+    assert(vs.time && Math.abs(vs.time.t0 - baseMs) <= 68720,
+      `full: viewportState's time window starts at the first bar to f32 precision (t0 ${vs.time?.t0}, first bar ${baseMs}; DC-L-1784 (1))`);
+    const step = tMs.length >= 2 ? Math.round((tMs[1] - tMs[0]) / 60000) * 60000 : 0;
+    // The tick positions come back through f32 clip coordinates over a ~19 h
+    // window: well under a second of read-back precision, far below the step.
+    const off = tMs.map((t) => Math.abs(t - Math.round(t / step) * step)).reduce((a, b) => Math.max(a, b), 0);
+    assert(tMs.length >= 3 && step >= 3600000 && off < 1000,
+      `full: ${tMs.length} x ticks on the ${step / 60000}-minute CLOCK grid (worst ${off.toFixed(0)} ms off): ${tMs.map(hhmm).join(" ")}`);
+    assert(tMs.every((t) => t >= baseMs - 70000 && t <= baseMs + 114 * 600000), "full: every tick is inside the bars' clock span 00:03..19:03");
+  }
+
+  // No clock: a key that is not the event-time key is refused by name.
+  {
+    const h = new Module.DcEngineHost();
+    hosts.push(h);
+    assert(h.registerStreamSchema(keyedBars({ wire: "compact", stepNs: 60000000000n, eventTime: false })).ok, "a keyed schema with no event-time key registers");
+    const l = h.loadManifest(JSON.stringify(kView({ id: "xt", type: "time", domain: [0, 60], range: [-1, 1] }, true)));
+    assert(!l.ok && /scale 'xt'/.test(l.error) && /not the schema's event-time key/.test(l.error), `...then scale.time@1 over it fails to load by name (${l.error})`);
+  }
+  for (const x of hosts) {
+    x.dispose?.();
+    x.delete?.();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 3h. font.resource@1 — ENC-1796: the manifest declares its font; THIS module
 //     publishes the reference (manifestFont), waits on it by name, draws labels
 //     once the bytes are loaded, refuses bytes it cannot parse, and names

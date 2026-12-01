@@ -65,17 +65,17 @@ ctest --test-dir build -R dc_d1_1_smoke              # run a single test by name
 The **default** build (no `-DDC_FETCH_DAWN`) builds `dc` + the pure-logic tests only — no renderer, fast, and needs no graphics API. To get the renderer + render/golden tests, opt into Dawn (see below).
 
 > **A green default `ctest` proves nothing about the renderer (LIMITATIONS.md DC-L01).** The
-> default configure registers **221** of the repo's **273** tests; the other **52** — every
+> default configure registers **222** of the repo's **274** tests; the other **52** — every
 > Dawn render and golden-parity test, the tier-0 check below, and every test that knows which
 > way up the renderer draws (ENC-1432) — plus `dc_gpu`, `dc_json_host` and the four headless
 > servers are excluded at *configure* time, so nothing
 > reports them as missing. "200/200 passed" is compatible with the renderer being completely
 > broken. Verify with
-> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (221) against
-> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (273). The pair moves as tests are added
+> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (222) against
+> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (274). The pair moves as tests are added
 > (188/231 before ENC-984, 189/232 before ENC-995, 190/233 before ENC-1249, 190/236 before
 > ENC-1257, 191/238 before ENC-1251 and before ENC-1253, 193/240 measured at `f907f93` under
-> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785); the **gap** is the number that
+> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785, 221/273 before ENC-1805); the **gap** is the number that
 > matters — it sat at **47** from ENC-1257 through ENC-1265, and **ENC-1432 moved it to 52** by
 > adding `dc_parity_origin` plus four Dawn-only negative controls. It is still exactly the
 > `DC_HAS_DAWN` block, every time: read the *difference*, not the left-hand number.
@@ -222,7 +222,7 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 1899333 B (1.90 MB) of budget 70000000 B … headroom …  (ENC-1785; 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
+bash scripts/check-wasm-size.sh   # ok   wasm size 1909886 B (1.91 MB) of budget 70000000 B … headroom …  (ENC-1805; 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,

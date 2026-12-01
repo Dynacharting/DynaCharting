@@ -156,8 +156,11 @@ std::vector<float> guideSegments(Host& h) {
 dc::GuideContext context(Host& h, const dc::GuideMeasure& measure) {
   const dc::Manifest& m = *h.mb.manifest();
   dc::GuideContext ctx{m, m.model().layout, h.mb.plotBox(), measure};
-  ctx.streamTimeBasis = [&h](const std::string& s, double& b, double& p) {
-    const dc::StreamSchema* sch = h.mb.streamSchemaByName(s);
+  // ENC-1805: the lookup is by scale id (the scale names its stream column).
+  ctx.streamTimeBasis = [&h, &m](const std::string& scaleId, double& b, double& p) {
+    const dc::ManifestModel::ScaleEntry* e = m.model().scaleEntry(scaleId);
+    if (!e || e->ordinalStream.empty()) return false;
+    const dc::StreamSchema* sch = h.mb.streamSchemaByName(e->ordinalStream);
     if (!sch || !sch->hasTimeBasis) return false;
     b = static_cast<double>(sch->baseMs);
     p = static_cast<double>(sch->periodMs);

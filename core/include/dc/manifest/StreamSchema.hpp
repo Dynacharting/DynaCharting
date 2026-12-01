@@ -155,6 +155,25 @@ struct StreamSchema {
 // unspecified and the result names the offending key or value.
 ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out);
 
+// ENC-1748, ENC-1805 — the CLOCK of one column of a stream: the affine map from
+// the column's value v to wall-clock epoch milliseconds,
+//     t_ms = baseMs + v * periodMs,
+// derived only from what the schema declares (chart-fill SPEC D-m, D-k):
+//   - `key` empty: the [x][fields] layout's x lane (a bar ordinal) through the
+//     schema's timeBasis: baseMs, periodMs as declared.
+//   - `key` names a KEYED key: only the schema's event-time key has a declared
+//     clock (treaty StreamKey.event_time: ORDERED INT64 nanoseconds of event
+//     time). With the compact form in effect the column holds the exact step
+//     count n, so t_ms = (base + n * step) / 1e6 (baseMs = base / 1e6, periodMs
+//     = step / 1e6); with the full form it holds the nanoseconds themselves
+//     (baseMs = 0, periodMs = 1e-6). `compact` says which form is in effect
+//     (the source's keyForm preference, else the form the records carry).
+// False when the column has no clock (no timeBasis; a keyed stream's x lane; a
+// key the schema does not declare or that is not its event-time key); `why`
+// then says which, as a clause ("the stream's schema has no timeBasis …").
+bool streamColumnClock(const StreamSchema& s, const std::string& key, bool compact,
+                       double& baseMs, double& periodMs, std::string* why = nullptr);
+
 // ENC-1785 — one range of a region over a KEYED stream's key space (treaty
 // dataplane.v1 KeyRange, ENC-1759; chart-fill SPEC D-l, D-s (i)). INCLUSIVE
 // [lo, hi], in the key's OWN units and dtype (the FULL form, never a compact step

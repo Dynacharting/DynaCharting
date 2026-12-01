@@ -226,8 +226,18 @@ struct ManifestModel {
     // binds one (domainFrom or a mark channel). A scale maps ONE kind of value:
     // epoch-ms timestamps or one stream's bars, never both. The host binding
     // refuses the stream's schema when it has no time basis (DC-L-1748).
+    //
+    // ENC-1805 — or a KEYED source's key column (`ordinalKey`, empty for the x
+    // lane), whose clock the key's declared encoding gives (streamColumnClock,
+    // StreamSchema.hpp): the event-time key, as a compact step count or as full
+    // nanoseconds. Which form the column holds is the source's keyForm
+    // preference for that key (`ordinalKeyForm`, absent: the form the records
+    // carry), so every column a scale maps must agree on stream, key AND that.
     bool acceptsStreamX{false};
     std::string ordinalStream;
+    std::string ordinalKey;
+    // -1: no keyForm preference for the key; else a Source::KeyForm value.
+    int ordinalKeyForm{-1};
     bool timestampBound{false};  // a timestamp column is bound (domainFrom / mark)
 
     bool acceptsDType(DType d) const {
