@@ -60,6 +60,8 @@ void registerDiscoverStartV1(InstructionRegistry& r);    // discover.start@1 (EN
 // ----- resource (ENC-1796) -----
 void registerFontSection(InstructionRegistry& r);        // the `font` section
 void registerFontResourceV1(InstructionRegistry& r);     // font.resource@1
+void registerPlaySection(InstructionRegistry& r);        // the `play` section (ENC-1795)
+void registerPlayFramesV1(InstructionRegistry& r);       // play.frames@1 (ENC-1795)
 
 // Register a built-in unit; a failure is a programming error and aborts.
 void mustAdd(InstructionRegistry& r, InstructionDef def);
