@@ -383,6 +383,26 @@ int main() {
     check(labels.empty() && said, "F: no schema yet: no time ticks, and a warning names why");
   }
 
+  // ===== G. a schema registered inside a frame: the next render redraws ====
+  // (review fix) Guides are scene edits, so registerStreamSchema does not
+  // redraw them inside a caller's frame; the next setSurfaceSize (which the
+  // host calls every render) must, even at an unchanged size with no ingest.
+  {
+    Host g;
+    g.mb.load(manifest());
+    const auto ticksOnly = [&g] { return guideSegments(g).size() / 4; };
+    const std::size_t before = ticksOnly();  // the spine only: no basis yet
+    check(g.cp.applyJsonText(R"({"cmd":"beginFrame"})").ok, "G: beginFrame");
+    check(g.mb.registerStreamSchema(schema()).ok(), "G: the schema registers inside the frame");
+    check(g.cp.applyJsonText(R"({"cmd":"commitFrame"})").ok, "G: commitFrame");
+    check(g.mb.setSurfaceSize(W, H).ok(), "G: the next render's setSurfaceSize (same size)");
+    bool stale = false;
+    for (const auto& w : g.mb.guideWarnings()) stale = stale || has(w, "no registered schema");
+    check(!stale && ticksOnly() > before,
+          "G: ...redraws the axis with the basis (segments " + std::to_string(before) + " -> " +
+              std::to_string(ticksOnly()) + ", no stale warning)");
+  }
+
   std::printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }
