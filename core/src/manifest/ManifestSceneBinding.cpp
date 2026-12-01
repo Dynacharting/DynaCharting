@@ -375,6 +375,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   columns_.clear();
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
+  keyed_.clear();        // ENC-1784
   hasXWindow_ = false;
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   queue_.clear();  // ENC-1718: requests were for the previous view
@@ -893,16 +894,42 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     return refuse(ManifestStatus::DanglingRef,
                   "no stream schema is registered for stream '" + stream + "'");
   }
-  if (schema->keyed()) {  // unreachable while a bound source exists (checkStreamBinding)
-    return refuse(ManifestStatus::BadParam,
-                  "stream '" + stream + "' is KEYED; its regions are not bound yet (ENC-1784)");
-  }
   std::vector<const ManifestModel::Source*> bound;
   for (const auto& src : manifest_->model().sources)
     if (src.stream == stream) bound.push_back(&src);
   if (bound.empty()) {
     return refuse(ManifestStatus::DanglingRef,
                   "no source of the loaded manifest uses stream '" + stream + "'");
+  }
+  if (schema->keyed()) {
+    // ENC-1784 (SPEC D-g): a region is just more data. Its records merge per key
+    // exactly as live ones do — the higher watermark wins. [x0, x1) bounds
+    // nothing here; discovered space over N keys is ENC-1785's.
+    if (!records && len != 0) return refuse(ManifestStatus::BadParam, "null records");
+    KeyedColumns kc;
+    if (ManifestResult r = decodeKeyedRecords(*schema, records, len, kc); !r.ok())
+      return refuse(r.status, r.message);
+    std::vector<KeyedIn> ins;
+    for (const auto* src : bound) {
+      ins.push_back(KeyedIn{src, {}, {}, {}});
+      ins.back().cols.resize(src->columns.size());
+      if (ManifestResult r = gatherKeyed(*schema, kc, ins.back()); !r.ok())
+        return refuse(r.status, "source '" + src->id + "': " + r.message);
+    }
+    KeyedOutcome ko;
+    if (kc.count) {
+      ManifestResult r = mergeKeyed(ins, /*live=*/false, ko);
+      if (!r.ok()) {
+        r.message = "ingestRegion: " + r.message;
+        out.result = r;
+        return out;
+      }
+    }
+    out.ingestedRecords = kc.count * bound.size();
+    out.replacedRows = ko.rewritten;
+    out.firstChangedRow = ko.firstChanged;
+    if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
+    return out;
   }
   // ENC-1718: this reply answers every request it overlaps — accepted or
   // refused, whole or partial. A request is retired whole, so whatever the
@@ -1313,16 +1340,46 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                                 "', but the stream's schema is kind '" + s.kind + "'",
                             src.id, "data.sources['" + src.id + "'].kind"};
     }
-    // ENC-1783: a KEYED stream decodes (decodeKeyedRecords), but landing its
-    // records in a source is the per-key merge's (ENC-1784; LIMITATIONS.md
-    // DC-L-1783). Refuse by name rather than read its bytes as [x][fields].
-    if (s.keyed()) {
+    // ENC-1784 (SPEC D-h, D-k): a KEYED stream binds to a source that names its
+    // keys (`keys`), and only to one; a source naming keys needs a KEYED stream.
+    // Never read KEYED bytes as [x][fields], nor the reverse.
+    if (s.keyed() && !src.keyed()) {
       return ManifestResult{ManifestStatus::BadParam,
                             label + ": the stream's records are in the KEYED layout (key "
-                                    "values, fields, watermark), which source.stream@1 does "
-                                    "not bind yet: a source holds [x][fields] records "
-                                    "(the per-key merge, ENC-1784, binds KEYED streams)",
-                            src.id, "data.sources['" + src.id + "'].stream"};
+                                    "values, fields, watermark), but the source declares no "
+                                    "`keys`; a KEYED stream binds to a source listing the "
+                                    "keys it uses (it has no x lane)",
+                            src.id, "data.sources['" + src.id + "'].keys"};
+    }
+    if (!s.keyed() && src.keyed()) {
+      return ManifestResult{ManifestStatus::BadParam,
+                            label + ": the source declares `keys`, but the stream's records "
+                                    "are in the [x][fields] layout, which has no keys",
+                            src.id, "data.sources['" + src.id + "'].keys"};
+    }
+    if (src.keyed()) {
+      for (const auto& k : src.streamKeys) {
+        const int ki = s.keyIndex(k);
+        if (ki < 0) {
+          std::string carried;
+          for (const auto& sk : s.keys) carried += (carried.empty() ? "" : ", ") + sk.name;
+          return ManifestResult{ManifestStatus::UnknownColumn,
+                                label + ": uses key '" + k +
+                                    "', which the stream's schema does not carry (its "
+                                    "keys are: " + carried + ")",
+                                src.id, "data.sources['" + src.id + "'].keys"};
+        }
+        auto pref = src.keyForm.find(k);
+        if (pref != src.keyForm.end() &&
+            pref->second == ManifestModel::Source::KeyForm::Compact &&
+            !s.keys[static_cast<std::size_t>(ki)].compactOffered) {
+          return ManifestResult{ManifestStatus::BadParam,
+                                label + ": keyForm prefers 'compact' for key '" + k +
+                                    "', but the stream's schema declares no compact form "
+                                    "for it (a manifest never invents an encoding, D-m)",
+                                src.id, "data.sources['" + src.id + "'].keyForm"};
+        }
+      }
     }
     // ENC-1698 (SPEC D5, §5 Q8): a LIVE stream needs a follow policy, and the
     // schema is what says a stream is live. No default: refuse, naming follow.*.
@@ -1362,7 +1419,9 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
       }
     }
     for (const auto& f : src.streamFields) {
-      if (s.laneOf(f) >= 0) continue;
+      if (s.keyed() ? std::find(s.fields.begin(), s.fields.end(), f) != s.fields.end()
+                    : s.laneOf(f) >= 0)
+        continue;
       std::string carried;
       for (const auto& sf : s.fields) carried += (carried.empty() ? "" : ", ") + sf;
       return ManifestResult{ManifestStatus::UnknownColumn,
@@ -1387,6 +1446,24 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
   }
   auto same = schemas_.find(s.bufferId);
   if (same != schemas_.end() && same->second == s) return {};  // a replay
+  // ENC-1784: held keyed rows are tuples (and step counts) of the keys as they
+  // were declared. A schema that redeclares a stream's keys while a source holds
+  // rows of it is refused: the held rows could not be compared with, or mean the
+  // same as, the new records. Re-load the manifest to start the source over.
+  if (manifest_) {
+    for (const auto& [bid, old] : schemas_) {
+      if (old.name != s.name || !old.keyed() || old.keys == s.keys) continue;
+      for (const auto& src : manifest_->model().sources) {
+        if (src.stream != s.name || rowCount(src.id) == 0) continue;
+        return fail(ManifestStatus::BadParam,
+                    "registerStreamSchema: stream '" + s.name +
+                        "' redeclares its keys while source '" + src.id + "' holds " +
+                        std::to_string(rowCount(src.id)) +
+                        " rows merged under the old ones; re-load the manifest to start "
+                        "the source over");
+      }
+    }
+  }
   // One name <-> one buffer id: the new schema supersedes any binding of
   // either. A record still in flight on a superseded buffer id is then counted
   // and dropped as unregistered, never bound to the new stream.
@@ -1456,6 +1533,7 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     std::size_t rows{0};
   };
   std::vector<Gather> gathers;  // in first-seen order (deterministic)
+  std::vector<KeyedIn> keyedIns;  // ENC-1784: keyed sources, first-seen order
   std::uint64_t unregFrames = 0, unregBytes = 0, unboundFrames = 0, unboundBytes = 0;
   std::uint64_t boundBytes = 0;
   std::size_t pos = 0;
@@ -1511,9 +1589,27 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     if (op != kOpAppend) {
       return refuse(ManifestStatus::BadParam, where + ": unknown op " + std::to_string(op));
     }
-    if (schema.keyed()) {  // unreachable: checkStreamBinding refuses the binding
-      return refuse(ManifestStatus::BadParam,
-                    where + ": KEYED records are not bound to a source yet (ENC-1784)");
+    if (schema.keyed()) {
+      // ENC-1784: decode by the declared key encodings, then gather per bound
+      // (keyed) source; the merge itself is pass 2's.
+      KeyedColumns kc;
+      if (ManifestResult r = decodeKeyedRecords(schema, body, payload, kc); !r.ok())
+        return refuse(ManifestStatus::BadParam, where + ": " + r.message);
+      boundBytes += payload;
+      for (const auto& src : manifest_->model().sources) {
+        if (src.stream != schema.name) continue;
+        KeyedIn* in = nullptr;
+        for (auto& e : keyedIns)
+          if (e.src == &src) in = &e;
+        if (!in) {
+          keyedIns.push_back(KeyedIn{&src, {}, {}, {}});
+          in = &keyedIns.back();
+          in->cols.resize(src.columns.size());
+        }
+        if (ManifestResult r = gatherKeyed(schema, kc, *in); !r.ok())
+          return refuse(r.status, where + ": source '" + src.id + "': " + r.message);
+      }
+      continue;
     }
     const std::size_t stride = schema.strideBytes();
     if (payload % stride != 0) {
@@ -1634,6 +1730,24 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
       return out;
     }
   }
+  // ENC-1784 — the keyed sources, merged per key (the higher watermark wins).
+  // Committed after the [x][fields] sources (LIMITATIONS.md DC-L-1784): by now
+  // every record has been validated, so only a structural rebuild failure can
+  // refuse it, and that rolls back the keyed sources alone.
+  bool keyedIn = false;
+  for (const auto& in : keyedIns) {
+    records += in.keys.size();
+    if (!in.keys.empty()) keyedIn = true;
+  }
+  if (keyedIn) {
+    KeyedOutcome ko;
+    ManifestResult r = mergeKeyed(keyedIns, /*live=*/true, ko);
+    if (!r.ok()) {
+      r.message = "ingestFrame: " + r.message;
+      out.result = r;
+      return out;
+    }
+  }
   out.ingestedBytes = static_cast<std::size_t>(boundBytes);
   dropUnregFrames_ += unregFrames;
   dropUnregBytes_ += unregBytes;
@@ -1643,7 +1757,7 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   out.droppedFrames = static_cast<std::size_t>(unregFrames + unboundFrames);
   // ENC-1718: a follow may have moved the view; a bound evicts behind it. The
   // records are in either way, so a discover failure is reported, not undone.
-  if (!staged.empty()) {
+  if (!staged.empty() || keyedIn) {
     if (ManifestResult r = discoverStep(); !r.ok()) {
       r.message = "ingestFrame: " + r.message;
       out.result = r;
@@ -2365,6 +2479,7 @@ void ManifestSceneBinding::clear() {
   columns_.clear();
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
+  keyed_.clear();        // ENC-1784
   queue_.clear();        // ENC-1718
   inFlight_.clear();
   // ENC-1695: everything the binding holds, stream schemas and counters too.
