@@ -823,7 +823,8 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
   assert(fr.ok, "B: the winners, in order, in one frame");
   const vA = manifestView(A);
   const vB = manifestView(B);
-  assert(vA.length === 1 && vA[0].g.vertexCount === 4, `A draws 4 keys, one vertex per key (got ${vA[0]?.g.vertexCount})`);
+  assert(vA.length === 1 && vA[0].g.vertexCount === 6,
+    `A draws 4 keys: 3 line2d segments, 6 vertices (got ${vA[0]?.g.vertexCount})`);
   assert(JSON.stringify(vA) === JSON.stringify(vB),
     "scrambled live + region ingest (lower watermarks later) === the winners in order: draw items, geometry, vertex bytes");
   for (const x of [A, B]) {
