@@ -6,11 +6,11 @@
  * and therefore export cleanly to PNG with the rest of the scene.
  *
  * WHY a helper (and why no JS-side atlas): the SDF glyph atlas is owned by the
- * C++ core (stb_truetype rasterization → shelf packing → chamfer distance-
- * transform SDF, uploaded as an R8 texture by DawnTextSdfBackend). It is NOT a
+ * C++ core (stb_truetype's exact SDF with a per-glyph margin → shelf packing,
+ * uploaded as an R8 texture by DawnTextSdfBackend; ENC-1810). It is NOT a
  * `setTexturePixels`/`textureId` texture, so JS cannot (and must not) build or
  * substitute its own atlas — doing so would be a shim that could never match the
- * compiled shader's baked SDF range + hardcoded smoothstep(0.45,0.55) edge. The
+ * compiled shader's fixed SDF spread + one-pixel coverage ramp (ENC-1810). The
  * ONLY correct way to drive textSDF@1 is: `loadFont(ttfBytes)` once, then, per
  * label, lay the string out with `setTextGeometry` into a `glyph8` geometry.
  *

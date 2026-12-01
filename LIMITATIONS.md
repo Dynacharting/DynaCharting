@@ -2620,7 +2620,8 @@ that still is not:
    No browser path uses that mode (`live_server` sets it and wires no atlas into its renderer).
 4. **Ink box vs quad.** A glyph quad is the ink box grown by the margin. `TextLayoutResult`
    carries the ink union (`inkMinX..inkMaxY`); `measureText`, the manifest guides' alignment and
-   the tooltip box read it. Code that measures text from the quad extents instead overstates it by
+   the tooltip box read it, and the C++ `AxisRecipe` now lays its labels out through `layoutText`
+   so its quads carry the margin too. Code that measures text from the quad extents instead overstates it by
    8 atlas texels a side (`dc_enc1696_axes` measures ink through the UV rect for this reason).
 5. **Atlas capacity.** Each cell now carries 16 texels of margin, so full ASCII of Liberation
    Sans fills 83% of a 512 atlas; the wasm host's atlas is 1024 (4x the room). A full atlas
@@ -2628,7 +2629,7 @@ that still is not:
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1810 --output-on-failure   # every glyph of "Price" / "18:58:30" vs stb's area raster at 11/13 px, DPR 1/2; legacy band FAILS
+ctest --test-dir build -R dc_enc1810 --output-on-failure   # every glyph of "Price" / "18:58:30" vs stb's area raster at 11/13 px, DPR 1/2, Fira + Liberation; margin drawn; legacy band FAILS
 grep -c 'DC_TEXTSDF_COVERAGE_WGSL R"WGSL' core/src/gpu/DawnTextSdfBackend.cpp   # 1: the fragment is built from the shared rule
 ```
 
