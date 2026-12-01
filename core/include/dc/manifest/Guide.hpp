@@ -85,11 +85,12 @@ struct GuideContext {
   // Whether a font is loaded at all. False: a guide draws no text and says so
   // (as opposed to a measure failing for one string with no glyph in the font).
   bool fontLoaded{true};
-  // ENC-1748 — the time basis of stream `stream` (t = baseMs + x * periodMs),
-  // from its registered schema. False when no schema with a basis is
-  // registered for it (or this is unset): a time axis over that stream's bars
-  // then draws no ticks rather than bar numbers.
-  std::function<bool(const std::string& stream, double& baseMs, double& periodMs)>
+  // ENC-1748 — the clock of the stream column time scale `scaleId` maps
+  // (t = baseMs + v * periodMs), from the stream's registered schema: its
+  // timeBasis for the x lane, or (ENC-1805) a keyed key's declared encoding.
+  // False when no schema giving that column a clock is registered (or this is
+  // unset): a time axis over it then draws no ticks rather than raw values.
+  std::function<bool(const std::string& scaleId, double& baseMs, double& periodMs)>
       streamTimeBasis;
 
   // Pane-local clip coordinate of `value` on scale `scaleId` along `dir`.
