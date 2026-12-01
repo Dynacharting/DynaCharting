@@ -33,6 +33,23 @@ set -euo pipefail
 # second source of truth that silently drifts from the first.
 EMSDK_VERSION="6.0.9"
 
+# --- optimisation level (ENC-1756, LIMITATIONS.md DC-L-1756) -----------------
+# Until ENC-1756 this script passed no -O flag and no CMAKE_BUILD_TYPE, so the
+# committed module was compiled AND linked at -O0: 6.91 MB, with loadManifest
+# ~17x and ingestColumns ~25x slower than an optimised build (ENC-1724).
+# -O3 was chosen by measurement over -O2 and -Os (DC-L-1756 has the table):
+# -O2 and -O3 run at the same speed and -O3 is 53 KB smaller; -Os is 10% smaller
+# again but loads ~70% slower.
+# It goes on BOTH the compile flags and the link flags: emcc's link step is
+# where binaryen (wasm-opt) runs, and with -sASYNCIFY that pass decides most of
+# the size. It is passed explicitly rather than via CMAKE_BUILD_TYPE=Release
+# on purpose: Release also adds -DNDEBUG, which would switch RapidJSON's
+# asserts off — a behaviour change, and this knob is meant to change ONLY the
+# optimisation level. No wasm feature is added either (no -pthread, -msimd128,
+# or -m<feature>): an optimised module validates under exactly the 8 features
+# the -O0 module declared (DC-L-1756 has the re-check).
+OPT_LEVEL="-O3"
+
 # Resolve the DynaCharting repo root (two levels up from this script's package).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
