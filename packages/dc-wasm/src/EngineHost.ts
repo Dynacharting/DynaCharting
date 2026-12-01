@@ -200,12 +200,37 @@ export type ManifestOp =
   | "clearManifest"
   | "setViewportInput"
   | "ingestRegion"
+  | "ingestRegionRanges"
   // ENC-1796 — the declared font was resolved and loaded (or why not). Always
   // asynchronous, so it is only ever reported through onManifestResult.
   | "manifestFont";
 
-/** ENC-1718 — one region request the engine queued (SPEC D10). x in bar ordinals, [x0, x1). */
-export type RegionRequest = { id: number; source: string; stream: string; x0: number; x1: number };
+/**
+ * ENC-1785 — one range of a region over a KEYED stream's keys: treaty
+ * dataplane.v1 `KeyRange` in protojson, INCLUSIVE `[lo, hi]` in the key's own
+ * units. An INT64 bound is a decimal string (exact past 2^53), a FLOAT64 one a
+ * number. A key a region does not name is unbounded.
+ */
+export type KeyRange = {
+  key: string;
+  lo: { int64Value: string } | { float64Value: number };
+  hi: { int64Value: string } | { float64Value: number };
+};
+
+/**
+ * ENC-1718 — one region request the engine queued (SPEC D10). x in bar ordinals, [x0, x1).
+ * ENC-1785 — on a KEYED source, x0/x1 are steps of its discover key and `ranges`
+ * carries that key's range (every other key left out, so all of it is asked
+ * for). Answer such a request with `ingestRegionRanges(stream, ranges, records)`.
+ */
+export type RegionRequest = {
+  id: number;
+  source: string;
+  stream: string;
+  x0: number;
+  x1: number;
+  ranges?: KeyRange[];
+};
 
 /** The outcome of one manifest-path call. */
 export type ManifestOutcome = {
@@ -218,7 +243,7 @@ export type ManifestOutcome = {
   /** ingestFrame only: records appended, and frames counted-and-dropped. */
   ingestedRecords?: number;
   droppedFrames?: number;
-  /** ingestRegion only: held rows the region superseded. */
+  /** ingestRegion / ingestRegionRanges only: held rows the region superseded. */
   replacedRows?: number;
   /** manifestFont only: the `src` it concerns. */
   font?: string;
@@ -228,6 +253,7 @@ type PendingManifestOp =
   | { op: "registerStreamSchema" | "loadManifest" | "setViewportInput"; json: string }
   | { op: "ingestFrame"; bytes: Uint8Array }
   | { op: "ingestRegion"; stream: string; x0: number; x1: number; bytes: Uint8Array }
+  | { op: "ingestRegionRanges"; stream: string; ranges: string; bytes: Uint8Array }
   | { op: "clearManifest" };
 
 export class EngineHost {
@@ -585,6 +611,25 @@ export class EngineHost {
   }
 
   /**
+   * ENC-1785 — answer a region request on a KEYED stream (chart-fill SPEC D-l,
+   * D-s): `ranges` exactly as the request carried them (or a reply header's),
+   * `records` whole KEYED records (no frame header). They merge per key, the
+   * higher watermark winning. Empty records mark the region
+   * discovered-and-empty, and it is not asked for again. Answer a request with
+   * ONE call (covered records and never-ingested space together): a reply
+   * retires every request it overlaps. Queued like any manifest call.
+   */
+  ingestRegionRanges(
+    stream: string,
+    ranges: KeyRange[] | string,
+    records: ArrayBuffer | Uint8Array,
+  ): ManifestOutcome {
+    const bytes = records instanceof Uint8Array ? records : new Uint8Array(records);
+    const json = typeof ranges === "string" ? ranges : JSON.stringify(ranges);
+    return this.manifestCall({ op: "ingestRegionRanges", stream, ranges: json, bytes });
+  }
+
+  /**
    * Draw items in the core's scene (recipe + manifest), or -1 when the core
    * cannot be read right now (not ready, or a render is in flight) — which is
    * not the same as "no view".
@@ -624,7 +669,7 @@ export class EngineHost {
       // Own the bytes: the caller may reuse or transfer its buffer (or hand a
       // view into wasm memory) before the queue drains.
       op = { op: "ingestFrame", bytes: op.bytes.slice() };
-    } else if (op.op === "ingestRegion") {
+    } else if (op.op === "ingestRegion" || op.op === "ingestRegionRanges") {
       op = { ...op, bytes: op.bytes.slice() };  // own the bytes, like a frame
     }
     this.pendingManifest.push(op);
@@ -657,6 +702,18 @@ export class EngineHost {
       }
       case "ingestRegion": {
         const r = core.ingestRegion(op.stream, op.x0, op.x1, op.bytes);
+        out = {
+          op: op.op,
+          ok: r.ok,
+          error: r.ok ? "" : r.error,
+          deferred,
+          ingestedRecords: r.ingestedRecords,
+          replacedRows: r.replacedRows,
+        };
+        break;
+      }
+      case "ingestRegionRanges": {
+        const r = core.ingestRegionRanges(op.stream, op.ranges, op.bytes);
         out = {
           op: op.op,
           ok: r.ok,
