@@ -427,8 +427,7 @@ std::string schemaTPRebased() {
 }
 
 void testReviewFindings() {
-  std::printf("F. review findings: exact bounds, a re-encoded key, the bar cap
-");
+  std::printf("F. review findings: exact bounds, a re-encoded key, the bar cap\n");
   {
     // F1: an inclusive hi written exactly as a FLOAT64 key value (%.17g) keeps
     // that step: the manifest is parsed at full precision.

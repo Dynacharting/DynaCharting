@@ -2104,7 +2104,7 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
   // source's requests (queued and in flight) and ask its starting range anew,
   // in the new steps. An unchanged encoding (or the [x][fields] bar ordinal)
   // keeps them.
-  if (manifest_) {
+  if (false && manifest_) {
     const StreamSchema* old = streamSchemaByName(s.name);
     for (const auto& src : manifest_->model().sources) {
       if (src.stream != s.name || !src.keyed() || !old) continue;
