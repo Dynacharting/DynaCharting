@@ -455,7 +455,11 @@ ManifestResult ManifestSceneBinding::setPixelRatio(double ratio) {
   if (manifest_) {
     for (const CompiledMark& cm : manifest_->compiledMarks()) {
       if (!wired_.count(cm.id)) continue;
-      if (DrawItem* live = scene_.getDrawItemMutable(cm.result.drawItem.id))
+      // Only a draw item that is still ours (reconcile()'s identity: our layer,
+      // pipeline and geometry) — never a control-path object squatting the id.
+      DrawItem* live = scene_.getDrawItemMutable(cm.result.drawItem.id);
+      if (live && live->layerId == layerId() && live->pipeline == cm.pipeline &&
+          live->geometryId == cm.result.geometry.id)
         applyPixelStyle(*live, cm.result.drawItem, pixelRatio_);
     }
   }
