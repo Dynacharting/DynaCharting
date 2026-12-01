@@ -820,6 +820,16 @@ public:
   // active, following, x0, x1, extent, transform:{sx,tx}}.
   std::string viewportState() const { return manifest_.viewportJson(); }
 
+  // ENC-1795 — play frames along a declared key (play.frames@1, chart-fill
+  // SPEC D-z): {"op":"seek","frame":n} | {"op":"step","by":k} |
+  // {"op":"live"}. The engine reads no clock: the host steps at its own pace
+  // to play, and seeks to scrub.
+  DcControlResult setPlayInput(const std::string& json) {
+    return toControlResult(manifest_.setPlayInput(json));
+  }
+  // The play state as JSON (copied string; ManifestSceneBinding::playJson).
+  std::string playState() const { return manifest_.playJson(); }
+
   // ENC-1698 — read a RENDER-store buffer (what the renderer draws), and its
   // content version. getBufferBytes() reads the ingest store, which never holds
   // compiled bytes (the manifest's vertex buffers, setTextGeometry's glyphs), so
@@ -1110,6 +1120,9 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       // ENC-1698 — local pan / zoom / reset of the manifest view.
       .function("setViewportInput", &DcEngineHost::setViewportInput)
       .function("viewportState", &DcEngineHost::viewportState)
+      // ENC-1795 — play / scrub the frames of a play.frames@1 view.
+      .function("setPlayInput", &DcEngineHost::setPlayInput)
+      .function("playState", &DcEngineHost::playState)
       .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes)
       .function("renderBufferVersion", &DcEngineHost::renderBufferVersion)
       // ENC-1718 — discover.*: region requests out, region records in.

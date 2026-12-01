@@ -129,6 +129,7 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerFollowSection(r);  // ENC-1698
   registerDiscoverSection(r);  // ENC-1718
   registerFontSection(r);  // ENC-1796
+  registerPlaySection(r);  // ENC-1795
 
   registerSourceColumnsV1(r);
   registerSourceStreamV1(r);  // ENC-1695
@@ -165,6 +166,7 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerDiscoverBoundV1(r);    // ENC-1718
   registerDiscoverStartV1(r);    // ENC-1786
   registerFontResourceV1(r);     // ENC-1796
+  registerPlayFramesV1(r);       // ENC-1795
 }
 
 }  // namespace detail

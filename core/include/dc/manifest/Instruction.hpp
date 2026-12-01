@@ -72,6 +72,7 @@ enum class InstructionCategory : std::uint8_t {
   Follow,
   Discover,
   Resource,  // ENC-1796 — a resource the host resolves (a font)
+  Play,      // ENC-1795 — frames played along a declared key (chart-fill D-z)
 };
 
 const char* toString(InstructionCategory c);

@@ -6,8 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:cfb6955e6450a64a`
-- 35 instructions in 11 sections
+- Fingerprint: `fnv1a64:eaa9272cd8117161`
+- 36 instructions in 12 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -32,6 +32,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | `axes` | list | guide | `axis` | `type` |  |  | Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane. |
 | `discover` | list | discover | `discover` | `type` |  |  | Discover (optional): per stream source, what the view does about undiscovered space. Without it the view stays inside the rows held. Needs the stream's schema to carry a time basis (x is a bar ordinal); a KEYED source is discovered along the key its marks place x by, which must be ordered and held as its compact step count. |
 | `font` | single | resource | `font` | `type` |  |  | The font (optional): the one font the manifest's text — axis tick labels and titles — is drawn with. The host resolves it and loads it into the engine's glyph atlas. A manifest with axes and no font loads, draws no text, and is warned (NoFont). |
+| `play` | single | play | `play` | `type` |  |  | Play (optional): the view draws one frame at a time along a declared key of a KEYED stream (time, bucketed at the frame rate). Absent: every row held is drawn. |
 
 ## Instructions
 
@@ -55,6 +56,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | [`mark.line@1`](#mark.line@1) | mark |
 | [`mark.point@1`](#mark.point@1) | mark |
 | [`mark.rect@1`](#mark.rect@1) | mark |
+| [`play.frames@1`](#play.frames@1) | play |
 | [`scale.band@1`](#scale.band@1) | scale |
 | [`scale.linear@1`](#scale.linear@1) | scale |
 | [`scale.point@1`](#scale.point@1) | scale |
@@ -1436,6 +1438,80 @@ Example:
         }
       }
     }]
+}
+```
+
+<a id="play.frames@1"></a>
+### `play.frames@1`
+
+Category: **play**
+
+Play frames along a declared key. The view draws ONE frame at a time: the merged per-key state (the higher watermark wins) of the rows whose `key` value is the frame's, base + n * step for frame n. Every other key maps to space as the marks say. Frames are the key's compact steps, so a step with no rows is an empty frame. The engine reads no clock: until the host moves it the view shows the newest frame held, following the data; the host plays and scrubs with setPlayInput ({"op":"step","by":k}, {"op":"seek","frame":n}, {"op":"live"}) and reads playState. Records merged into any frame — live, or a region reply filling earlier frames — are what that frame shows when played. The fill path and the region form are unchanged (chart-fill SPEC D-z).
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `source` | string | yes | non-empty | The source.stream@1 source to play (its `id`). It must be KEYED (it lists `keys`). |
+| `key` | string | yes | non-empty | The stream key frames are played along: time, bucketed at the frame rate. The stream's schema must declare it ORDERED with a compact form; one compact step is one frame. |
+
+References:
+
+- `source` names a **data** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-play-frames",
+  "data": {
+    "sources": [{
+        "id": "book",
+        "type": "stream",
+        "stream": "depth",
+        "keys": ["time", "price", "level"],
+        "fields": ["size"],
+        "consume": "latestPerBucket"
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [99, 101],
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "cells",
+      "type": "point",
+      "from": "book",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "price"
+        },
+        "y": {
+          "scale": "sy",
+          "field": "size"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.fixed@1",
+      "scale": "sy",
+      "min": 0,
+      "max": 10
+    }],
+  "follow": {
+    "type": "follow.live@1"
+  },
+  "play": {
+    "type": "play.frames@1",
+    "source": "book",
+    "key": "time"
+  }
 }
 ```
 

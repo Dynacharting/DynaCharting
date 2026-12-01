@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **226** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **227** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "226/226 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "227/227 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,15 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 278  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 226  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 279  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 227  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2285-2935` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 226 outside, 278 total — restamped by ENC-1786 on 2026-12-01 at `cd70337`+ENC-1786. (It was `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
+`core/CMakeLists.txt:2294-2944` — verified by counting, not assumed: 52 `add_test(` inside that
+one block, 227 outside, 279 total — restamped by ENC-1795 on 2026-12-01 at `057b26c`+ENC-1795. (It was `2285-2935`, 226/278, at ENC-1786's stamp; `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
-374, 391 and 2285, and the first three contain **no** `add_test` at all, so the "fourth hit"
+374, 391 and 2294, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
 
 **Target-level gap: 51 executables**, and the breakdown matters because two of the things people
@@ -2740,6 +2740,101 @@ Falsification, run once by hand: the same validate-node block against the module
 
 ---
 
+## DC-L-1795 — A played view draws one frame of ONE source, has no clock of its own, and cannot evict 🟡
+
+**Claim.** ENC-1795 (chart-fill SPEC `specs/2026-12-01-chart-fill/SPEC.md` D-z) adds the `play`
+section and `play.frames@1 {source, key}`. The named KEYED source is drawn one frame at a time: the
+rows of its per-key merged state (DC-L-1784, the higher watermark wins) whose `key` value is
+`base + n * step` for the frame `n` shown. The binding holds the merged state of every frame; the
+source's columns (what the marks encode, `rowCount`, `columnSource`) hold the shown frame only.
+Live records and region replies merge exactly as before (one region form, no fill-path change); a
+record for the shown frame redraws it, one for another frame is drawn when that frame is shown.
+What it does **not** do, each measured by `dc_enc1795_play_frames` (A–D) and validate-node:
+
+1. **The engine has no clock (D-f).** It never advances a frame on time. Until the host moves it
+   — and after `{"op":"live"}` — the view follows the newest frame held, so a live stream "plays"
+   as its data arrives. Playing a held range is the host calling `{"op":"step","by":1}` at its own
+   pace (the proof page does it once per animation frame); scrubbing is `{"op":"seek","frame":n}`.
+2. **Frames are the key's compact steps, not the frames that hold data.** A step with no rows is
+   an empty frame, drawn as nothing ("if there's no data, there's no data"); `step` does not skip
+   it. `playState` reports `held: [lo, hi]`, the lowest and highest frame holding rows, for a
+   scrubber's range. A frame is an int32 step count with |n| <= 2^24, like a discover key's.
+3. **The played key must be ORDERED with a declared compact form** (the step is the frame
+   period). A key with no compact form, a categorical key, or a key the schema lacks is refused by
+   name whichever of schema and manifest arrives second; a record off the declared grid is refused
+   like any keyed record. It need not be `eventTime`, and it need not be one of the source's
+   `keys` columns.
+4. **A frame change is a full rebuild of that frame**, never an O(Δ) append: every redraw refolds
+   from row 0 over the frame's rows (`sameAsFullBuild` at every frame in A). Cost is O(rows held)
+   to select plus O(frame rows) to encode, per step.
+5. **One played source per view; no eviction.** The section is Single. `discover.bound@1` on the
+   played source is refused at load, and `evictOutside` on it is refused: eviction is defined over
+   the drawn rows, and a played source's held state is every frame's. Its memory grows with every
+   frame merged until the manifest is reloaded or cleared.
+6. **Auto-domains and fits see the shown frame only.** A `domainFrom` scale or a data-driven fit
+   re-fits per frame, so an animation over one would rescale as it plays; declare literal domains
+   or `fit.fixed@1` for a stable view.
+7. **Discovery is unchanged.** A played source is discovered along the key its marks place x by
+   (DC-L-1785), not along the played key; playing into undiscovered frames asks for nothing. Asking
+   for frames as the playhead reaches them would be a new `discover.*` unit.
+8. **Size: +37,593 B of `.wasm`** (1,947,717 → 1,985,310, -O3): `PlayFrames.cpp`, now 87 of 199
+   `libdc.a` members extracted; 44 Embind methods (`setPlayInput`, `playState`).
+9. **Found and fixed on the way: the x axis was drawn one window-offset off the data after any
+   X re-anchor** (`core/src/manifest/Guide.cpp` `viewOf`). A guide maps a value through the X
+   scale's own domain and then applied `ViewState::transform`, which starts from the encode
+   *reference*; the two agree only while the reference is the domain. A refold on a fresh load with
+   the follow window in force re-anchors it to the window — every frame a played view draws — so in
+   Chrome the played axis sat one price step left of its line. `viewOf` now maps domain → window
+   directly (the same transform whenever the reference is the domain). Test D compares a played
+   frame with a no-play control holding only that frame: every shown x and the axis geometry
+   equal; red without the fix. In Chrome the two canvases differ by at most 8/255 on a 51x22 px AA
+   sliver. A pan past `kFitMaxRatio` re-anchors the same way and is fixed by the same change.
+10. **The proof page draws a line, not points**: `points@1`'s Dawn backend never re-uploads a
+   changed vertex buffer, so a played `mark.point` shows its first frame forever — ENC-1830
+   (not this ticket's; DC-L-1830 below).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1795_play_frames --output-on-failure   # A–D
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A25 'ENC-1795)' | grep -c FAIL   # -> 0
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh registerPlayFramesV1   # PRESENT
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                   # 1985310 at ENC-1795
+```
+Falsification, run once by hand: widening the frame filter in `frameReplacement` to `f` or `f + 1`
+turns 40 checks red, the acceptance among them.
+
+**Working around it.** (1) step from the host's own loop; (5) reload the manifest to drop held
+frames; (6) literal domains or `fit.fixed@1`.
+
+**Ticket.** None for (1)–(9); ENC-1830 for (10).
+
+**Verified at** the ENC-1795 branch (base `057b26c`), 2026-12-01 — every re-check above as shown.
+
+---
+
+## DC-L-1830 — A manifest `mark.point` draws its first bytes forever on the Dawn renderer 🟠
+
+**Claim.** `DawnPointsBackend::ensureGeoBuffers` (`core/src/gpu/DawnPointsBackend.cpp`) uploads a
+geometry's vertex buffer once and caches it by geometry id; unlike the line2d, lineAA and
+instanced backends it never compares `CpuBufferStore::getCpuDataVersion`. A `points@1` draw item
+whose bytes change (a `latestPerBucket` rewrite, a keyed merge, a `play.frames@1` frame) keeps
+drawing what it first uploaded. It also ignores `pointSize` (1 px; ENC-490). Found by ENC-1795 in
+Chrome on nvidia/ampere: the render store's bytes and version changed between frames 20 and 80, the
+canvas did not.
+
+**Re-check.**
+```bash
+grep -c getCpuDataVersion core/src/gpu/DawnPointsBackend.cpp     # 0 (DawnLine2dBackend.cpp: >0)
+```
+
+**Working around it.** Draw changing data with `mark.line` (lineAA@1) or an instanced mark.
+
+**Ticket.** ENC-1830.
+
+**Verified at** the ENC-1795 branch (base `057b26c`), 2026-12-01.
+
+---
+
 ## DC-L-1786 — A declared starting range is asked once per load, and does not move the view 🟡
 
 **Claim.** ENC-1786 (chart-fill SPEC `specs/2026-12-01-chart-fill/SPEC.md` D-s (iv)) adds
@@ -3160,6 +3255,10 @@ above as shown, plus `pnpm test` 520/520 and `validate-node.mjs` PASS.
 > subsystems, EncodePass/LinearScale PRESENT, serializeScene/Recipe ABSENT. The gate was seen
 > to fail: with the -O0 artifact put back in place it exits **2**. The `--profiling-funcs`
 > wording further down is the ENC-1112 mechanism, kept as history.
+>
+> **Restamped by ENC-1795 (2026-12-01):** `setPlayInput` and `playState` bring the surface to
+> **44 methods**; the census reads **87 of 199** members extracted (`PlayFrames.cpp` added), probe
+> == committed artifact byte for byte (sha256 `0a56d3e8…`), the zero-code subsystem list unchanged.
 >
 > **Restamped by ENC-1718 (2026-11-30):** `takeRegionRequests` and `ingestRegion` bring the
 > surface to **40 methods**, and the census to **83 of 195** members extracted
