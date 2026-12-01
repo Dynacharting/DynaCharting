@@ -86,7 +86,14 @@ async function fontLoaded(r: Rig) {
   expect(r.outcomes.find((o) => o.op === "manifestFont")).toMatchObject({ ok: true });
 }
 
-type Drawn = { paneXMin: number; labels: Float32Array; lines: Float32Array; warnings: string[]; scene: string };
+type Drawn = {
+  paneXMin: number;
+  labels: Float32Array;
+  lines: Float32Array;
+  markLineWidth: number;  // ENC-1813: the DATA line's draw-item lineWidth, device px
+  warnings: string[];
+  scene: string;
+};
 
 // Lay out at W x H device px, feed the view, and read what the renderer draws.
 async function drawn(r: Rig): Promise<Drawn> {
@@ -96,7 +103,7 @@ async function drawn(r: Rig): Promise<Drawn> {
   await r.core.render(W, H);
   const doc = JSON.parse(r.core.getSceneDocument(false)) as {
     panes?: Record<string, { region: { clipXMin: number } }>;
-    drawItems?: Record<string, { pipeline: string; geometryId: number }>;
+    drawItems?: Record<string, { pipeline: string; geometryId: number; lineWidth?: number }>;
     geometries?: Record<string, { vertexBufferId: number }>;
   };
   const bytesOf = (pipeline: string) => {
@@ -108,7 +115,13 @@ async function drawn(r: Rig): Promise<Drawn> {
     // A live heap view: copy it before the next call.
     return new Float32Array(Uint8Array.from(r.core.getRenderBufferBytes(geo.vertexBufferId)).buffer);
   };
+  // ENC-1813: the data mark lives below the guide range.
+  const mark = Object.entries(doc.drawItems ?? {}).find(
+    ([id, d]) => Number(id) >= BASE && Number(id) < GUIDE_BASE && d.pipeline === "lineAA@1",
+  );
+  expect(mark, "the data line's draw item").toBeDefined();
   return {
+    markLineWidth: mark![1].lineWidth ?? 1,
     paneXMin: doc.panes![String(BASE + 1)].region.clipXMin,
     labels: bytesOf("textSDF@1"),
     lines: bytesOf("lineAA@1"),
@@ -168,6 +181,38 @@ describe("EngineHost.setPixelRatio (ENC-1812) — real wasm", () => {
     const g2 = tallestGlyphPx(two.labels);
     expect(g1).toBeGreaterThan(4);
     expect(g2 / g1).toBeCloseTo(2, 2);
+
+    // ENC-1813: the DATA line keeps its physical width too — 1 layout px is
+    // 1 device px at ratio 1 and 2 at ratio 2 (the axes beside it already did).
+    expect(never.markLineWidth).toBe(1);
+    expect(one.markLineWidth).toBe(1);
+    expect(two.markLineWidth).toBe(2 * one.markLineWidth);
+  });
+
+  it("a live ratio change restyles the data line without re-encoding it (ENC-1813)", async () => {
+    const r = await rig();
+    expect(r.host.loadManifest(MANIFEST)).toMatchObject({ ok: true });
+    await fontLoaded(r);
+    const before = await drawn(r);
+    expect(before.markLineWidth).toBe(1);
+    const markBytes = () => {
+      const doc = JSON.parse(r.core.getSceneDocument(false)) as {
+        drawItems: Record<string, { pipeline: string; geometryId: number; lineWidth?: number }>;
+        geometries: Record<string, { vertexBufferId: number }>;
+      };
+      const [, d] = Object.entries(doc.drawItems).find(
+        ([id, d]) => Number(id) >= BASE && Number(id) < GUIDE_BASE && d.pipeline === "lineAA@1",
+      )!;
+      const buf = doc.geometries[String(d.geometryId)].vertexBufferId;
+      return { lineWidth: d.lineWidth ?? 1, bytes: Array.from(r.core.getRenderBufferBytes(buf)).join(",") };
+    };
+    const a = markBytes();
+    expect(r.host.setPixelRatio(2)).toMatchObject({ op: "setPixelRatio", ok: true, deferred: false });
+    await r.core.render(W, H);
+    const b = markBytes();
+    expect(b.lineWidth).toBe(2);
+    expect(b.bytes).toBe(a.bytes);  // restyled, not re-encoded
+    r.host.shutdown();
   });
 
   it("queued mid-render, it is applied after the loadManifest queued before it", async () => {
