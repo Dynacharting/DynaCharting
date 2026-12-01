@@ -379,6 +379,62 @@ int main() {
           "C: setPlayInput without play is refused by name");
   }
 
+  // ===== D. a played frame is drawn exactly as a view holding only it ========
+  // The control: the same view with no `play`, fed only the shown frame. Every
+  // frame a played view draws is a refold on a fresh load with the follow window
+  // in force, which re-anchors the X reference to the window; the x axis must
+  // still land on the data (Guide.cpp viewOf — found in Chrome, ENC-1795).
+  {
+    std::printf("D. a played frame draws as a view holding only that frame (axis included)\n");
+    const std::string axis = R"(,"layout":{"type":"pane"},"axes":[{"type":"axis.x@1","scale":"sx"}])";
+    Host P, C;
+    check(P.mb.load(manifest(R"({"type":"play.frames@1","source":"book","key":"time"})", axis))
+                  .ok() &&
+              C.mb.load(manifest("", axis)).ok(),
+          "played and control views (with an x axis) load");
+    for (Host* h : {&P, &C}) {
+      check(h->mb.registerStreamSchema(schema()).ok() && h->mb.setSurfaceSize(800, 600).ok(),
+            "schema + surface");
+    }
+    for (int n = 10; n <= 12; ++n) check(live(P, frameRecs(n, 1)).empty(), "played: frame in");
+    check(live(C, frameRecs(12, 1)).empty(), "control: frame 12 only");
+    check(drawn(P) == drawn(C), "the played view draws frame 12's rows, as the control does");
+    // Each data vertex where it is SHOWN: encoded x through the mark's transform.
+    auto shownX = [](const Host& h) {
+      std::vector<double> xs;
+      const dc::Id di = h.mb.drawItemIds().empty() ? 0 : h.mb.drawItemIds()[0];
+      const dc::DrawItem* item = h.scene.getDrawItem(di);
+      const dc::Geometry* g = item ? h.scene.getGeometry(item->geometryId) : nullptr;
+      if (!g) return xs;
+      double sx = 1.0, tx = 0.0;
+      if (const dc::Transform* t = h.scene.getTransform(item->transformId)) {
+        sx = t->params.sx;
+        tx = t->params.tx;
+      }
+      const auto n = h.store.getCpuDataSize(g->vertexBufferId) / 4;
+      const float* f = reinterpret_cast<const float*>(h.store.getCpuData(g->vertexBufferId));
+      for (std::size_t i = 0; i + 1 < n; i += 2) xs.push_back(sx * f[i] + tx);
+      return xs;
+    };
+    const auto px = shownX(P), cx = shownX(C);
+    bool same = !px.empty() && px.size() == cx.size();
+    for (std::size_t i = 0; same && i < px.size(); ++i) same = std::fabs(px[i] - cx[i]) < 1e-5;
+    check(same, "every point is shown at the same x (" + std::to_string(px.size()) + " values)");
+    auto guideBytes = [](const Host& h) {
+      const dc::Id buf = dc::ManifestSceneBinding::kIdBase + dc::ManifestSceneBinding::kGuideOffset;
+      const auto n = h.store.getCpuDataSize(buf);
+      const float* f = reinterpret_cast<const float*>(h.store.getCpuData(buf));
+      return std::vector<float>(f, f + n / 4);
+    };
+    const auto pg = guideBytes(P), cg = guideBytes(C);
+    bool gsame = !pg.empty() && pg.size() == cg.size();
+    for (std::size_t i = 0; gsame && i < pg.size(); ++i) gsame = std::fabs(pg[i] - cg[i]) < 1e-5f;
+    check(gsame, "the x axis spine and ticks are where the control draws them (" +
+                     std::to_string(pg.size() / 4) + " segments)");
+    check(has(P.mb.viewportJson(), R"("x1":100.5)"),
+          "the follow window ends at the newest price, not the domain — " + P.mb.viewportJson());
+  }
+
   // ===== C. refusals ========================================================
   {
     std::printf("C. refusals\n");
