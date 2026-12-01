@@ -20,6 +20,7 @@ struct V0ScaleKind {
   std::vector<DType> accepts;         // §6.1 #2 — the dtypes this scale maps
   bool multiField{false};             // domainFrom may name several fields
   bool niceParam{false};              // the unit takes `nice`
+  bool acceptsStreamX{false};         // ENC-1748: also a stream's f32 ordinal x lane
   std::function<std::unique_ptr<Scale>()> make;
   // Bind the auto-domain to `fields` of table `tid`; return the per-build refold.
   std::function<ScaleRefold(Scale* s, Id tid, const std::vector<std::string>& fields,
