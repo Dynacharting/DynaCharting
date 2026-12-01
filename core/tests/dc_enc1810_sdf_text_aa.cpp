@@ -39,6 +39,7 @@
 #include <fstream>
 #include <functional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -108,6 +109,7 @@ struct GlyphScore {
   char ch;
   double mae{0}, corr{0};
   int partial{0}, inked{0}, refPartial{0}, refInked{0};
+  double outsideInk{0};  // coverage summed over pixels whose centre is outside the ink box
 };
 
 // stb's exact-area raster of glyph `cp` with its pen at (penX, baseline row B,
@@ -164,6 +166,14 @@ std::vector<GlyphScore> scoreRun(const dc::GlyphAtlas& atlas, const stbtt_fontin
     if (r.glyphCount != 1) continue;
 
     GlyphScore s{ch};
+    // The margin: the outer half of each edge's ramp lies outside the ink box,
+    // and only a quad grown by GlyphInfo::pad draws it (ENC-1810).
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        const float px = x + 0.5f, py = H - y - 0.5f;
+        if (px < r.inkMinX || px > r.inkMaxX || py < r.inkMinY || py > r.inkMaxY)
+          s.outsideInk += mine.at(x, y);
+      }
     double sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
     int n = 0;
     for (int y = std::max(0, box[1] - 2); y < std::min(H, box[3] + 2); ++y)
@@ -187,7 +197,15 @@ std::vector<GlyphScore> scoreRun(const dc::GlyphAtlas& atlas, const stbtt_fontin
 }  // namespace
 
 int main(int argc, char** argv) {
-  const bool legacyAsMain = argc > 1 && std::strcmp(argv[1], "--legacy") == 0;
+  // [--legacy] [--font <path>] — the default font is the repo's test font
+  // (Fira Sans); ctest also runs Liberation Sans, the ticket's font, when the
+  // box has it.
+  bool legacyAsMain = false;
+  const char* fontPath = FONT_PATH;
+  for (int i = 1; i < argc; ++i) {
+    if (std::strcmp(argv[i], "--legacy") == 0) legacyAsMain = true;
+    else if (std::strcmp(argv[i], "--font") == 0 && i + 1 < argc) fontPath = argv[++i];
+  }
   std::printf("ENC-1810 SDF text anti-aliasing%s\n", legacyAsMain ? " [--legacy: EXPECTED TO FAIL]" : "");
 
   // ---- A. the rule's width, on a synthetic straight edge ---------------------
@@ -226,11 +244,11 @@ int main(int argc, char** argv) {
   dc::GlyphAtlas atlas;  // the browser's settings (dc_engine_host.cpp)
   atlas.setAtlasSize(1024);
   atlas.setGlyphPx(48);
-  check(atlas.loadFontFile(FONT_PATH), std::string("font ") + FONT_PATH);
+  check(atlas.loadFontFile(fontPath), std::string("font ") + fontPath);
   atlas.ensureAscii();
   std::vector<unsigned char> fontBytes;
   {
-    std::ifstream in(FONT_PATH, std::ios::binary);
+    std::ifstream in(fontPath, std::ios::binary);
     fontBytes.assign(std::istreambuf_iterator<char>(in), {});
   }
   stbtt_fontinfo font;
@@ -246,9 +264,13 @@ int main(int argc, char** argv) {
   // stb's area raster (corr), its per-pixel error is small (mae), and it keeps
   // at least 60% of the reference's share of partial-coverage pixels.
   constexpr double kMinCorr = 0.93, kMaxMae = 0.06, kMinPartialShare = 0.6;
+  // The margin pin: each glyph draws at least this much coverage (in pixel
+  // units) outside its ink box. A quad cut at the ink box draws exactly 0.
+  constexpr double kMinOutsideInk = 0.25;
 
   auto runAll = [&](const Coverage& cov, bool report) {
-    int bad = 0, aaBad = 0;
+    int bad = 0, aaBad = 0, marginBad = 0;
+    double minOutside = 1e9;
     for (float layoutPx : {11.0f, 13.0f})
       for (float dpr : {1.0f, 2.0f})
         for (const char* text : {"Price", "18:58:30"})
@@ -261,30 +283,36 @@ int main(int argc, char** argv) {
               const bool aaOk = share >= kMinPartialShare;
               if (!shapeOk) ++bad;
               if (!aaOk) ++aaBad;
+              if (s.outsideInk < kMinOutsideInk) ++marginBad;
+              minOutside = std::min(minOutside, s.outsideInk);
               if (report && (!shapeOk || !aaOk || penFrac == 0.0f))
                 std::printf("    %4.0fpx dpr%.0f pen+%.2f '%c': corr %.3f mae %.3f partial %2d/%2d"
-                            " (ref %2d/%2d, share %.2f)%s\n",
+                            " (ref %2d/%2d, share %.2f) outside-ink %.2f%s\n",
                             layoutPx, dpr, penFrac, s.ch, s.corr, s.mae, s.partial, s.inked,
-                            s.refPartial, s.refInked, share,
+                            s.refPartial, s.refInked, share, s.outsideInk,
                             shapeOk && aaOk ? "" : "  <-- FAIL");
             }
           }
-    return std::make_pair(bad, aaBad);
+    if (report) std::printf("    min outside-ink coverage %.2f px\n", minOutside);
+    return std::make_tuple(bad, aaBad, marginBad);
   };
 
   std::printf("B. \"Price\" and \"18:58:30\" at 11/13 px, DPR 1/2, vs stb's exact-area raster\n");
   const auto mine = runAll(legacyAsMain ? legacy : current, true);
-  check(mine.first == 0, "every glyph intact (corr >= " + std::to_string(kMinCorr) + ", mae <= " +
-                             std::to_string(kMaxMae) + "): " + std::to_string(mine.first) + " failing");
-  check(mine.second == 0, "every glyph anti-aliased (partial-pixel share >= " +
+  check(std::get<2>(mine) == 0, "every glyph draws its AA ramp past the ink box (>= " +
+                                    std::to_string(kMinOutsideInk) + " px of coverage): " +
+                                    std::to_string(std::get<2>(mine)) + " failing");
+  check(std::get<0>(mine) == 0, "every glyph intact (corr >= " + std::to_string(kMinCorr) + ", mae <= " +
+                             std::to_string(kMaxMae) + "): " + std::to_string(std::get<0>(mine)) + " failing");
+  check(std::get<1>(mine) == 0, "every glyph anti-aliased (partial-pixel share >= " +
                               std::to_string(kMinPartialShare) + " of the reference's): " +
-                              std::to_string(mine.second) + " failing");
+                              std::to_string(std::get<1>(mine)) + " failing");
 
   if (!legacyAsMain) {
     std::printf("C. negative control: the pre-ENC-1810 smoothstep(0.45, 0.55) band\n");
     const auto old = runAll(legacy, false);
-    check(old.second > 0, "the legacy band FAILS the anti-aliasing check (" +
-                              std::to_string(old.second) + " glyphs) — the check can fail");
+    check(std::get<1>(old) > 0, "the legacy band FAILS the anti-aliasing check (" +
+                              std::to_string(std::get<1>(old)) + " glyphs) — the check can fail");
   }
 
   std::printf(g_fail ? "FAILED (%d)\n" : "PASS\n", g_fail);
