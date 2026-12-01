@@ -135,8 +135,8 @@ KEYED stream.
 
 **A view asks before data only if its manifest says where to start (ENC-1786, LIMITATIONS.md
 DC-L-1786).** `discover.start@1 {source, lo, hi}` declares a starting range, inclusive, in the
-discover axis's own units (bar ordinals; on a KEYED source the discover key's values, an INT64 as a
-decimal string). It is requested once per load, as soon as the stream's schema is known, with no
+discover axis's own units (bar ordinals; on a KEYED source the discover key's values, an INT64 as an
+integer literal or a decimal string; manifests parse at full precision). It is requested once per load, as soon as the stream's schema is known, with no
 data and whatever the X window is; it needs no other discover unit and does not move the view.
 Without it, nothing is asked before data (DC-L-1718 (3)).
 
@@ -229,7 +229,7 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 1933715 B (1.93 MB) of budget 70000000 B … headroom …  (ENC-1786; 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
+bash scripts/check-wasm-size.sh   # ok   wasm size 1947717 B (1.95 MB) of budget 70000000 B … headroom …  (ENC-1786; 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,

@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:e618bbd1d3ede824",
+  "fingerprint": "fnv1a64:cfb6955e6450a64a",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -821,7 +821,7 @@
             "number"
           ],
           "required": true,
-          "doc": "The first value of the starting range, inclusive, in the units of the axis the source is discovered along: a bar ordinal on the [x][fields] layout; on a KEYED source, a value of the key its marks place x by. An INT64 key's value may be written as a decimal string, which is exact past 2^53."
+          "doc": "The first value of the starting range, inclusive, in the units of the axis the source is discovered along: a bar ordinal on the [x][fields] layout; on a KEYED source, a value of the key its marks place x by. An INT64 key's value is an integer literal or a decimal string, both exact."
         },
         {
           "name": "hi",

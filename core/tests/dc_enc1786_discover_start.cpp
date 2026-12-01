@@ -374,8 +374,8 @@ void testRefusals() {
        "a bar ordinal is a JSON number", "a string bound on a bar ordinal");
   both(kSchemaTP, manifestTP(startTP("100.5", q(at(100)))), "is not an integer",
        "an INT64 bound that is not an integer");
-  both(kSchemaTP, manifestTP(startTP("1764460800000000000", q(at(100)))), "past 2^53",
-       "an INT64 bound past 2^53 written as a JSON number");
+  both(kSchemaTP, manifestTP(startTP("1.7644608e18", q(at(100)))), "past 2^53",
+       "an INT64 bound past 2^53 written with an exponent");
   both(kSchemaTP, manifestTP(startTP("\"17644608e9\"", q(at(100)))), "is not a decimal int64",
        "a malformed decimal string");
   both(kSchemaTP, manifestTP(startTP(q(at(0) + 1), q(at(1) - 1))), "no requestable step",
@@ -384,13 +384,103 @@ void testRefusals() {
        "a range past the requestable steps (|n| > 2^24)");
   both(kSchemaBars,
        manifestBars(R"([{"type":"discover.start@1","source":"bars","lo":1.2,"hi":1.8}])"),
-       "no bar ordinal", "no bar ordinal in [lo, hi]");
+       "no holdable bar ordinal", "no bar ordinal in [lo, hi]");
+  both(kSchemaBars,
+       manifestBars(R"([{"type":"discover.start@1","source":"bars","lo":1e17,"hi":1e17}])"),
+       "no holdable bar ordinal", "a bar ordinal past 2^24 (the f32 x lane cannot hold it)");
   both(kSchemaTP,
        manifestTP(startTP(q(at(1)), q(at(2)),
                           R"(,{"type":"discover.start@1","source":"d","lo":"0","hi":"1"})")),
        "already has discover.start@1", "the unit twice on one source");
   both(kSchemaTP, manifestTP(R"([{"type":"discover.start@1","source":"d","lo":"0"}])"), "hi",
        "a missing bound");
+}
+
+// A FLOAT64 key: compact, base 0, step 0.1 (so step 14 is 1.4000000000000001).
+const std::string kSchemaFP = R"JSON({"name":"fp","kind":"depth-heatmap",
+ "fields":[{"name":"size","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
+ "live":true,"bufferId":11,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
+ "keys":[{"name":"p","dtype":"STREAM_KEY_DTYPE_FLOAT64","kind":"STREAM_KEY_KIND_ORDERED",
+   "grid":{"float64Value":0.1},
+   "encoding":{"form":"STREAM_KEY_ENCODING_FORM_COMPACT","compact":{
+     "base":{"float64Value":0},"step":{"float64Value":0.1},
+     "countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}}]})JSON";
+std::string manifestFP(const std::string& lo, const std::string& hi) {
+  return R"({"version":"dc-manifest/1","id":"enc1786f",
+"data":{"sources":[{"id":"d","type":"stream","stream":"fp","keys":["p"],
+  "fields":["size"],"consume":"latestPerBucket"}]},
+"scales":[{"id":"sx","type":"linear","domain":[0,50],"range":"width"},
+  {"id":"sy","type":"linear","range":"height"}],
+"marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
+  "encoding":{"x":{"scale":"sx","field":"p"},"y":{"scale":"sy","field":"size"}}}],
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":10}],
+"follow":{"type":"follow.live@1"},
+"discover":[{"type":"discover.start@1","source":"d","lo":)" + lo + R"(,"hi":)" + hi + "}]}";
+}
+// The TP schema with its time key's compact base moved to step 50's time.
+std::string schemaTPRebased() {
+  std::string s = kSchemaTP;
+  const std::string from = R"("base":{"int64Value":"1764460800000000000"})";
+  const std::string to = R"("base":{"int64Value":")" + i64s(at(50)) + R"("})";
+  s.replace(s.find(from), from.size(), to);
+  return s;
+}
+
+void testReviewFindings() {
+  std::printf("F. review findings: exact bounds, a re-encoded key, the bar cap\n");
+  {
+    // F1: an inclusive hi written exactly as a FLOAT64 key value (%.17g) keeps
+    // that step: the manifest is parsed at full precision.
+    Host h;
+    check(h.mb.registerStreamSchema(kSchemaFP).ok(), "FLOAT64 compact key schema registers");
+    const auto lr = h.mb.load(manifestFP("1", "1.4000000000000001"));
+    check(lr.ok(), "loads [" + lr.message + "]");
+    const auto qs = h.mb.takeRegionRequests();
+    check(qs.size() == 1 && qs[0].x0 == 10.0 && qs[0].x1 == 15.0,
+          "hi = step 14's exact value keeps step 14: " + fmtq(qs));
+  }
+  {
+    // F2: an integer literal past 2^53 is exact (2^53 + 1 is not 2^53).
+    Host h;
+    h.mb.registerStreamSchema(kSchemaTP);
+    const auto lr = h.mb.load(manifestTP(startTP(i64s(at(100)), i64s(at(149)))));
+    check(lr.ok(), "ns integer literals load [" + lr.message + "]");
+    const auto qs = h.mb.takeRegionRequests();
+    check(qs.size() == 1 && qs[0].x0 == 100.0 && qs[0].x1 == 150.0,
+          "integer literals are exact: steps [100,150): " + fmtq(qs));
+    Host g;  // one ns past step 100 as a literal: step 100 is NOT in [lo, hi]
+    g.mb.registerStreamSchema(kSchemaTP);
+    g.mb.load(manifestTP(startTP(i64s(at(100) + 1), i64s(at(149)))));
+    const auto gq = g.mb.takeRegionRequests();
+    check(gq.size() == 1 && gq[0].x0 == 101.0,
+          "a literal one ns past a step excludes it (no rounding through a double): " + fmtq(gq));
+  }
+  {
+    // F3: a re-registered schema that moves the discover key's steps before
+    // any data: the old-step request is dropped and the range asked anew.
+    Host h;
+    h.mb.registerStreamSchema(kSchemaTP);
+    h.mb.load(manifestTP(startTP(q(at(100)), q(at(149)))));
+    check(h.mb.queuedRegionRequests() == 1, "asked under the first encoding");
+    const auto rr = h.mb.registerStreamSchema(schemaTPRebased());
+    check(rr.ok(), "the re-based schema registers (no rows held) [" + rr.message + "]");
+    const auto qs = h.mb.takeRegionRequests();
+    check(qs.size() == 1 && qs[0].x0 == 50.0 && qs[0].x1 == 100.0 &&
+              qs[0].ranges.size() == 1 && qs[0].ranges[0].lo.i == at(100) &&
+              qs[0].ranges[0].hi.i == at(149),
+          "only the new-step request remains, for the same times: " + fmtq(qs));
+    check(fmt(h.mb.regionsInFlight("d")) == "[50,100)",
+          "nothing in flight under the old steps: " + fmt(h.mb.regionsInFlight("d")));
+  }
+  {
+    // F5: a bar range is capped at the holdable ordinals.
+    Host h;
+    h.mb.registerStreamSchema(kSchemaBars);
+    h.mb.load(manifestBars(R"([{"type":"discover.start@1","source":"bars","lo":0,"hi":1e15}])"));
+    const auto qs = h.mb.takeRegionRequests();
+    check(qs.size() == 1 && qs[0].x0 == 0.0 && qs[0].x1 == 16777217.0,
+          "lo 0, hi 1e15 asks bars [0, 2^24 + 1) only: " + fmtq(qs));
+  }
 }
 
 }  // namespace
@@ -401,6 +491,7 @@ int main() {
   testBars();
   testBound();
   testRefusals();
+  testReviewFindings();
   std::printf("\n%s (%d failed)\n", g_fail ? "FAIL" : "PASS", g_fail);
   return g_fail ? 1 : 0;
 }

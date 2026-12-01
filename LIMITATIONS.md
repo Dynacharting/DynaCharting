@@ -2746,47 +2746,57 @@ Falsification, run once by hand: the same validate-node block against the module
 `discover.start@1 {source, lo, hi}`: the first and last value, **inclusive**, of a starting range
 along the axis the source is discovered along — a bar ordinal on the `[x][fields]` layout; on a
 KEYED source, the key its marks place x by (DC-L-1785), in **its own units**. An INT64 key's bound
-may be a decimal string (exact past 2^53). As soon as the stream's schema is known — at load, or
+is an integer literal or a decimal string, both exact at any magnitude; the manifest is now parsed
+at full precision (as the schema and region ranges already were), so a FLOAT64 bound written as an
+exact key value (`%.17g`) is that value — the default parse misreads about one in five of them. As soon as the stream's schema is known — at load, or
 when the schema arrives second — the engine queues region requests for the steps whose values lie
 in `[lo, hi]`, less anything discovered or in flight, before any data and whatever the X window is.
 That retires DC-L-1718 (3)'s "nothing is asked before data" for any manifest that declares one.
 The bounds are data values: nothing in it reads a clock. What it does **not** do, each measured by
-`dc_enc1786_discover_start`:
+`dc_enc1786_discover_start` (A–F; F is the independent review's findings, each seen red before
+its fix):
 
 1. **Asked once per load.** A reply retires the request as any reply does (DC-L-1785 (3)); what a
    partial reply did not cover is **not** asked again by this unit (C). `discover.onEnter@1` asks
    for what the view enters, as before; reloading the manifest asks for the range anew. A
-   re-registered schema does not (A).
+   re-registered identical schema does not (A); one that moves the discover key's steps (dtype,
+   compact base or step) drops that source's queued and in-flight requests, which named old steps,
+   and asks the range anew in the new ones (F).
 2. **It does not move the view.** Before data the X window is the scale's placeholder domain and
    stays so; once the reply lands, what is shown is the X scale's, the fit's and the follow's. A
    view whose X domain is a fixed literal far from the range shows none of it until a follow or a
    pan takes it there. Moving the view to the range would be a separate declared policy.
 3. **The bound does not clip it before data** (D). `discover.bound@1` centres on the view, which
    before data is the placeholder; its in-flight clip now waits until the source holds something.
-   Once it does, the bound wins as before: a starting range wider than the bound is evicted
-   outside it after it lands.
+   Once it does, the bound wins as before: a starting range wider than the bound is fetched whole
+   and then evicted outside it — accepted with no warning (measured: start 1000 steps, bound 60,
+   1000 records ingested, 60 kept).
 4. **Refused, by name, whichever of schema and manifest arrives second** (E): `lo > hi`; a string
-   bound on a bar ordinal or a FLOAT64 key; an INT64 bound that is not an integer, or a JSON number
-   past 2^53; a malformed decimal; a range holding no REQUESTABLE step (DC-L-1785 (2)) or no bar
-   ordinal; the unit twice on one source. A range that could ask for nothing is an error, never a
-   silent no-op.
-5. **Size: +17,362 B of `.wasm`** (1,916,353 → 1,933,715, -O3): `DiscoverStart.cpp`, now 86 of 198
+   bound on a bar ordinal or a FLOAT64 key; an INT64 bound that is not an integer, or one written
+   with a fraction or exponent at or past 2^53; a malformed decimal; a range holding no REQUESTABLE
+   step (DC-L-1785 (2)), or no HOLDABLE bar ordinal (an integer with |x| <= 2^24, which the f32 x
+   lane holds exactly); the unit twice on one source. A range that could ask for nothing is an
+   error, never a silent no-op. A bar range reaching past 2^24 is asked only up to it (F).
+6. **Two sources on one stream each ask.** Discovered space is per source, so two sources reading
+   one stream with a starting range each queue two identical requests; one reply retires both.
+7. **Size: +31,364 B of `.wasm`** (1,916,353 → 1,947,717, -O3): `DiscoverStart.cpp`, now 86 of 198
    `libdc.a` members extracted. Still 42 Embind methods: no new export (the unit is data).
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1786_discover_start --output-on-failure    # A–E
-node packages/dc-wasm/scripts/validate-node.mjs | grep -A6 'ENC-1786)' | grep -c FAIL   # -> 0
+ctest --test-dir build -R dc_enc1786_discover_start --output-on-failure    # A–F
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A5 'ENC-1786)' | grep -c FAIL   # -> 0 (5 checks)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh registerDiscoverStartV1 startSteps   # PRESENT x2
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 1933715 at ENC-1786
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 1947717 at ENC-1786
 ```
 Falsification, run once by hand: skipping the start step in `discoverStep` (`if (true || …)`) turns
-11 checks red, the acceptance among them; dropping the bound's "holds something" guard turns D red.
+11 checks red, the acceptance among them; dropping the bound's "holds something" guard turns D red; the default (not full-precision)
+manifest parse and dropping the re-encode reset turn F's three checks red.
 
 **Working around it.** (1) declare `discover.onEnter@1` too, so the view asks for what it enters;
 (2) declare a follow policy, or an X domain that covers the range.
 
-**Ticket.** None for (1)–(5).
+**Ticket.** None for (1)–(7).
 
 **Verified at** the ENC-1786 branch (base `cd70337`), 2026-12-01 — every re-check above as shown.
 

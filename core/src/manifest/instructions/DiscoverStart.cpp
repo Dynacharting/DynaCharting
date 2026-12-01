@@ -4,6 +4,8 @@
 // DiscoverV1.hpp.
 #include "DiscoverV1.hpp"
 
+#include <cstdint>
+
 namespace dc {
 namespace detail {
 
@@ -11,12 +13,16 @@ namespace {
 
 // Hold one bound as written: the schema, not the manifest, says the key's
 // dtype, so neither form is converted here.
-void holdBound(const rapidjson::Value& v, bool& isText, double& num, std::string& text) {
+void holdBound(const rapidjson::Value& v, bool& isText, bool& isInt, double& num,
+               std::int64_t& i, std::string& text) {
   isText = v.IsString();
-  if (isText)
+  isInt = !isText && v.IsInt64();  // an integer literal, held exactly
+  if (isText) {
     text = v.GetString();
-  else
-    num = v.GetDouble();
+    return;
+  }
+  num = v.GetDouble();
+  if (isInt) i = v.GetInt64();
 }
 
 }  // namespace
@@ -31,8 +37,8 @@ void registerDiscoverStartV1(InstructionRegistry& r) {
                     "The first value of the starting range, inclusive, in the units "
                     "of the axis the source is discovered along: a bar ordinal on "
                     "the [x][fields] layout; on a KEYED source, a value of the key "
-                    "its marks place x by. An INT64 key's value may be written as a "
-                    "decimal string, which is exact past 2^53.")
+                    "its marks place x by. An INT64 key's value is an integer literal or "
+                    "a decimal string, both exact.")
           .req(),
       ParamSpec::of("hi", kParamNumber | kParamString,
                     "The last value of the starting range, inclusive, in the same "
@@ -78,8 +84,10 @@ void registerDiscoverStartV1(InstructionRegistry& r) {
     }
     e->started = true;
     e->startPath = n.where;
-    holdBound(n.json["lo"], e->startLoIsText, e->startLoNum, e->startLoText);
-    holdBound(n.json["hi"], e->startHiIsText, e->startHiNum, e->startHiText);
+    holdBound(n.json["lo"], e->startLoIsText, e->startLoIsInt, e->startLoNum, e->startLoInt,
+              e->startLoText);
+    holdBound(n.json["hi"], e->startHiIsText, e->startHiIsInt, e->startHiNum, e->startHiInt,
+              e->startHiText);
     return {};
   };
   mustAdd(r, std::move(d));
