@@ -3,7 +3,7 @@
 // A KEYED stream keyed by (time at the frame rate, price, depth level), one
 // field `size`. The manifest declares `play.frames@1` along `time`, so the view
 // draws one frame — the per-key merged state of one time step — at a time.
-// Frames 100..299 arrive as one LIVE frame; a moment later a REGION reply fills
+// keyed by (time, price, level). Frames 100..299 arrive as one LIVE frame; a moment later a REGION reply fills
 // the earlier frames 0..99 through the one region form (ingestRegionRanges), as
 // chart fill would. The engine reads no clock: this page is the host, and it
 // plays by stepping once per 100 ms of animation frames and scrubs by seeking.
@@ -19,8 +19,11 @@ const FONT_URL = new URL('../../../third_party/test_font.ttf', import.meta.url).
 const BUFFER_ID = 9;
 const BASE_NS = 1764581400000000000n; // 2026-12-01 09:30:00 UTC
 const STEP_NS = 100000000n; // one frame = 100 ms of event time (10 frames/s)
-const PRICES = 21; // 100.00 .. 101.00 by 0.05
-const LEVELS = 3;
+// A book ladder: 10 bid levels below 100.025 and 10 ask levels above it, one
+// level per price (so a line through a frame's rows, in tuple order, is clean).
+const PRICES = 20; // 99.55 .. 100.50 by 0.05
+const priceOf = (p: number) => 99.55 + 0.05 * p;
+const levelOf = (p: number) => (p < 10 ? 9 - p : p - 10);
 const LIVE_FROM = 100;
 const LIVE_TO = 300; // exclusive
 const REGION_TO = 100; // the region reply fills frames [0, 100)
@@ -58,15 +61,17 @@ const manifest = {
   layout: { type: 'pane' },
   font: { type: 'resource', src: FONT_URL },
   scales: [
-    { id: 'sx', type: 'linear', domain: [99.95, 101.05], range: [-1, 1] },
+    { id: 'sx', type: 'linear', domain: [99.5, 100.55], range: [-1, 1] },
     { id: 'sy', type: 'linear', range: [-1, 1] },
   ],
   marks: [
-    { id: 'depth', type: 'point', from: 'book',
+    // A line, not mark.point: the points@1 GPU backend never re-uploads a
+    // changed vertex buffer (a renderer defect outside ENC-1795), lineAA@1 does.
+    { id: 'depth', type: 'line', from: 'book',
       encoding: { x: { scale: 'sx', field: 'price' }, y: { scale: 'sy', field: 'size' },
-        size: { value: 7 }, color: { value: '#4fc3f7' } } },
+        color: { value: '#4fc3f7' } } },
   ],
-  fit: [{ type: 'fit.fixed@1', scale: 'sy', min: 0, max: 16 }],
+  fit: [{ type: 'fit.fixed@1', scale: 'sy', min: 0, max: 18 }],
   follow: { type: 'follow.holdOnPan@1' },
   axes: [
     { type: 'axis.x@1', scale: 'sx', title: 'Price' },
@@ -75,24 +80,25 @@ const manifest = {
   play: { type: 'play.frames@1', source: 'book', key: 'time' },
 };
 
-// A depth profile that moves with time: one size per (frame, price, level).
+// Depth that moves with time: one size per (frame, price, level) — deeper
+// levels hold more, and a wave runs through the book.
 const sizeAt = (n: number, p: number, l: number) =>
-  6 + 4 * Math.sin(0.09 * n + 0.45 * p + 1.3 * l) + 2 * l * (0.5 + 0.5 * Math.cos(0.05 * n));
+  2 + 0.9 * l + 2.5 * (1 + Math.sin(0.12 * n + 0.7 * p)) * (0.6 + 0.4 * Math.cos(0.05 * n + l));
 // KEYED records: [time n int32][price f64][level i64][size f32][watermark i64] = 32 B.
 function records(from: number, to: number, wm: number): Uint8Array {
-  const out = new Uint8Array((to - from) * PRICES * LEVELS * 32);
+  const out = new Uint8Array((to - from) * PRICES * 32);
   const dv = new DataView(out.buffer);
   let o = 0;
   for (let n = from; n < to; n++)
-    for (let p = 0; p < PRICES; p++)
-      for (let l = 0; l < LEVELS; l++) {
-        dv.setInt32(o, n, true);
-        dv.setFloat64(o + 4, 100 + 0.05 * p, true);
-        dv.setBigInt64(o + 12, BigInt(l), true);
-        dv.setFloat32(o + 20, sizeAt(n, p, l), true);
-        dv.setBigInt64(o + 24, BigInt(wm), true);
-        o += 32;
-      }
+    for (let p = 0; p < PRICES; p++) {
+      const l = levelOf(p);
+      dv.setInt32(o, n, true);
+      dv.setFloat64(o + 4, priceOf(p), true);
+      dv.setBigInt64(o + 12, BigInt(l), true);
+      dv.setFloat32(o + 20, sizeAt(n, p, l), true);
+      dv.setBigInt64(o + 24, BigInt(wm), true);
+      o += 32;
+    }
   return out;
 }
 function liveFrame(body: Uint8Array): Uint8Array {
