@@ -365,6 +365,43 @@ class ManifestSceneBinding {
   // The intervals of `sourceId` requested and not yet answered, ascending.
   std::vector<XInterval> regionsInFlight(const std::string& sourceId) const;
 
+  // ===== ENC-1795 — play frames along a declared key (chart-fill SPEC D-z) ======
+  //
+  // A manifest with `play.frames@1 {source, key}` draws ONE FRAME of that KEYED
+  // source at a time: the rows of its per-key merged state (ENC-1784) whose
+  // `key` value is base + n * step for the frame n shown. The binding keeps the
+  // merged state of EVERY frame; the source's columns (what the marks encode,
+  // rowCount, columnSource) hold the shown frame's rows only, in tuple order.
+  // A record merged into the shown frame — live or by a region reply — redraws
+  // it; a record merged into another frame is held, and drawn when that frame is
+  // shown. An empty step is an empty frame.
+  //
+  // The engine reads no clock (D-f). The frame moves on data or on these inputs:
+  //   seek {frame: n}  show frame n (an int32 step count) and hold there
+  //   step {by: k}     show the frame k steps from the one shown, and hold
+  //   live             follow the data again: show the newest frame held
+  // Until the first seek/step (and after live) the view follows the newest frame
+  // held, so a live stream plays as its data arrives. A host plays at its own
+  // pace by stepping (e.g. once per animation frame); scrubbing is a seek.
+  // Refused, with nothing changed: no manifest, no `play` in it, an unknown op or
+  // param, a frame that is not an integer step count with |n| <= 2^24 (the steps
+  // a key column holds exactly).
+  struct PlayInput {
+    enum class Op { Seek, Step, Live };
+    Op op{Op::Live};
+    double frame{0.0};  // Seek
+    double by{0.0};     // Step
+  };
+  ManifestResult setPlayInput(const PlayInput& in);
+  // {"op":"seek","frame":n} | {"op":"step","by":k} | {"op":"live"}
+  ManifestResult setPlayInput(const std::string& json);
+  // The play state as JSON: {"declared":false} without `play`; else {declared,
+  // source, key, following, hasFrame, frame (n, when hasFrame), value (the key
+  // value base + n * step, int64 as a decimal string), rows (the frame's rows),
+  // heldRows (every frame's), held: [lo, hi] (the lowest and highest frame
+  // holding rows) | null}.
+  std::string playJson() const;
+
   // ENC-1711 — the render surface size in pixels (the host's render(w,h)). A
   // manifest with `layout.pane@1` needs it to turn gutter reservations (pixels)
   // into a plot box (clip); with no reservation the plot box is the pane at any
@@ -575,6 +612,13 @@ class ManifestSceneBinding {
     // redeclares them is refused while rows are held (compared here, not against
     // the registered schema, which another registration may have displaced).
     std::vector<StreamKey> declared;
+    // ENC-1795 — a PLAYED source only (play.frames@1): its rows are every
+    // frame's, so `keys`/`wm` are parallel to `full` (per source column, the f32
+    // bytes of every held row), not to the drawn columns; `frame` is each row's
+    // frame (the played key's step count). The drawn columns are the rows of
+    // the frame shown.
+    std::vector<std::int32_t> frame;
+    std::vector<std::vector<std::uint8_t>> full;
   };
   std::unordered_map<std::string, KeyedState> keyed_;  // per source id
   // One call's decoded records for one keyed source: tuples, watermarks, and per
@@ -588,6 +632,7 @@ class ManifestSceneBinding {
     std::vector<KeyTuple> keys;
     std::vector<std::int64_t> wm;
     std::vector<std::vector<std::uint8_t>> cols;
+    std::vector<std::int32_t> frame;  // ENC-1795: a played source, per record
   };
   ManifestResult gatherKeyed(const StreamSchema& schema, const KeyedColumns& kc,
                              KeyedIn& in) const;
@@ -599,6 +644,17 @@ class ManifestSceneBinding {
     std::size_t firstChanged{static_cast<std::size_t>(-1)};
   };
   ManifestResult mergeKeyed(std::vector<KeyedIn>& ins, bool live, KeyedOutcome& outcome);
+
+  // ENC-1795 — play. Whether `sourceId` is the played source; the frame shown
+  // over merged state `st` (false: none — following, and nothing held); and the
+  // replacement that makes the drawn columns of `src` that frame's rows of `st`
+  // (fromRow = the first row that differs from what is drawn; rows == fromRow ==
+  // the drawn count when nothing differs).
+  bool played(const std::string& sourceId) const;
+  bool shownFrame(const KeyedState& st, std::int32_t& f) const;
+  Replacement frameReplacement(const ManifestModel::Source& src, const KeyedState& st) const;
+  bool playFollowing_{true};
+  std::int32_t playFrame_{0};
 
   ManifestResult rebuild();
   ManifestResult reconcile();
