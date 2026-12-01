@@ -99,6 +99,29 @@ int readEnum(const rapidjson::Value& v,
   return -1;
 }
 
+// RFC 8259 number: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+bool jsonNumber(const std::string& s) {
+  std::size_t i = 0, n = s.size();
+  auto digits = [&] {
+    const std::size_t from = i;
+    while (i < n && s[i] >= '0' && s[i] <= '9') ++i;
+    return i > from;
+  };
+  if (i < n && s[i] == '-') ++i;
+  if (i < n && s[i] == '0') ++i;
+  else if (!digits()) return false;
+  if (i < n && s[i] == '.') {
+    ++i;
+    if (!digits()) return false;
+  }
+  if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+    ++i;
+    if (i < n && (s[i] == '+' || s[i] == '-')) ++i;
+    if (!digits()) return false;
+  }
+  return i == n;
+}
+
 // A protojson double: a JSON number, or a string (a decimal, "NaN", "Infinity",
 // "-Infinity"). Non-finite values are read here and refused by the caller.
 bool readDouble(const rapidjson::Value& v, double& out) {
@@ -112,12 +135,16 @@ bool readDouble(const rapidjson::Value& v, double& out) {
   else if (s == "Infinity") out = std::numeric_limits<double>::infinity();
   else if (s == "-Infinity") out = -std::numeric_limits<double>::infinity();
   else {
-    if (s.empty() || !(s[0] == '-' || s[0] == '.' || (s[0] >= '0' && s[0] <= '9')))
-      return false;
+    // The JSON number grammar only (what protojson accepts in a string): strtod
+    // alone would also take ".5", "1.", hex and "inf".
+    if (!jsonNumber(s)) return false;
     errno = 0;
     char* end = nullptr;
     out = std::strtod(s.c_str(), &end);
-    if (errno != 0 || end != s.c_str() + s.size()) return false;
+    if (end != s.c_str() + s.size()) return false;
+    // ERANGE on overflow (±HUGE_VAL, refused as non-finite by the caller) is an
+    // error; on underflow strtod still returns the correctly rounded subnormal.
+    if (errno == ERANGE && std::isinf(out)) return false;
   }
   return true;
 }
@@ -298,7 +325,11 @@ bool StreamSchema::operator==(const StreamSchema& o) const {
 ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out) {
   out = StreamSchema{};
   rapidjson::Document doc;
-  doc.Parse(json.c_str(), json.size());
+  // Full precision: a key's float64 grid / compact base / step must parse to the
+  // exact double the producer marshalled, or a COMPACT key decodes to a different
+  // value here than everywhere else (treaty: "THE DECODE IS EXACT"). rapidjson's
+  // default path is off by a few ULP for long significands (ENC-1783 review).
+  doc.Parse<rapidjson::kParseFullPrecisionFlag>(json.c_str(), json.size());
   if (doc.HasParseError()) {
     return ManifestResult{ManifestStatus::BadJson,
                           std::string(kWhere) + ": not JSON: " +

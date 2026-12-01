@@ -35,6 +35,8 @@
 #include "dc/scene/ResourceRegistry.hpp"
 #include "dc/scene/Scene.hpp"
 
+#include <rapidjson/document.h>
+
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -461,6 +463,57 @@ void testValidation() {
     check(s.keys.size() == 1 && s.keys[0].compactBase.i == -5 && s.keys[0].compactStep.i == 3 &&
               s.keys[0].compactOnWire && s.keys[0].eventTime,
           "D: proto-name spelling reads the same values");
+  }
+
+  // Float64 scalars parse to the EXACT double the producer marshalled (review
+  // finding: rapidjson's default parse is off by ULPs for long significands, so a
+  // COMPACT float64 key would decode differently here than at the producer).
+  {
+    const double want = 0.07 * 3;  // 0.21000000000000002, Go protojson's spelling
+    auto bitsEq = [](double a, double b) { return std::memcmp(&a, &b, 8) == 0; };
+    rapidjson::Document fast;
+    fast.Parse("0.21000000000000002");
+    check(!bitsEq(fast.GetDouble(), want),
+          "D control: rapidjson's default parse misreads 0.21000000000000002 (the case "
+          "discriminates)");
+    for (const char* spelling : {"0.21000000000000002", "\"0.21000000000000002\""}) {
+      dc::StreamSchema s;
+      parse(one(std::string(R"({"name":"k","dtype":2,"kind":1,"encoding":{"form":2,"compact":{"base":{"float64Value":)") +
+                spelling + R"(},"step":{"float64Value":0.01},"countDtype":1}}})"),
+            s);
+      check(s.keys.size() == 1 && bitsEq(s.keys[0].compactBase.f, want),
+            std::string("D: float64 base ") + spelling + " parses bit-exact");
+    }
+    // A sweep in shortest round-trip form, the form a protojson producer emits.
+    std::uint64_t x = 0x9E3779B97F4A7C15ULL;
+    int wrong = 0;
+    for (int i = 0; i < 2000; ++i) {
+      x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+      const double v = 1.0 + static_cast<double>(x >> 11) / 9007199254740992.0 * 1e5;
+      char buf[40];
+      std::snprintf(buf, sizeof buf, "%.17g", v);
+      dc::StreamSchema s;
+      dc::parseStreamSchema(one(std::string(R"({"name":"k","dtype":2,"kind":1,"grid":{"float64Value":)") +
+                                buf + R"(},"encoding":{}})"),
+                            s);
+      if (s.keys.size() != 1 || !bitsEq(s.keys[0].grid.f, v)) ++wrong;
+    }
+    check(wrong == 0, "D: 2000 random %.17g float64 grids parse bit-exact (" +
+                          std::to_string(wrong) + " wrong)");
+  }
+  for (const char* lax : {"\".5\"", "\"1.\"", "\"0x1p3\"", "\"inf\"", "\" 1\"", "\"+1\"", "\"01\""}) {
+    dc::StreamSchema s;
+    auto r = dc::parseStreamSchema(
+        one(std::string(R"({"name":"k","dtype":2,"kind":1,"grid":{"float64Value":)") + lax +
+            R"(},"encoding":{}})"),
+        s);
+    check(!r.ok(), std::string("D refuses a float64 string outside JSON number grammar: ") + lax);
+  }
+  {
+    dc::StreamSchema s;
+    check(parse(one(R"({"name":"k","dtype":2,"kind":1,"grid":{"float64Value":"5e-324"},"encoding":{}})"), s) &&
+              s.keys[0].grid.f > 0,
+          "D accepts: a subnormal float64 string (strtod's ERANGE on underflow is not an error)");
   }
 
   // The [x][fields] layout is untouched.
