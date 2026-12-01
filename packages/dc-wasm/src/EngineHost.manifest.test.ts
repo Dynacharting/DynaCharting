@@ -390,18 +390,28 @@ describe("EngineHost viewport input (ENC-1746) — real wasm", () => {
     host.registerStreamSchema(JSON.stringify(schema));
     host.loadManifest(JSON.stringify(holdManifest));
     host.ingestFrame(barFrame(7, 20));
+    // Zoom first so the pan has room to move (a pan cannot leave discovered space).
+    host.setViewportInput(JSON.stringify({ op: "zoom", factor: 4, anchor: 1 }));
     const pan = host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.5 }));
     expect(pan).toMatchObject({ op: "setViewportInput", ok: true, deferred: true });
     expect(host.viewportState()).toBeNull();
     setRendering(host, false);
+    // Render over, ops still queued: a read now would be stale.
+    expect(host.viewportState()).toBeNull();
     drain(host);
     expect(outcomes.map((o) => `${o.op}:${o.ok}`)).toEqual([
       "registerStreamSchema:true",
       "loadManifest:true",
       "ingestFrame:true",
       "setViewportInput:true",
+      "setViewportInput:true",
     ]);
-    expect(view(host).following).toBe(false);
+    const v = view(host);
+    expect(v.following).toBe(false);
+    // The pan really moved the zoomed window back: its right edge is no longer
+    // the newest bar (x = 19), and its width is a quarter of the 20-bar span.
+    expect(v.x1).toBeLessThan(19);
+    expect(v.x1 - v.x0).toBeCloseTo(19 / 4);
     host.shutdown();
   });
 
