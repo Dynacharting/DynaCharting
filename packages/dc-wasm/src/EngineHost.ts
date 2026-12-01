@@ -508,10 +508,11 @@ export class EngineHost {
   /**
    * ENC-1746 — the manifest view's window as the core's JSON (`loaded`,
    * `following`, `x0`/`x1`, `extent`, `transform`), or null when the core
-   * cannot be read right now (not ready, or a render is in flight).
+   * cannot be read right now (not ready, or a render is in flight) or would
+   * answer stale (manifest calls are still queued ahead of this read).
    */
   viewportState(): string | null {
-    if (!this.ready || !this.core || this.rendering) return null;
+    if (!this.ready || !this.core || this.rendering || this.pendingManifest.length > 0) return null;
     return this.core.viewportState();
   }
 
