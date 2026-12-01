@@ -153,7 +153,7 @@ int main() {
     check(h.mb.ingestColumns("s", rows()).ok(), "A: ingest");
     check(countGuide(h, "lineAA@1") > 0 && countGuide(h, "textSDF@1") == 0,
           "A: before the font arrives: ticks, no text");
-    check(warned(h, "not loaded yet") && warned(h, "fonts/FiraSans-Regular.ttf") &&
+    check(warned(h, "no font is loaded yet") && warned(h, "fonts/FiraSans-Regular.ttf") &&
               !warned(h, "NoFont"),
           "A: ...and guideWarnings says it waits on THIS font (not NoFont)");
     const auto rep = validator.validate(manifestWith(kFont, kAxes));
