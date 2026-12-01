@@ -61,6 +61,7 @@ public:
   void setGlyphPx(std::uint32_t px) { glyphPx_ = px; }
   std::uint32_t glyphPx() const { return glyphPx_; }
   void setSdfRange(std::uint32_t r) { sdfRange_ = r; }
+  std::uint32_t sdfRange() const { return sdfRange_; }
   void setAtlasSize(std::uint32_t s);
 
   // When false, stores raw rasterized alpha instead of SDF.

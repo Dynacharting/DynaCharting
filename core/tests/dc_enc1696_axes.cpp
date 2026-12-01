@@ -143,10 +143,26 @@ const Item* find(const std::vector<Item>& v, const char* pipeline) {
 }
 
 // Every rect4 segment / glyph8 quad (x0, y0, x1, y1 at stride) inside `r`.
+// ENC-1810 — a glyph8 quad is the glyph's INK box grown by its SDF margin
+// (GlyphInfo::pad atlas px; transparent field the edge's AA ramp runs into).
+// Undo the margin with the quad's own UV rect, which spans ink + 2*pad texels
+// of the Host's 512 atlas, so placement is judged on the ink.
+double inkCorner(const Item& it, std::size_t i, int k) {
+  if (it.data.size() < i + 8) return it.data[i + k];
+  static const double pad = dc::GlyphAtlas().sdfRange();
+  const bool isX = (k % 2) == 0;
+  const double lo = it.data[i + (isX ? 0 : 1)], hi = it.data[i + (isX ? 2 : 3)];
+  const double texels = std::abs(it.data[i + (isX ? 6 : 7)] - it.data[i + (isX ? 4 : 5)]) * 512.0;
+  if (texels <= 2 * pad) return it.data[i + k];
+  const double inset = (hi - lo) * pad / texels;
+  return k < 2 ? it.data[i + k] + inset : it.data[i + k] - inset;
+}
+
 bool allInside(const Item& it, std::size_t stride, const dc::ClipRect& r, std::string* why) {
   for (std::size_t i = 0; i + 3 < it.data.size(); i += stride) {
     for (int k = 0; k < 4; k += 2) {
-      const double x = it.data[i + k], y = it.data[i + k + 1];
+      const double x = stride == 8 ? inkCorner(it, i, k) : it.data[i + k];
+      const double y = stride == 8 ? inkCorner(it, i, k + 1) : it.data[i + k + 1];
       if (!r.contains(x, y, 1e-5)) {
         if (why) *why = "(" + str(x) + ", " + str(y) + ") outside [" + str(r.xMin) + ", " +
                         str(r.xMax) + "] x [" + str(r.yMin) + ", " + str(r.yMax) + "]";
