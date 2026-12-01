@@ -2514,7 +2514,8 @@ a target: this is heavy software and its current size is acceptable. Three thing
 ```bash
 bash scripts/check-wasm-size.sh
 #  -> ok   wasm size 5483691 B (5.48 MB) of budget 70000000 B (70.00 MB) — 7.8% used, headroom 64516309 B (64.52 MB)
-#     (since ENC-1756: ok   wasm size 1754495 B (1.75 MB) … 2.5% used …)
+#     (since ENC-1756: ok   wasm size 1754495 B (1.75 MB) … 2.5% used …;
+#      since ENC-1783, KEYED schema parsing: 1775859 B (1.78 MB))
 bash scripts/check-wasm-size.sh --budget 5483690; echo $?
 #  -> FAIL … EXCEEDS budget 5483690 B … by 1 B … / 1   (the negative control; wasm-size.test.ts runs it too)
 ```

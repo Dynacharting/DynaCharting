@@ -205,14 +205,14 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 1754495 B (1.75 MB) of budget 70000000 B … headroom …  (ENC-1756, -O3)
+bash scripts/check-wasm-size.sh   # ok   wasm size 1775859 B (1.78 MB) of budget 70000000 B … headroom …  (ENC-1783; 1754495 B at ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
 LIMITATIONS.md DC-L-1112).** The browser surface is **41 methods** on the single
 Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
 `setViewportInput`, `viewportState`, `getRenderBufferBytes`, `renderBufferVersion`, and ENC-1696
-`setPixelRatio`, `guideWarnings`), and the module holds **84 of `libdc.a`'s 196 translation units** (ENC-1796, which added `manifestFont` and `FontResource.cpp`; 83 of 195 at ENC-1718; 80 of 192 at ENC-1696, 76 of 188 at
+`setPixelRatio`, `guideWarnings`), and the module holds **84 of `libdc.a`'s 197 translation units** (ENC-1783, whose `KeyedRecords.cpp` is not extracted — LIMITATIONS.md DC-L-1783; 84 of 196 at ENC-1796, which added `manifestFont` and `FontResource.cpp`; 83 of 195 at ENC-1718; 80 of 192 at ENC-1696, 76 of 188 at
 ENC-1698, 73 of 185 at ENC-1695, 71 of 183 at ENC-1697, 66 of 178 at
 ENC-1711, 64 of 176 at ENC-1693, 16 of 148 at ENC-1112). Sixteen `core/src/` subsystems that hold archive members
 still contribute **zero** functions — `recipe/` (20 TUs), `interaction/` (13),
