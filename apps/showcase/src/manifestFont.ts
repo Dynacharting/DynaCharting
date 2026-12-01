@@ -76,6 +76,16 @@ const manifest: Record<string, unknown> = {
 const FONT_PX = params.get('fontPx');
 if (FONT_PX) for (const a of manifest.axes as Record<string, unknown>[]) a.fontPx = Number(FONT_PX);
 if (withFont) manifest.font = { type: 'resource', src: FONT_URL };
+// `?line=1` adds a close-price line mark (lineAA@1, 1 layout px) over the
+// candles — ENC-1813 shot its width at devicePixelRatio 1 and 2.
+if (params.get('line') === '1') {
+  (manifest.marks as Record<string, unknown>[]).push({
+    id: 'close',
+    type: 'line',
+    from: 'bars',
+    encoding: { x: { scale: 'x', field: 'x' }, y: { scale: 'y', field: 'c' }, color: { value: '#ffd54f' } },
+  });
+}
 
 function barFrame(n: number): Uint8Array {
   const out = new Uint8Array(13 + n * 20);
