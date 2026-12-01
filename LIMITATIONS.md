@@ -2454,7 +2454,9 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
    mojibake; `loadManifest` refuses one by name instead.
 4. **Labels need a font, and no default one exists.** Until `loadFont`, an axis draws its spine
    and ticks only and `guideWarnings()` says so; the first `render()` after a font arrives draws
-   the labels.
+   the labels. *(ENC-1796: the manifest now DECLARES the font — `font.resource@1` — and
+   `EngineHost` resolves and loads it; axes with no declared font are warned `NoFont` at load
+   and in `guideWarnings()`. There is still no built-in default face. See DC-L-1796.)*
 5. **Day-and-longer time steps are epoch-modular**, because the ticks come from
    `TimeScale::ticks`: a "week" is aligned to the epoch (a Thursday) and a "month" is 30 days, not
    a calendar month. Sub-day grids (the minute/hour bars this path is for) are exact.
@@ -2477,13 +2479,14 @@ node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/axis.x@1 \/ axis.y@1 
 ```
 
 **Working around it.** (1) Give `size` from the widest label you expect, or read
-`guideWarnings()`. (2) Put a short unit in the title. (3) Transliterate. (4) `loadFont` before the
-first render. (5) Use a sub-day grid, or accept epoch-aligned weeks.
+`guideWarnings()`. (2) Put a short unit in the title. (3) Transliterate. (4) Declare
+`"font":{"type":"resource","src":…}` in the manifest (ENC-1796), or `loadFont` yourself. (5) Use a sub-day grid, or accept epoch-aligned weeks.
 
 **Ticket.** None for (1)–(6); (7) is an unticketed `guide.grid` unit.
 
 **Verified at** the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — both
-re-checks above PASS; default `ctest` 212/212.
+re-checks above PASS; default `ctest` 212/212. Restamped by ENC-1796 (touched `AxisV1.cpp`),
+2026-12-01 on base `0d9e477`: both re-checks PASS; default `ctest` 217/217.
 
 ---
 
@@ -2517,6 +2520,44 @@ DC-L-1112), or raise the constant as a decision on its own ticket.
 **Ticket.** None — this records a decision, not a defect.
 
 **Verified at** the ENC-1725 branch (base `cc5c2d6`), 2026-11-30 — both re-checks above as shown.
+
+---
+
+## DC-L-1796 — A manifest declares ONE font, it shares the host's one atlas, and a second font does not re-rasterise glyphs already packed 🟡
+
+**Claim.** `font.resource@1` (ENC-1796) gives a manifest exactly one font, and that font goes into
+the host's **single** `GlyphAtlas` — the same atlas the recipe/control path's `textSDF@1` text
+uses. Three consequences:
+
+1. **One font per host, not per manifest or per axis.** A manifest's font replaces whatever font
+   the host had loaded, for every text on the host. There is no family/weight/size selection: the
+   SDF atlas scales one face (rich typography is ENC-1797).
+2. **Replacing the font does not re-rasterise glyphs already in the atlas.**
+   `GlyphAtlas::loadFont` swaps the font bytes and keeps the packed glyph cache, so a glyph
+   rasterised from the first font keeps being drawn after a second, *different* font is loaded;
+   only glyphs not yet packed come from the new face. Loading the same font twice (the common
+   case — EngineHost skips a `src` it already loaded) is unaffected.
+3. **`src` is opaque to the engine.** The engine records it and never fetches it; what it means is
+   the host's choice. `@repo/dc-wasm`'s `EngineHost` fetches it as a URL relative to the page
+   unless the host passes `resolveFont`, so a manifest authored centrally (forum) must name a URL
+   every browser host can reach, or every host must supply a resolver for its references.
+
+What is *not* a limitation any more: before ENC-1796 `loadFont` accepted any bytes and reported
+success, so a bad font drew nothing silently. It now refuses bytes stb_truetype cannot open
+(bounds-checked table directory + `stbtt_InitFont`) and keeps the previous font.
+
+**Re-check.**
+```bash
+grep -n -A8 'bool GlyphAtlas::loadFont' core/src/text/GlyphAtlas.cpp   # assigns fontData_; never clears glyphs_
+ctest --test-dir build -R dc_enc1796_manifest_font --output-on-failure  # E: junk refused, good font kept
+```
+
+**Working around it.** Use one font per host. To switch faces, construct a new host (or clear the
+atlas with `setAtlasSize`, which drops every packed glyph and forces every text to re-lay out).
+
+**Ticket.** None for (2) yet; per-face atlases belong to the typography project, ENC-1797.
+
+**Verified at** the ENC-1796 branch (base `0d9e477`), 2026-12-01 — both re-checks above as shown.
 
 ---
 
