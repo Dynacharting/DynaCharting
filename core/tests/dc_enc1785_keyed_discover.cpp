@@ -311,14 +311,17 @@ void testRecords() {
   auto bad = grid(n0, n1, 5);
   bad.push_back({n1, 100.0, 0, 9.0f, 5});
   auto p = recs(bad);
+  const std::string before = fmt(h.mb.discoveredExtents("d"));
   auto rr = h.mb.ingestRegionRanges("tp", ranges, p.data(), p.size());
   check(!rr.result.ok() && has(rr.result.message, "outside the region"),
         "a record outside the ranges is refused: " + rr.result.message);
   check(h.mb.rowCount("d") == 40, "nothing was merged (40 rows)");
-  check(fmt(h.mb.discoveredExtents("d")) == "[100,120)", "nothing was discovered");
+  check(fmt(h.mb.discoveredExtents("d")) == before, "nothing was discovered");
   check(h.mb.regionsInFlight("d").empty(), "but the overlapped request is retired (re-asked)");
+  pan(h, 0.001);  // the next discover step (any view or data change) asks again
   const auto again = h.mb.takeRegionRequests();
-  check(again.size() == 1, "and asked again");
+  check(again.size() == 1 && again[0].x0 <= n0 + 1 && again[0].x1 == n1,
+        "and asked again on the next change");
 
   // The real reply: every step of it, two prices each.
   p = recs(grid(n0, n1, 5));

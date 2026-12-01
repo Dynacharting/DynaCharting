@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:261b46559bd2dfe4`
+- Fingerprint: `fnv1a64:683121ec434c04f8`
 - 34 instructions in 11 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -30,7 +30,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | `fit` | list | fit | `fit` | `type` |  |  | Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default. |
 | `follow` | single | follow | `follow` | `type` |  |  | Follow (required when a source is live): how the view's X window tracks a growing stream. One policy; no default. |
 | `axes` | list | guide | `axis` | `type` |  |  | Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane. |
-| `discover` | list | discover | `discover` | `type` |  |  | Discover (optional): per stream source, what the view does about undiscovered space. Without it the view stays inside the rows held. Needs the stream's schema to carry a time basis (x is a bar ordinal). |
+| `discover` | list | discover | `discover` | `type` |  |  | Discover (optional): per stream source, what the view does about undiscovered space. Without it the view stays inside the rows held. Needs the stream's schema to carry a time basis (x is a bar ordinal); a KEYED source is discovered along the key its marks place x by, which must be ordered and held as its compact step count. |
 | `font` | single | resource | `font` | `type` |  |  | The font (optional): the one font the manifest's text — axis tick labels and titles — is drawn with. The host resolves it and loads it into the engine's glyph atlas. A manifest with axes and no font loads, draws no text, and is warned (NoFont). |
 
 ## Instructions
@@ -301,7 +301,7 @@ Bound the source's discovered space to `extent` bars around the view: centred on
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
-| `source` | string | yes | non-empty | The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis. |
+| `source` | string | yes | non-empty | The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis, or, for a KEYED stream, a compact form for the key the marks place x by. |
 | `extent` | number | yes | integer; in [1, 1000000000] | How many bars (x ordinals) stay discovered: the bound is `extent` bars centred on the view's X window, widened to cover the window when the window is wider, and never reaching past the newest discovered bar. |
 
 References:
@@ -387,11 +387,11 @@ Example:
 
 Category: **discover**
 
-Let the view enter the source's undiscovered space, and rediscover it: whenever the view's X window (after a pan, a zoom, or a follow) covers bar ordinals the source has not discovered, the engine queues one region request {source, stream, x0, x1} per uncovered interval, in whole bars, for the host to take (takeRegionRequests) and answer (ingestRegion). A request in flight is not repeated; a reply retires every request it overlaps, so what it did not cover is asked for again. Space answered with no records is discovered-and-empty. Nothing is asked before the source has discovered anything. Under a follow policy the view pins to the newest live bar seen. Without this unit a pan only moves over the rows held.
+Let the view enter the source's undiscovered space, and rediscover it: whenever the view's X window (after a pan, a zoom, or a follow) covers bar ordinals the source has not discovered, the engine queues one region request {source, stream, x0, x1} per uncovered interval, in whole bars, for the host to take (takeRegionRequests) and answer (ingestRegion). A request in flight is not repeated; a reply retires every request it overlaps, so what it did not cover is asked for again. Space answered with no records is discovered-and-empty. Nothing is asked before the source has discovered anything. Under a follow policy the view pins to the newest live bar seen. Without this unit a pan only moves over the rows held. On a KEYED source the bars are the compact steps of the key the marks place x by, and each request also carries `ranges`: that key's range, inclusive, in its own units; every other key is left out, which asks for all of it. Such a request is answered with ingestRegionRanges.
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
-| `source` | string | yes | non-empty | The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis. |
+| `source` | string | yes | non-empty | The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis, or, for a KEYED stream, a compact form for the key the marks place x by. |
 
 References:
 
