@@ -568,6 +568,25 @@ int main() {
           "F2: back to ratio 1 is back to 1 px" + tag);
   }
 
+  // ===== F3 (ENC-1813 review). a squatter on a mark's id is not restyled =====
+  {
+    Host h;
+    h.mb.load(manifestWith(kLayout, ""));
+    h.mb.ingestColumns("s", rows(40));
+    const dc::Id di = h.mb.drawItemIds().empty() ? 0 : h.mb.drawItemIds().front();
+    const std::string sid = std::to_string(di);
+    h.cp.applyJsonText(R"({"cmd":"delete","id":)" + sid + "}");
+    h.cp.applyJsonText(R"({"cmd":"createPane","id":6100})");
+    h.cp.applyJsonText(R"({"cmd":"createLayer","id":6101,"paneId":6100})");
+    h.cp.applyJsonText(R"({"cmd":"createDrawItem","id":)" + sid + R"(,"layerId":6101})");
+    h.cp.applyJsonText(R"({"cmd":"setDrawItemStyle","drawItemId":)" + sid + R"(,"lineWidth":5})");
+    const dc::DrawItem* sq = h.scene.getDrawItem(di);
+    check(di && sq && sq->layerId == 6101 && sq->lineWidth == 5.0f, "F3: the squatter is in place");
+    h.mb.setPixelRatio(2.0);
+    sq = h.scene.getDrawItem(di);
+    check(sq && sq->lineWidth == 5.0f, "F3: setPixelRatio leaves a control-path draw item alone");
+  }
+
   // ===== G. no font: ticks, no text, a warning; text when a font arrives ======
   {
     Host h(false);

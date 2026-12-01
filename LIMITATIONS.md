@@ -2503,6 +2503,12 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
 > in `sync` and restyled in place on a ratio change (no re-encode; the render bytes do not move).
 > Ratio 1 is byte-identical to before. *(Of those fields the Dawn backends honour `lineWidth`,
 > the dash pattern and `cornerRadius`; `points@1` still ignores `pointSize` — ENC-490.)*
+> **Still NOT scaled — two pixel widths that are not draw-item fields** (found by ENC-1813's
+> review, out of its scope): (a) a `candle` mark's **wick** is a fixed 2-device-px half-width
+> inside `instancedCandle@1` (`DawnInstancedCandleBackend.cpp`, `2.0f / viewW`), so at ratio 2
+> it is half its physical width; (b) `instancedPointColor@1`'s per-row **size** column is pixels
+> packed into the vertex bytes (`EncodePass.cpp`) and is never multiplied by the ratio.
+> Ticket: none yet.
 
 **Re-check.**
 ```bash
