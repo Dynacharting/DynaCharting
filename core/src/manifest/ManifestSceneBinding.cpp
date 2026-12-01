@@ -1535,7 +1535,7 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
   }
   std::vector<KeyedIn> ins;
   for (const auto* src : bound) {
-    ins.push_back(KeyedIn{src, src->id, schema->keys, {}, {}, {}});
+    ins.push_back(KeyedIn{src, src->id, schema->keys, {}, {}, {}, {}});
     ins.back().cols.resize(src->columns.size());
     if (ManifestResult r = gatherKeyed(*schema, kc, ins.back()); !r.ok())
       return refuseRetired(r.status, "source '" + src->id + "': " + r.message);
@@ -1959,6 +1959,33 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
         }
       }
     }
+    // ENC-1795 (chart-fill SPEC D-z): the played key is time bucketed at the
+    // frame rate — a key of this stream, ORDERED, with a declared compact form
+    // whose step is one frame. A key with no steps has no frames to play.
+    if (const auto& play = m.model().play; play.declared && play.sourceId == src.id) {
+      const int pk = s.keyIndex(play.key);
+      std::string why;
+      if (pk < 0) {
+        std::string carried;
+        for (const auto& sk : s.keys) carried += (carried.empty() ? "" : ", ") + sk.name;
+        return ManifestResult{ManifestStatus::UnknownColumn,
+                              label + ": " + play.instruction + " plays key '" + play.key +
+                                  "', which the stream's schema does not carry (its keys "
+                                  "are: " + carried + ")",
+                              src.id, "play.key"};
+      }
+      const StreamKey& k = s.keys[static_cast<std::size_t>(pk)];
+      if (k.kind != StreamKey::Kind::Ordered)
+        why = "is CATEGORICAL (frames are an ordered key's steps)";
+      else if (!k.compactOffered)
+        why = "declares no compact form, so it has no step: one compact step is one frame";
+      if (!why.empty()) {
+        return ManifestResult{ManifestStatus::BadParam,
+                              label + ": " + play.instruction + " plays key '" + k.name +
+                                  "', which " + why,
+                              src.id, "play.key"};
+      }
+    }
     // ENC-1698 (SPEC D5, §5 Q8): a LIVE stream needs a follow policy, and the
     // schema is what says a stream is live. No default: refuse, naming follow.*.
     if (s.live && !m.model().follow.declared) {
@@ -2273,7 +2300,7 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
         for (auto& e : keyedIns)
           if (e.src == &src) in = &e;
         if (!in) {
-          keyedIns.push_back(KeyedIn{&src, src.id, schema.keys, {}, {}, {}});
+          keyedIns.push_back(KeyedIn{&src, src.id, schema.keys, {}, {}, {}, {}});
           in = &keyedIns.back();
           in->cols.resize(src.columns.size());
         }
