@@ -748,6 +748,13 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1785_keyed_discover PRIVATE dc)
   add_test(NAME dc_enc1785_keyed_discover COMMAND dc_enc1785_keyed_discover)
+  # ENC-1786 (chart-fill SPEC D-s (iv)): discover.start@1, a manifest-declared
+  # starting range — a view loaded with no live data asks for it.
+  add_executable(dc_enc1786_discover_start
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1786_discover_start.cpp"
+  )
+  target_link_libraries(dc_enc1786_discover_start PRIVATE dc)
+  add_test(NAME dc_enc1786_discover_start COMMAND dc_enc1786_discover_start)
   # ...and the no-FMA guard, tested in a build where fusing CAN happen: the
   # decoder's own TU compiled with -mfma -ffp-contract=fast, plus a control that
   # must fuse. x86-64 GCC/Clang only; SKIP (77) on a CPU with no FMA unit.
