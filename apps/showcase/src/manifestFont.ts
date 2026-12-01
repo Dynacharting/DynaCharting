@@ -7,12 +7,17 @@
 // and the engine draws the tick labels through its own glyph atlas.
 //
 // Served by the showcase dev server at /manifest-font.html. `?font=0` drops the
-// font section (the NoFont case). State for a driver: window.__manifestFont.
+// font section (the NoFont case); `?fontSrc=<url>` declares a different font.
+// State for a driver: window.__manifestFont.
 import { EngineHost, type ManifestOutcome } from '@repo/dc-wasm';
 import type { DcEngineHostInstance } from '@repo/dc-wasm';
 
-const FONT_URL = new URL('../../../third_party/test_font.ttf', import.meta.url).href;
-const withFont = new URLSearchParams(location.search).get('font') !== '0';
+const params = new URLSearchParams(location.search);
+// `?fontSrc=<url>` declares another font (ENC-1810 shot Liberation Sans, the
+// customer-layer font, through it); the default is the repo's test font.
+const FONT_URL =
+  params.get('fontSrc') ?? new URL('../../../third_party/test_font.ttf', import.meta.url).href;
+const withFont = params.get('font') !== '0';
 
 // 2026-12-01 09:30 UTC, one bar a minute — clock-time ticks like 09:30, 10:00.
 const BASE_MS = Date.UTC(2026, 11, 1, 9, 30);
