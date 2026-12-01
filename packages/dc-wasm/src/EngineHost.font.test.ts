@@ -212,6 +212,8 @@ describe("EngineHost manifest font (ENC-1796) — real wasm", () => {
     expect(r.host.manifestFontStatus()).toEqual({ src: FONT_SRC, loaded: false, pending: false });
     // Not stranded: the same manifest again resolves its font again.
     r.host.loadManifest(manifestWith({ type: "resource", src: FONT_SRC }));
+    await new Promise((res) => setTimeout(res, 0));
+    release(fontBytes);  // the second resolve
     await settle(r, 2);
     expect(r.calls).toEqual([FONT_SRC, FONT_SRC]);
     expect(r.host.manifestFontStatus()).toEqual({ src: FONT_SRC, loaded: true, pending: false });
