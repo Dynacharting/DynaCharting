@@ -11,7 +11,7 @@
 //   B. The x axis ticks are wall-clock times: every label is a whole multiple of
 //      the tick step in CLOCK time while its bar number is not (the basis starts
 //      3 minutes past the hour), and each tick segment the binding drew sits at
-//      the bar (T - baseMs) / periodMs — pinned for the 01:10 tick at bar 67.
+//      the bar (T - baseMs) / periodMs — pinned for the 01:15 tick at bar 72.
 //      viewportJson's time window is baseMs + x * periodMs.
 //   C. The same manifest with domainFrom on the stream's x (no literal domain)
 //      auto-domains in bars.
@@ -79,7 +79,7 @@ std::string schema(bool timeBasis = true) {
 // A candle chart on scale.time over the stream's x: a 60-bar window following
 // live, with an x axis. `xScale` replaces the x scale's declaration.
 std::string manifest(const std::string& xScale =
-                         R"({"id":"xt","type":"time","domain":[0,60],"range":"width"})",
+                         R"({"id":"xt","type":"time","domain":[0,60],"range":[-1,1]})",
                      const std::string& xAxisScale = "xt") {
   return R"({"version":"dc-manifest/1","id":"enc1748",
 "data":{"sources":[{"id":"bars","type":"stream","stream":"bars","fields":["o","h","l","c"],
@@ -260,17 +260,17 @@ int main() {
     check(placed == static_cast<int>(ts.size()),
           "B: every labelled tick segment sits at bar (T - baseMs) / periodMs (" +
               std::to_string(placed) + "/" + std::to_string(ts.size()) + ")");
-    // The pin: 01:10 UTC is bar 67 under baseMs 00:03, periodMs 60000.
+    // The pin: 01:15 UTC is bar 72 under baseMs 00:03, periodMs 60000.
     bool pinned = false;
     for (const auto& l : labels) {
-      if (l.text != "01:10") continue;
-      const double bar = (clockMs("01:10") - kBaseMs) / kPeriodMs;
+      if (l.text != "01:15") continue;
+      const double bar = (clockMs("01:15") - kBaseMs) / kPeriodMs;
       double p = 0.0;
-      pinned = bar == 67.0 && ctx.toPane("xt", dc::GuideDir::X, 67.0, p) &&
+      pinned = bar == 72.0 && ctx.toPane("xt", dc::GuideDir::X, 72.0, p) &&
                tickAt(ctx.paneToClipX(p)) &&
                std::fabs(l.x - ctx.paneToClipX(p)) < 1e-9;
     }
-    check(pinned, "B: the '01:10' label and its tick are at bar 67 = (01:10 - 00:03) / 1 min");
+    check(pinned, "B: the '01:15' label and its tick are at bar 72 = (01:15 - 00:03) / 1 min");
 
     // viewportJson reports the window in wall-clock too.
     const std::string vj = h.mb.viewportJson();
@@ -286,7 +286,7 @@ int main() {
     Host c;
     c.mb.registerStreamSchema(schema());
     auto r = c.mb.load(manifest(
-        R"({"id":"xt","type":"time","domainFrom":{"data":"bars","field":"x"},"range":"width"})"));
+        R"({"id":"xt","type":"time","domainFrom":{"data":"bars","field":"x"},"range":[-1,1]})"));
     check(r.ok(), "C: domainFrom {bars, x} on scale.time@1 loads [" + r.message + "]");
     const auto f = frame(10, 50);
     c.mb.ingestFrame(f.data(), f.size());
@@ -359,7 +359,7 @@ int main() {
     Host f;
     f.mb.registerStreamSchema(schema());
     auto r = f.mb.load(
-        manifest(R"({"id":"xl","type":"linear","domain":[0,60],"range":"width"})", "xl"));
+        manifest(R"({"id":"xl","type":"linear","domain":[0,60],"range":[-1,1]})", "xl"));
     const auto fr = frame(0, 120);
     f.mb.ingestFrame(fr.data(), fr.size());
     const auto labels = labelsOf(f);
