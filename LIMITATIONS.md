@@ -2740,6 +2740,65 @@ Falsification, run once by hand: the same validate-node block against the module
 
 ---
 
+## DC-L-1795 — A played view draws one frame of ONE source, has no clock of its own, and cannot evict 🟡
+
+**Claim.** ENC-1795 (chart-fill SPEC `specs/2026-12-01-chart-fill/SPEC.md` D-z) adds the `play`
+section and `play.frames@1 {source, key}`. The named KEYED source is drawn one frame at a time: the
+rows of its per-key merged state (DC-L-1784, the higher watermark wins) whose `key` value is
+`base + n * step` for the frame `n` shown. The binding holds the merged state of every frame; the
+source's columns (what the marks encode, `rowCount`, `columnSource`) hold the shown frame only.
+Live records and region replies merge exactly as before (one region form, no fill-path change); a
+record for the shown frame redraws it, one for another frame is drawn when that frame is shown.
+What it does **not** do, each measured by `dc_enc1795_play_frames` (A–C) and validate-node:
+
+1. **The engine has no clock (D-f).** It never advances a frame on time. Until the host moves it
+   — and after `{"op":"live"}` — the view follows the newest frame held, so a live stream "plays"
+   as its data arrives. Playing a held range is the host calling `{"op":"step","by":1}` at its own
+   pace (the proof page does it once per animation frame); scrubbing is `{"op":"seek","frame":n}`.
+2. **Frames are the key's compact steps, not the frames that hold data.** A step with no rows is
+   an empty frame, drawn as nothing ("if there's no data, there's no data"); `step` does not skip
+   it. `playState` reports `held: [lo, hi]`, the lowest and highest frame holding rows, for a
+   scrubber's range. A frame is an int32 step count with |n| <= 2^24, like a discover key's.
+3. **The played key must be ORDERED with a declared compact form** (the step is the frame
+   period). A key with no compact form, a categorical key, or a key the schema lacks is refused by
+   name whichever of schema and manifest arrives second; a record off the declared grid is refused
+   like any keyed record. It need not be `eventTime`, and it need not be one of the source's
+   `keys` columns.
+4. **A frame change is a full rebuild of that frame**, never an O(Δ) append: every redraw refolds
+   from row 0 over the frame's rows (`sameAsFullBuild` at every frame in A). Cost is O(rows held)
+   to select plus O(frame rows) to encode, per step.
+5. **One played source per view; no eviction.** The section is Single. `discover.bound@1` on the
+   played source is refused at load, and `evictOutside` on it is refused: eviction is defined over
+   the drawn rows, and a played source's held state is every frame's. Its memory grows with every
+   frame merged until the manifest is reloaded or cleared.
+6. **Auto-domains and fits see the shown frame only.** A `domainFrom` scale or a data-driven fit
+   re-fits per frame, so an animation over one would rescale as it plays; declare literal domains
+   or `fit.fixed@1` for a stable view.
+7. **Discovery is unchanged.** A played source is discovered along the key its marks place x by
+   (DC-L-1785), not along the played key; playing into undiscovered frames asks for nothing. Asking
+   for frames as the playhead reaches them would be a new `discover.*` unit.
+8. **Size: +37,281 B of `.wasm`** (1,947,717 → 1,984,998, -O3): `PlayFrames.cpp`, now 87 of 199
+   `libdc.a` members extracted; 44 Embind methods (`setPlayInput`, `playState`).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1795_play_frames --output-on-failure   # A–C, 140 checks
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A25 'ENC-1795)' | grep -c FAIL   # -> 0
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh registerPlayFramesV1   # PRESENT
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                   # 1984998 at ENC-1795
+```
+Falsification, run once by hand: widening the frame filter in `frameReplacement` to `f` or `f + 1`
+turns 40 checks red, the acceptance among them.
+
+**Working around it.** (1) step from the host's own loop; (5) reload the manifest to drop held
+frames; (6) literal domains or `fit.fixed@1`.
+
+**Ticket.** None for (1)–(8).
+
+**Verified at** the ENC-1795 branch (base `057b26c`), 2026-12-01 — every re-check above as shown.
+
+---
+
 ## DC-L-1786 — A declared starting range is asked once per load, and does not move the view 🟡
 
 **Claim.** ENC-1786 (chart-fill SPEC `specs/2026-12-01-chart-fill/SPEC.md` D-s (iv)) adds
@@ -3160,6 +3219,10 @@ above as shown, plus `pnpm test` 520/520 and `validate-node.mjs` PASS.
 > subsystems, EncodePass/LinearScale PRESENT, serializeScene/Recipe ABSENT. The gate was seen
 > to fail: with the -O0 artifact put back in place it exits **2**. The `--profiling-funcs`
 > wording further down is the ENC-1112 mechanism, kept as history.
+>
+> **Restamped by ENC-1795 (2026-12-01):** `setPlayInput` and `playState` bring the surface to
+> **44 methods**; the census reads **87 of 199** members extracted (`PlayFrames.cpp` added), probe
+> == committed artifact byte for byte (sha256 `e124a57a…`), the zero-code subsystem list unchanged.
 >
 > **Restamped by ENC-1718 (2026-11-30):** `takeRegionRequests` and `ingestRegion` bring the
 > surface to **40 methods**, and the census to **83 of 195** members extracted
