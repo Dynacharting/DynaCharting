@@ -65,17 +65,17 @@ ctest --test-dir build -R dc_d1_1_smoke              # run a single test by name
 The **default** build (no `-DDC_FETCH_DAWN`) builds `dc` + the pure-logic tests only — no renderer, fast, and needs no graphics API. To get the renderer + render/golden tests, opt into Dawn (see below).
 
 > **A green default `ctest` proves nothing about the renderer (LIMITATIONS.md DC-L01).** The
-> default configure registers **226** of the repo's **278** tests; the other **52** — every
+> default configure registers **227** of the repo's **279** tests; the other **52** — every
 > Dawn render and golden-parity test, the tier-0 check below, and every test that knows which
 > way up the renderer draws (ENC-1432) — plus `dc_gpu`, `dc_json_host` and the four headless
 > servers are excluded at *configure* time, so nothing
 > reports them as missing. "200/200 passed" is compatible with the renderer being completely
 > broken. Verify with
-> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (226) against
-> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (278). The pair moves as tests are added
+> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (227) against
+> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (279). The pair moves as tests are added
 > (188/231 before ENC-984, 189/232 before ENC-995, 190/233 before ENC-1249, 190/236 before
 > ENC-1257, 191/238 before ENC-1251 and before ENC-1253, 193/240 measured at `f907f93` under
-> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785, 221/273 before ENC-1805, 222/274 before ENC-1810, 225/277 before ENC-1786); the **gap** is the number that
+> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785, 221/273 before ENC-1805, 222/274 before ENC-1810, 225/277 before ENC-1786, 226/278 before ENC-1795); the **gap** is the number that
 > matters — it sat at **47** from ENC-1257 through ENC-1265, and **ENC-1432 moved it to 52** by
 > adding `dc_parity_origin` plus four Dawn-only negative controls. It is still exactly the
 > `DC_HAS_DAWN` block, every time: read the *difference*, not the left-hand number.
@@ -139,6 +139,15 @@ discover axis's own units (bar ordinals; on a KEYED source the discover key's va
 integer literal or a decimal string; manifests parse at full precision). It is requested once per load, as soon as the stream's schema is known, with no
 data and whatever the X window is; it needs no other discover unit and does not move the view.
 Without it, nothing is asked before data (DC-L-1718 (3)).
+
+**A view plays frames along a declared time key (ENC-1795, LIMITATIONS.md DC-L-1795).**
+`play.frames@1 {source, key}` (section `play`) names a KEYED source and the key — time, bucketed at
+the frame rate (chart-fill SPEC D-z) — that must be ordered with a declared compact form: one step
+is one frame. The binding keeps the per-key merged state of every frame and the source's columns
+hold only the shown frame's rows, drawn as one full build over them. The engine reads no clock:
+until the host moves it the view follows the newest frame held; the host plays by stepping and
+scrubs by seeking (`setPlayInput` `{"op":"step","by":k}` / `{"op":"seek","frame":n}` /
+`{"op":"live"}`; `playState`). A region reply that fills other frames is drawn when they are shown.
 
 CMake options: `DC_BUILD_TESTS` (default ON), `DC_WARNINGS_AS_ERRORS` (default OFF), `DC_FETCH_DAWN` (default OFF — see below).
 
@@ -229,14 +238,14 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 1947717 B (1.95 MB) of budget 70000000 B … headroom …  (ENC-1786; 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
+bash scripts/check-wasm-size.sh   # ok   wasm size 1986391 B (1.99 MB) of budget 70000000 B … headroom …  (ENC-1795; 1947717 B at ENC-1786, 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
-LIMITATIONS.md DC-L-1112).** The browser surface is **42 methods** on the single
-Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (ENC-1785 added `ingestRegionRanges`; it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
+LIMITATIONS.md DC-L-1112).** The browser surface is **44 methods** on the single
+Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (ENC-1795 added `setPlayInput`, `playState`; ENC-1785 added `ingestRegionRanges`; it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
 `setViewportInput`, `viewportState`, `getRenderBufferBytes`, `renderBufferVersion`, and ENC-1696
-`setPixelRatio`, `guideWarnings`), and the module holds **86 of `libdc.a`'s 198 translation units** (ENC-1786, whose `discover.start@1` is `DiscoverStart.cpp`; 85 of 197 at ENC-1784, whose per-key merge brings in `KeyedRecords.cpp`; 84 of 197 at ENC-1783, which did not extract it; 84 of 196 at ENC-1796, which added `manifestFont` and `FontResource.cpp`; 83 of 195 at ENC-1718; 80 of 192 at ENC-1696, 76 of 188 at
+`setPixelRatio`, `guideWarnings`), and the module holds **87 of `libdc.a`'s 199 translation units** (ENC-1795, whose `play.frames@1` is `PlayFrames.cpp`; 86 of 198 at ENC-1786, whose `discover.start@1` is `DiscoverStart.cpp`; 85 of 197 at ENC-1784, whose per-key merge brings in `KeyedRecords.cpp`; 84 of 197 at ENC-1783, which did not extract it; 84 of 196 at ENC-1796, which added `manifestFont` and `FontResource.cpp`; 83 of 195 at ENC-1718; 80 of 192 at ENC-1696, 76 of 188 at
 ENC-1698, 73 of 185 at ENC-1695, 71 of 183 at ENC-1697, 66 of 178 at
 ENC-1711, 64 of 176 at ENC-1693, 16 of 148 at ENC-1112). Sixteen `core/src/` subsystems that hold archive members
 still contribute **zero** functions — `recipe/` (20 TUs), `interaction/` (13),

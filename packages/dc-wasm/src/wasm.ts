@@ -230,6 +230,18 @@ export interface DcEngineHostInstance {
   /** The view's window as JSON: loaded, following, x0/x1, extent, transform (ENC-1698). */
   viewportState(): string;
   /**
+   * ENC-1795 — play the frames of a `play.frames@1` view (chart-fill SPEC D-z):
+   * `{"op":"seek","frame":n}` (an int32 step count of the played key),
+   * `{"op":"step","by":k}` or `{"op":"live"}` (follow the newest frame held).
+   * The engine reads no clock: step at your own pace to play, seek to scrub.
+   */
+  setPlayInput(json: string): { ok: boolean; error: string };
+  /**
+   * The play state as JSON: `{declared:false}`, or `{declared, source, key,
+   * following, hasFrame, frame?, value?, rows, heldRows, held: [lo, hi] | null}`.
+   */
+  playState(): string;
+  /**
    * Take (and clear) the queued region requests (ENC-1718, SPEC D10), as a JSON
    * array `[{"id","source","stream","x0","x1"}]`, x in bar ordinals, half-open.
    * Queued when the view enters undiscovered space under `discover.onEnter@1`.

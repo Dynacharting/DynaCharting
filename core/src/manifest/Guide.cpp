@@ -37,17 +37,39 @@ bool fitOf(const Manifest& m, const std::string& id, double& sy, double& ty) {
   return sy != 0.0 && std::isfinite(sy) && std::isfinite(ty);
 }
 
-// ENC-1698's view window: the x half of the transform a mark's vertex goes
-// through when the window is in force on this X scale (identity otherwise).
+// ENC-1698's view window, as the x transform from where the X scale's OWN
+// domain places a value (`Scale::map`, what toPane/visibleDomain start from) to
+// where the window shows it (identity when the window is not in force).
+//
+// ENC-1795: this is NOT ViewState::transform. That one starts from the X
+// REFERENCE the marks are encoded against, which is the scale's domain only
+// until the view re-anchors (a pan past kFitMaxRatio, or a refold on a fresh
+// load while the window is in force — every frame a play.frames@1 view draws).
+// After a re-anchor the marks' encoded bytes and their transform still agree,
+// but a guide that applied the reference's transform to a domain mapping was
+// drawn one window-offset off the data. The same happened, without any
+// re-anchor, to a follow view whose X scale has a domainFrom auto-domain: the
+// domain grows past the reference. Derived from the window alone, the two
+// cannot drift. Where the reference IS the domain it is the same transform up
+// to f32 rounding (this one is computed in double; guide floats move 1-3 ulp).
 void viewOf(const Manifest& m, const std::string& id, double& sx, double& tx) {
   sx = 1.0;
   tx = 0.0;
   const ViewState& v = m.view();
   if (!v.active || v.xScaleId != id) return;
-  if (v.transform.sx == 0.0 || !std::isfinite(v.transform.sx) || !std::isfinite(v.transform.tx))
-    return;
-  sx = v.transform.sx;
-  tx = v.transform.tx;
+  const Scale* s = m.scale(id);
+  if (!s) return;
+  const Domain& d = s->domain();
+  const Range& r = s->range();
+  const double span = v.x1 - v.x0;
+  if (d.empty || !(d.max > d.min) || !(span > 0.0)) return;
+  // shown = r0 + (value - x0) k / span; mapped = r0 + (value - d0) k / (d1 - d0).
+  const double k = r.r1 - r.r0;
+  const double a = (d.max - d.min) / span;
+  const double b = r.r0 + (d.min - v.x0) * k / span - r.r0 * a;
+  if (!std::isfinite(a) || !std::isfinite(b) || a == 0.0) return;
+  sx = a;
+  tx = b;
 }
 
 }  // namespace

@@ -21,6 +21,7 @@ const char* toString(InstructionCategory c) {
     case InstructionCategory::Follow: return "follow";
     case InstructionCategory::Discover: return "discover";
     case InstructionCategory::Resource: return "resource";
+    case InstructionCategory::Play: return "play";
   }
   return "unknown";
 }

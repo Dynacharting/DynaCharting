@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Manifest play (ENC-1795)</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 13px system-ui, sans-serif; }
+    canvas { display: block; width: 100vw; height: calc(100vh - 48px); }
+    #bar { height: 48px; display: flex; align-items: center; gap: 12px; padding: 0 16px; box-sizing: border-box; }
+    #scrub { flex: 1; }
+    button { font: inherit; padding: 4px 12px; }
+    #readout { font-variant-numeric: tabular-nums; min-width: 26ch; }
+  </style>
+</head>
+<body>
+  <!-- ENC-1795: a view keyed by (time at the frame rate, price, depth level)
+       declares play.frames@1 along time. The chart is engine geometry; the bar
+       below is the host's play/scrub control (the engine has no clock). -->
+  <canvas id="c"></canvas>
+  <div id="bar">
+    <button id="play">Play</button>
+    <button id="live">Live</button>
+    <input id="scrub" type="range" min="0" max="0" step="1" value="0" />
+    <span id="readout">frame —</span>
+  </div>
+  <script type="module" src="/src/manifestPlay.ts"></script>
+</body>
+</html>

@@ -406,6 +406,25 @@ struct ManifestModel {
     return nullptr;
   }
 
+  // -------------------------------------------------------------------------
+  // ENC-1795 — PLAY (chart-fill SPEC D-z). A scrubbable view declares time as a
+  // key of its KEYED stream, bucketed at the frame rate; `play.frames@1` names
+  // that source and key. The view then draws ONE FRAME at a time: the merged
+  // per-key state (ENC-1784) of the rows whose `key` value is the frame's.
+  // Frames are the key's compact steps, n -> base + n * step, so an empty step
+  // is an empty frame ("if there's no data, there's no data"). The engine reads
+  // no clock: the frame moves only on data (following the newest frame held) or
+  // on a host input (seek / step / live). Behaviour as data, as everywhere.
+  // -------------------------------------------------------------------------
+  struct PlayEntry {
+    bool declared{false};
+    std::string instruction;  // "play.frames@1"
+    std::string path;         // "play"
+    std::string sourceId;
+    std::string key;  // the stream key frames are played along
+  };
+  PlayEntry play;
+
   // The registry the dispatcher is walking (set by dispatchManifest), so a
   // section's finalize can name a category's units without hard-coding them.
   const InstructionRegistry* registry{nullptr};
