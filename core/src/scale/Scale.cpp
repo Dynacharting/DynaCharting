@@ -219,6 +219,7 @@ double TimeScale::invert(double rangeValue) const {
 
 std::vector<ScaleTick> TimeScale::ticks(int targetCount) const {
   std::vector<ScaleTick> out;
+  if (ordinal_) return out;  // ENC-1748: a domain in bars is not epoch-ms
   if (domain_.empty || domain_.max <= domain_.min || targetCount < 1) return out;
 
   // PRECISION: do NOT hand absolute epoch to the f32 NiceTimeTicks engine
