@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:2331898f63a0a590`
+- Fingerprint: `fnv1a64:e36f27723aff1abe`
 - 33 instructions in 10 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -1492,7 +1492,7 @@ Example:
 
 Category: **scale**
 
-A time scale over an i64 epoch-ms `timestamp` column. Domain maths runs in f64 against a CPU-held base epoch, so positions never pass through an overflowing f32 epoch-ms. Binds the first `domainFrom` field.
+A time scale over an i64 epoch-ms `timestamp` column, or over a source.stream@1 source's ordinal `x` lane (its bar number). Timestamps: domain maths runs in f64 against a CPU-held base epoch, so positions never pass through an overflowing f32 epoch-ms. A stream's x: the stream schema's timeBasis gives each bar its wall-clock time, t = baseMs + x * periodMs, and axis ticks are placed and labelled in that time; the domain, a literal `domain` and the view window stay in bars (the x lane's units). A stream whose schema has no timeBasis is refused by name. One scale maps timestamps or one stream's bars, not both. Binds the first `domainFrom` field.
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
@@ -1519,40 +1519,61 @@ Example:
   "id": "ex-scale-time",
   "data": {
     "sources": [{
-        "id": "d",
-        "columns": {
-          "t": {
-            "dtype": "timestamp"
-          },
-          "y": {
-            "dtype": "f32"
-          }
-        }
+        "id": "bars",
+        "type": "stream",
+        "stream": "bars",
+        "fields": ["o", "h", "l", "c"],
+        "consume": "latestPerBucket"
       }]
   },
   "scales": [{
       "id": "xt",
       "type": "time",
-      "domainFrom": {
-        "data": "d",
-        "field": "t"
-      },
+      "domain": [0, 60],
       "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
     }],
   "marks": [{
-      "id": "l",
-      "type": "line",
-      "from": "d",
+      "id": "candles",
+      "type": "candle",
+      "from": "bars",
+      "pipeline": "instancedCandle@1",
       "encoding": {
         "x": {
           "scale": "xt",
-          "field": "t"
+          "field": "x"
         },
-        "y": {
-          "field": "y"
+        "yOpen": {
+          "scale": "sy",
+          "field": "o"
+        },
+        "yClose": {
+          "scale": "sy",
+          "field": "c"
+        },
+        "yHigh": {
+          "scale": "sy",
+          "field": "h"
+        },
+        "yLow": {
+          "scale": "sy",
+          "field": "l"
+        },
+        "width": {
+          "value": 0.4
         }
       }
-    }]
+    }],
+  "fit": [{
+      "type": "fit.visibleX@1",
+      "scale": "sy"
+    }],
+  "follow": {
+    "type": "follow.live@1"
+  }
 }
 ```
 
