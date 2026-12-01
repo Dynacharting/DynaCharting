@@ -2065,7 +2065,8 @@ does not do:
 7. **`discover.*` is optional, also for a live stream** (SPEC §5 Q8's rev-2 sub-question): without
    it a pan moves only over the rows held, which is ENC-1698's behaviour, not a guessed policy.
 8. **Size: +203,833 B of `.wasm`** (6,674,076 → 6,877,909): `ingestRegion` and `evictOutside`,
-   dead-stripped under ENC-1717, are now linked, plus the three discover TUs. 39 Embind methods;
+   dead-stripped under ENC-1717, are now linked, plus the three discover TUs. 40 Embind methods
+   (`grep -c '      .function("' core/wasm/dc_engine_host.cpp`);
    83 of 195 `libdc.a` members extracted.
 
 **Re-check.**
@@ -2465,6 +2466,11 @@ DC-L-1112), or raise the constant as a decision on its own ticket.
 
 ## DC-L-1112 — The browser wasm contains 66 of the core's 178 translation units, and 16 whole subsystems are not in it at all 🔴
 
+> **Restamped by ENC-1718 (2026-11-30):** `takeRegionRequests` and `ingestRegion` bring the
+> surface to **40 methods**, and the census to **83 of 195** members extracted
+> (`wasm-census.sh takeRegionRequests ingestRegion discoverStep` gives PRESENT x3; the three
+> `Discover*` TUs are in). The zero-code subsystem list is unchanged.
+>
 > **Restamped by ENC-1695 (2026-11-30):** `registerStreamSchema` and `ingestFrame` bring the
 > surface to **31 methods**, and the census to **73 of 185** members extracted
 > (`wasm-census.sh dc::parseStreamSchema ManifestSceneBinding::ingestFrame` gives PRESENT / PRESENT).
