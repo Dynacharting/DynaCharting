@@ -4,14 +4,17 @@
 // flight, that frame's framebuffer is the OLD size, and blitFramebuffer used to
 // set canvas.width/height back to it — so the chart sat at the wrong size until
 // the box changed again (found by ENC-1809 on a drag-resize). The host now
-// discards a frame whose canvas changed size under it and redraws at the size
-// the canvas has at present time.
+// paints such a stale frame SCALED into the canvas as it is (never resizing
+// it), and redraws at the canvas's present size.
 //
 // The fake core renders at exactly the (w, h) it is asked for, as the real one
 // does, and lets the test decide when each render resolves — so "mid-frame" is
-// a fact of the test, not a timing.
+// a fact of the test, not a timing. The drag test drives the real `tick` with
+// a hand-cranked requestAnimationFrame in the browser's own order (rAF
+// callbacks run before ResizeObserver), which is the ordering that makes every
+// frame of a moving drag stale.
 
-import { describe, it, expect, vi, beforeAll } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 import { EngineHost } from "./EngineHost";
 
 beforeAll(() => {
@@ -28,6 +31,28 @@ beforeAll(() => {
     };
   }
 });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+/** A stand-in OffscreenCanvas: records what was staged on it. */
+function stubOffscreenCanvas() {
+  const staged = vi.fn();
+  class FakeOffscreen {
+    width: number;
+    height: number;
+    constructor(w: number, h: number) {
+      this.width = w;
+      this.height = h;
+    }
+    getContext() {
+      return { putImageData: staged };
+    }
+  }
+  vi.stubGlobal("OffscreenCanvas", FakeOffscreen);
+  return staged;
+}
 
 function harness(initialW: number, initialH: number) {
   let fbW = 0;
@@ -60,26 +85,49 @@ function harness(initialW: number, initialH: number) {
     }),
   };
   const putImageData = vi.fn();
-  const canvas = { width: initialW, height: initialH } as HTMLCanvasElement;
+  const drawImage = vi.fn();
+  // Assigning canvas.width/height clears a real canvas; record when it does.
+  let clears = 0;
+  let w = initialW;
+  let h = initialH;
+  const canvas = {
+    get width() {
+      return w;
+    },
+    set width(v: number) {
+      w = v;
+      clears++;
+    },
+    get height() {
+      return h;
+    },
+    set height(v: number) {
+      h = v;
+      clears++;
+    },
+  } as HTMLCanvasElement;
 
   const host = new EngineHost();
-  const h = host as unknown as Record<string, unknown>;
-  h.core = fakeCore;
-  h.ctx2d = { putImageData } as unknown as CanvasRenderingContext2D;
-  h.canvas = canvas;
+  const hp = host as unknown as Record<string, unknown>;
+  hp.core = fakeCore;
+  hp.ctx2d = { putImageData, drawImage } as unknown as CanvasRenderingContext2D;
+  hp.canvas = canvas;
 
   return {
     host,
     canvas,
     renders,
     putImageData,
-    frameDirty: () => h.frameDirty as boolean,
-    discarded: () => h.staleFramesDiscarded as number,
+    drawImage,
+    clears: () => clears,
+    frameDirty: () => hp.frameDirty as boolean,
+    stale: () => hp.staleFrames as number,
   };
 }
 
 describe("EngineHost: an in-flight frame does not undo a resize (ENC-1814)", () => {
   it("a resize mid-frame ends at the latest requested size", async () => {
+    const staged = stubOffscreenCanvas();
     const t = harness(300, 200);
     const first = t.host.renderOnce();
     expect(t.renders).toHaveLength(1);
@@ -88,31 +136,37 @@ describe("EngineHost: an in-flight frame does not undo a resize (ENC-1814)", () 
     // The caller resizes the canvas while that frame is in flight.
     t.canvas.width = 640;
     t.canvas.height = 480;
+    const clearsAfterResize = t.clears();
 
     t.renders[0].resolve();
     await first;
 
-    // The stale 300x200 frame did not set the canvas back.
-    expect(t.canvas.width).toBe(640);
-    expect(t.canvas.height).toBe(480);
+    // The stale 300x200 frame did not set the canvas back...
+    expect([t.canvas.width, t.canvas.height]).toEqual([640, 480]);
+    expect(t.clears()).toBe(clearsAfterResize);
+    expect(t.stale()).toBe(1);
+    // ...it was painted scaled over the whole present canvas instead...
     expect(t.putImageData).not.toHaveBeenCalled();
-    expect(t.discarded()).toBe(1);
+    expect(staged).toHaveBeenCalledTimes(1);
+    expect(t.drawImage).toHaveBeenCalledTimes(1);
+    expect(t.drawImage.mock.calls[0].slice(1)).toEqual([0, 0, 300, 200, 0, 0, 640, 480]);
     // ...and the host still owes a frame, so the next tick redraws.
     expect(t.frameDirty()).toBe(true);
 
-    // The redraw renders at the canvas's present size and paints it.
+    // The redraw renders at the canvas's present size and paints it 1:1.
     const second = t.host.renderOnce();
     expect(t.renders[1]).toMatchObject({ w: 640, h: 480 });
     t.renders[1].resolve();
     await second;
-    expect(t.canvas.width).toBe(640);
-    expect(t.canvas.height).toBe(480);
+    expect([t.canvas.width, t.canvas.height]).toEqual([640, 480]);
     expect(t.putImageData).toHaveBeenCalledTimes(1);
     const img = t.putImageData.mock.calls[0][0] as ImageData;
     expect([img.width, img.height]).toEqual([640, 480]);
+    expect(t.drawImage).toHaveBeenCalledTimes(1);
   });
 
-  it("several resizes in one frame end at the last one (a drag)", async () => {
+  it("several resizes in one frame end at the last one", async () => {
+    stubOffscreenCanvas();
     const t = harness(300, 200);
     const first = t.host.renderOnce();
     for (const [w, h] of [
@@ -136,6 +190,7 @@ describe("EngineHost: an in-flight frame does not undo a resize (ENC-1814)", () 
   });
 
   it("a resize in only one axis is still a resize", async () => {
+    stubOffscreenCanvas();
     const t = harness(300, 200);
     const first = t.host.renderOnce();
     t.canvas.height = 260;
@@ -143,6 +198,20 @@ describe("EngineHost: an in-flight frame does not undo a resize (ENC-1814)", () 
     await first;
     expect([t.canvas.width, t.canvas.height]).toEqual([300, 260]);
     expect(t.putImageData).not.toHaveBeenCalled();
+    expect(t.stale()).toBe(1);
+  });
+
+  it("with no scratch canvas a stale frame is dropped, never resized", async () => {
+    vi.stubGlobal("OffscreenCanvas", undefined);
+    const t = harness(300, 200);
+    const first = t.host.renderOnce();
+    t.canvas.width = 640;
+    t.renders[0].resolve();
+    await first;
+    expect([t.canvas.width, t.canvas.height]).toEqual([640, 200]);
+    expect(t.putImageData).not.toHaveBeenCalled();
+    expect(t.drawImage).not.toHaveBeenCalled();
+    expect(t.frameDirty()).toBe(true);
   });
 
   it("a frame whose canvas did not change is painted as before", async () => {
@@ -151,8 +220,9 @@ describe("EngineHost: an in-flight frame does not undo a resize (ENC-1814)", () 
     t.renders[0].resolve();
     await first;
     expect(t.putImageData).toHaveBeenCalledTimes(1);
+    expect(t.drawImage).not.toHaveBeenCalled();
     expect([t.canvas.width, t.canvas.height]).toEqual([300, 200]);
-    expect(t.discarded()).toBe(0);
+    expect(t.stale()).toBe(0);
   });
 
   it("an unsized canvas still takes its size from the first frame", async () => {
@@ -166,5 +236,60 @@ describe("EngineHost: an in-flight frame does not undo a resize (ENC-1814)", () 
     await first;
     expect([t.canvas.width, t.canvas.height]).toEqual([120, 90]);
     expect(t.putImageData).toHaveBeenCalledTimes(1);
+  });
+
+  it("a drag through the real tick paints every frame and ends at the last size", async () => {
+    stubOffscreenCanvas();
+    const callbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      callbacks.push(cb);
+      return callbacks.length;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const t = harness(300, 200);
+    const hp = t.host as unknown as Record<string, unknown>;
+    hp.ready = true;
+    t.host.start();
+
+    // One browser frame: rAF callbacks first, then layout/ResizeObserver,
+    // which resizes the canvas and marks the host dirty (the caller pattern of
+    // ShowcaseEngine and customer-layer). The previous frame's GPU work
+    // resolves between frames.
+    const browserFrame = async (resizeTo: [number, number] | null) => {
+      const cb = callbacks.shift()!;
+      cb(0);
+      if (resizeTo) {
+        t.canvas.width = resizeTo[0];
+        t.canvas.height = resizeTo[1];
+        t.host.markDirty();
+      }
+      const pending = t.renders.filter((r) => !(r as { done?: boolean }).done);
+      for (const r of pending) {
+        (r as { done?: boolean }).done = true;
+        r.resolve();
+      }
+      // Let renderOnce's continuation run.
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    const paints = () => t.putImageData.mock.calls.length + t.drawImage.mock.calls.length;
+    let lastPaints = 0;
+    let framesWithoutPaint = 0;
+    await browserFrame(null); // first render, no resize
+    for (let i = 1; i <= 30; i++) {
+      await browserFrame([300 + i * 10, 200 + i * 5]);
+      // Every frame of the drag after the first paints something.
+      if (paints() === lastPaints) framesWithoutPaint++;
+      lastPaints = paints();
+    }
+    expect(framesWithoutPaint).toBe(0);
+    expect(t.stale()).toBeGreaterThan(20);
+    // The drag stops; a couple more frames settle it.
+    for (let i = 0; i < 3; i++) await browserFrame(null);
+    expect([t.canvas.width, t.canvas.height]).toEqual([600, 350]);
+    const last = t.putImageData.mock.calls.at(-1)![0] as ImageData;
+    expect([last.width, last.height]).toEqual([600, 350]);
+    t.host.shutdown();
   });
 });
