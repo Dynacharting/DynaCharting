@@ -1381,7 +1381,13 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
       ++it;
   }
   schemas_.emplace(s.bufferId, std::move(s));
-  return discoverStep();  // ENC-1718: the stream can now be asked for regions
+  ManifestResult r = discoverStep();  // ENC-1718: the stream can now be asked for regions
+  if (!r.ok()) return r;
+  // ENC-1748: a time axis over this stream's bars is labelled through its time
+  // basis, which just arrived or changed. Guides are scene edits, so not from
+  // inside a caller's frame (the next ingest / render-driven refresh redraws).
+  if (manifest_ && !cp_.inFrame()) return refreshGuides();
+  return {};
 }
 
 const StreamSchema* ManifestSceneBinding::streamSchema(std::uint32_t bufferId) const {
@@ -2058,8 +2064,23 @@ std::string ManifestSceneBinding::viewportJson() const {
                     R"(,"x1":)" + num(v.x1) + R"(,"extent":)";
   out += v.hasExtent ? "[" + num(v.extentLo) + "," + num(v.extentHi) + "]" : "null";
   out += R"(,"transform":{"sx":)" + num(v.transform.sx) + R"(,"tx":)" +
-         num(v.transform.tx) + "}}";
-  return out;
+         num(v.transform.tx) + "}";
+  // ENC-1748: a time X scale over a stream's bars also reports the window in
+  // wall-clock epoch-ms (t = baseMs + x * periodMs) once the basis is known.
+  const ManifestModel::ScaleEntry* xs = manifest_->model().scaleEntry(v.xScaleId);
+  const StreamSchema* sch = xs && !xs->ordinalStream.empty()
+                                ? streamSchemaByName(xs->ordinalStream)
+                                : nullptr;
+  if (sch && sch->hasTimeBasis) {
+    const double b = static_cast<double>(sch->baseMs), p = static_cast<double>(sch->periodMs);
+    auto ms = [](double t) {  // epoch-ms needs 13+ digits; num()'s %.9g has 9
+      char buf[40];
+      std::snprintf(buf, sizeof buf, "%.17g", t);
+      return std::string(buf);
+    };
+    out += R"(,"time":{"t0":)" + ms(b + v.x0 * p) + R"(,"t1":)" + ms(b + v.x1 * p) + "}";
+  }
+  return out + "}";
 }
 
 Id ManifestSceneBinding::fitTransformId(const std::string& scaleId) const {

@@ -150,6 +150,9 @@ struct AxisSpec {
   GuideDir dir{GuideDir::Y};
   GutterSide side{GutterSide::Left};
   bool isTime{false};
+  // ENC-1748: a time scale over this stream's ordinal x lane (bars): ticks are
+  // chosen and labelled in t = baseMs + x * periodMs and placed back in bars.
+  std::string ordinalStream;
   std::string title;
   double sizePx{0.0};   // the tick + label band
   double fontPx{kDefaultFontPx};
@@ -209,7 +212,18 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
   double widestPx = 0.0;
 
   double lo = 0.0, hi = 0.0;
-  if (ctx.visibleDomain(s.scaleId, s.dir, lo, hi)) {
+  double baseMs = 0.0, periodMs = 1.0;  // ENC-1748: the identity unless over bars
+  bool haveBasis = true;
+  if (!s.ordinalStream.empty()) {
+    haveBasis = ctx.streamTimeBasis && ctx.streamTimeBasis(s.ordinalStream, baseMs, periodMs) &&
+                periodMs > 0.0;
+    if (!haveBasis) {
+      out.warnings.push_back(s.where + ": stream '" + s.ordinalStream +
+                             "' has no registered schema with a timeBasis yet, so no time "
+                             "ticks are drawn");
+    }
+  }
+  if (haveBasis && ctx.visibleDomain(s.scaleId, s.dir, lo, hi)) {
     const double tick = vertical ? ctx.pxX(kTickLenPx) : ctx.pxY(kTickLenPx);
     const double labelAt = vertical ? ctx.pxX(kTickLenPx + kPadPx) : ctx.pxY(kTickLenPx + kPadPx);
     const double limit = vertical ? ctx.pxX(s.sizePx) : ctx.pxY(s.sizePx);  // band depth
@@ -220,9 +234,11 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
     // inverted range (`"height"` = [1, 0]) yields the nice values in descending
     // position, and the overlap thinning below assumes travel in one direction.
     std::vector<std::pair<double, Tick>> placed;
-    for (Tick& t : ticksFor(s.isTime, lo, hi, s.ticks)) {
+    for (Tick& t : ticksFor(s.isTime, baseMs + lo * periodMs, baseMs + hi * periodMs, s.ticks)) {
       double p = 0.0;
-      if (!ctx.toPane(s.scaleId, s.dir, t.value, p)) continue;
+      // Back to the scale's own units (bars, for a stream's ordinal x).
+      const double v = (t.value - baseMs) / periodMs;
+      if (!ctx.toPane(s.scaleId, s.dir, v, p)) continue;
       if (p < -1.0 - 1e-9 || p > 1.0 + 1e-9) continue;
       placed.emplace_back(vertical ? ctx.paneToClipY(p) : ctx.paneToClipX(p), std::move(t));
     }
@@ -476,6 +492,7 @@ void registerAxisUnit(InstructionRegistry& r, GuideDir dir) {
                       "have no ingest path yet, LIMITATIONS.md DC-L-1693)");
     }
     s.isTime = e->type == ScaleType::Time;
+    s.ordinalStream = s.isTime ? e->ordinalStream : std::string();  // ENC-1748
     // The scale must place marks in this axis's direction.
     bool placesHere = false;
     for (const auto& md : m.marks)
