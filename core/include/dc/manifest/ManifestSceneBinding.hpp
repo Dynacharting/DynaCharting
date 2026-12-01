@@ -378,6 +378,9 @@ class ManifestSceneBinding {
   // axis fonts and line widths are layout px, so they keep their size on a
   // high-DPI surface. Default 1. Must be finite and in (0, 16]. Like a resize:
   // O(1) for the marks (one transform + one region), and the guides are redrawn.
+  // ENC-1813: the data marks' pixel-sized style (lineWidth, dash/gap,
+  // cornerRadius, pointSize) is layout px too — scaled by the ratio onto their
+  // draw items, restyled in place on a change, never re-encoded.
   ManifestResult setPixelRatio(double ratio);
   double pixelRatio() const { return pixelRatio_; }
 

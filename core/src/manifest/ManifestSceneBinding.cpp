@@ -42,6 +42,20 @@ std::size_t dtypeWidth(DType d) {
   return d == DType::Timestamp ? 8u : 4u;
 }
 
+// ENC-1813 — a compiled mark's pixel-sized style fields are LAYOUT px; the
+// renderer reads them as DEVICE px. Copy them off the compiled draw item scaled
+// by the pixel ratio, so a data mark keeps its physical size on a high-DPI
+// surface exactly as the guides do (ENC-1696). x1.0 is exact, so ratio 1 writes
+// the compiled values unchanged.
+void applyPixelStyle(DrawItem& live, const DrawItem& compiled, double ratio) {
+  const auto px = [ratio](float v) { return static_cast<float>(v * ratio); };
+  live.lineWidth = px(compiled.lineWidth);
+  live.dashLength = px(compiled.dashLength);
+  live.gapLength = px(compiled.gapLength);
+  live.cornerRadius = px(compiled.cornerRadius);
+  live.pointSize = px(compiled.pointSize);
+}
+
 // A float for a JSON command, round-trippable (std::to_string keeps 6 decimals,
 // which would move a gutter edge by up to half a micro-clip-unit).
 std::string num(double v) {
@@ -436,6 +450,15 @@ ManifestResult ManifestSceneBinding::setPixelRatio(double ratio) {
   if (ratio == pixelRatio_) return {};
   if (auto f = refuseInFrame("setPixelRatio"); !f.ok()) return f;
   pixelRatio_ = ratio;
+  // ENC-1813: the wired data marks' widths follow the ratio — restyled in
+  // place, never re-encoded (their geometry is clip space, not px).
+  if (manifest_) {
+    for (const CompiledMark& cm : manifest_->compiledMarks()) {
+      if (!wired_.count(cm.id)) continue;
+      if (DrawItem* live = scene_.getDrawItemMutable(cm.result.drawItem.id))
+        applyPixelStyle(*live, cm.result.drawItem, pixelRatio_);
+    }
+  }
   if (!hasLayout()) return {};
   const bool healthy = scene_.getPane(paneId()) && scene_.getTransform(transformId());
   return relayout(!healthy);
@@ -2686,6 +2709,7 @@ ManifestResult ManifestSceneBinding::sync(const Manifest& m) {
       // and reconcile() need not treat one as damage (it moves no byte).
       // ENC-1698: or the view's base transform, which carries the X window.
       styled.transformId = (layout || viewBase_) ? transformId() : 0;
+      applyPixelStyle(styled, d, pixelRatio_);  // ENC-1813: layout px -> device px
       *live = styled;
     }
   }

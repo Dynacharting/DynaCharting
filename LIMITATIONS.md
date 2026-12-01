@@ -2495,11 +2495,23 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
 8. **A column's `role` is not read (SPEC D14, decided here).** Time vs numeric ticks is decided
    by the bound scale's type (`scale.time@1` -> time); `role` stays a free label in the vocabulary.
 
+> **Amended by ENC-1813 (2026-12-01): the pixel ratio now reaches the DATA marks too.** Until
+> ENC-1813 `setPixelRatio` scaled only the gutters, the guide font and the guide line width, so a
+> manifest data line drew at its compiled 1 px in DEVICE px — at ratio 2, half the physical width
+> of the axis beside it. Now every wired mark's pixel-sized style (`lineWidth`, `dashLength`,
+> `gapLength`, `cornerRadius`, `pointSize`) is its compiled layout-px value x the ratio, applied
+> in `sync` and restyled in place on a ratio change (no re-encode; the render bytes do not move).
+> Ratio 1 is byte-identical to before. *(Of those fields the Dawn backends honour `lineWidth`,
+> the dash pattern and `cornerRadius`; `points@1` still ignores `pointSize` — ENC-490.)*
+
 **Re-check.**
 ```bash
 cmake --build build --target dc_enc1696_axes && ./build/core/dc_enc1696_axes
 #  -> PASSED: 64px left gutter => plot xMin -0.84 at 800x600; ticks + glyphs inside it; y title
-#     top band 18px; ratio 2 => xMin -0.68, glyphs 2x; 12px gutter => labels dropped + warned
+#     top band 18px; ratio 2 => xMin -0.68, glyphs 2x; 12px gutter => labels dropped + warned;
+#     F2 (ENC-1813): data line 1 px at ratio 1, 2 px at ratio 2, live change restyles w/o re-encode
+pnpm exec vitest run packages/dc-wasm/src/EngineHost.pixelRatio.test.ts
+#  -> 5 passed: the same against the shipped wasm (ENC-1812 gutter/glyphs, ENC-1813 data line)
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/axis.x@1 \/ axis.y@1 (ENC-1696)/,/\[surface\]/p'
 #  -> the same acceptance against the shipped wasm (getRenderBufferBytes)
 ```
@@ -2512,7 +2524,9 @@ node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/axis.x@1 \/ axis.y@1 
 
 **Verified at** the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — both
 re-checks above PASS; default `ctest` 212/212. Restamped by ENC-1796 (touched `AxisV1.cpp`),
-2026-12-01 on base `0d9e477`: both re-checks PASS; default `ctest` 217/217.
+2026-12-01 on base `0d9e477`: both re-checks PASS; default `ctest` 217/217. Amended and restamped by ENC-1813
+(touched `ManifestSceneBinding.cpp`), 2026-12-01 on base `8d008bd`: every re-check PASSES;
+default `ctest` 225/225.
 
 ---
 
