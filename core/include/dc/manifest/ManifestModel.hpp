@@ -206,12 +206,29 @@ struct ManifestModel {
     // is not an append (Manifest::rowsChanged calls this). Set with `refold`.
     std::function<void()> resetDomain;
 
+    // ENC-1748 — scale.time@1 also maps a STREAM source's f32 ordinal `x` lane
+    // (a bar number), whose wall-clock time is the stream schema's time basis:
+    // t = baseMs + x * periodMs. `acceptsStreamX` says the scale's unit allows
+    // that; `ordinalStream` is the stream whose x lane it maps once something
+    // binds one (domainFrom or a mark channel). A scale maps ONE kind of value:
+    // epoch-ms timestamps or one stream's bars, never both. The host binding
+    // refuses the stream's schema when it has no time basis (DC-L-1748).
+    bool acceptsStreamX{false};
+    std::string ordinalStream;
+    bool timestampBound{false};  // a timestamp column is bound (domainFrom / mark)
+
     bool acceptsDType(DType d) const {
       for (DType a : accepts)
         if (a == d) return true;
       return false;
     }
   };
+
+  // ENC-1748 — the §6.1 #2 dtype check for binding column `field` of `src` to
+  // scale `e`, recording what kind of value the scale maps. Empty on success;
+  // otherwise the refusal's text, to follow the caller's own "<where>" label.
+  static std::string bindColumnToScale(ScaleEntry& e, const Source& src,
+                                       const std::string& field, DType d);
 
   struct ChannelBind {
     Channel channel{Channel::X};
@@ -395,6 +412,10 @@ struct ManifestModel {
     return it == sourceById.end() ? nullptr : &sources[it->second];
   }
   const ScaleEntry* scaleEntry(const std::string& id) const {
+    auto it = scaleById.find(id);
+    return it == scaleById.end() ? nullptr : &scales[it->second];
+  }
+  ScaleEntry* scaleEntry(const std::string& id) {
     auto it = scaleById.find(id);
     return it == scaleById.end() ? nullptr : &scales[it->second];
   }
