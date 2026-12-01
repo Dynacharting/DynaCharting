@@ -2594,10 +2594,11 @@ front. What that buys, measured:
 | e2e `loadManifest(real-candle)` (shipped export, cold, median) | TIMING_E2E_BEFORE | **TIMING_E2E_AFTER** |
 | in-engine load, real-candle | TIMING_LOAD_BEFORE | TIMING_LOAD_AFTER |
 | `ingestColumns` 1 row onto 1,000, real-candle | TIMING_ING_BEFORE | TIMING_ING_AFTER |
-| `new DcEngineHost()` (Node, one call) | ~92 ms | ~0.5 ms |
+| `new DcEngineHost()` (Node, one call, pre-ENC-1796 tree) | ~92 ms | ~0.5 ms |
+| Chrome 158, one page load: instantiate / `new DcEngineHost()` / first `loadManifest` / 40-row ingest | 47.7 / 111.6 / 126.2 / 37.6 ms | 18.0 / 1.1 / 18.8 / 4.2 ms |
 
-(*the gzip figure in the before column is the pre-ENC-1796 -O0 module, 6,912,174 B; ENC-1796's
--O0 module is within 21 KB of it.) Timings come from ENC-1724's harness
+The before column is main's committed artifact, which a -O0 rebuild of `bc1d70c` reproduces byte
+for byte. Timings come from ENC-1724's harness
 (`specs/2026-11-30-manifest-view-plan/enc-1724/` in the workspace), run as `run-1756.sh`: it
 differs from `run.sh` only in taking the optimisation flag for the "as shipped" configure (so its
 own byte-identity `cmp` still holds), patching the two realistic manifests for SPEC D5's
