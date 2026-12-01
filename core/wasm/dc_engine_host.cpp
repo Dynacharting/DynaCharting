@@ -131,6 +131,15 @@ struct DcFrameResult {
   double droppedUnboundFrames{0};
 };
 
+// ENC-1718 — result of ingestRegion: { ok, error } plus the region records
+// ingested (per bound source) and the held rows they superseded.
+struct DcRegionResult {
+  bool ok{true};
+  std::string error;
+  double ingestedRecords{0};
+  double replacedRows{0};
+};
+
 // Per-frame + cumulative stats — mirrors the TS EngineStats fields the dc-wasm
 // EngineHost re-exposes (renderCpuMs, drawCalls, ingestedBytesThisFrame, ...).
 // The TS wrapper fills queued/dropped batch counters (a JS-queue concern).
@@ -857,6 +866,42 @@ public:
     return out;
   }
 
+  // ---- ENC-1718: discover.* — rediscovery (SPEC D10, §2.3) ----------------
+  // Transport-agnostic: the host polls for region requests and answers each
+  // with ingestRegion. Nothing on the wire calls these yet (SPEC §5 Q10/Q11).
+
+  // Take (and clear) the queued region requests, as a JSON array (a copied
+  // string): [{"id":n,"source":"…","stream":"…","x0":a,"x1":b}, …], x in bar
+  // ordinals, half-open. Queued when the view enters a source's undiscovered
+  // space under discover.onEnter@1; a request in flight is not repeated.
+  std::string takeRegionRequests() { return manifest_.takeRegionRequestsJson(); }
+
+  // Ingest region [x0, x1) of stream `stream`: `records` is a Uint8Array of
+  // whole D9 records [x][fields…] (f32 LE, no 13-byte frame header). An empty
+  // array marks the region discovered-and-empty. { ok, error, ingestedRecords,
+  // replacedRows }.
+  DcRegionResult ingestRegion(const std::string& stream, double x0, double x1,
+                              emscripten::val records) {
+    DcRegionResult out;
+    if (!records.instanceof(emscripten::val::global("Uint8Array"))) {
+      out.ok = false;
+      out.error = "BadParam: ingestRegion: pass the records as a Uint8Array";
+      return out;
+    }
+    const std::vector<std::uint8_t> buf =
+        emscripten::convertJSArrayToNumberVector<std::uint8_t>(records);
+    const dc::ManifestSceneBinding::RegionResult r =
+        manifest_.ingestRegion(stream, x0, x1, buf.data(), buf.size());
+    out.ok = r.result.ok();
+    if (!out.ok)
+      out.error = std::string(dc::toString(r.result.status)) + ": " + r.result.message;
+    else
+      ingestedBytesAccum_ += buf.size();
+    out.ingestedRecords = static_cast<double>(r.ingestedRecords);
+    out.replacedRows = static_cast<double>(r.replacedRows);
+    return out;
+  }
+
 private:
   // "" when `v` is a numeric typed array (not BigInt) or an Array whose every
   // element is a JS number; otherwise why it is not.
@@ -967,6 +1012,12 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .field("droppedUnregisteredFrames", &DcFrameResult::droppedUnregisteredFrames)
       .field("droppedUnboundFrames", &DcFrameResult::droppedUnboundFrames);
 
+  em::value_object<DcRegionResult>("DcRegionResult")
+      .field("ok", &DcRegionResult::ok)
+      .field("error", &DcRegionResult::error)
+      .field("ingestedRecords", &DcRegionResult::ingestedRecords)
+      .field("replacedRows", &DcRegionResult::replacedRows);
+
   em::value_object<DcEngineStats>("DcEngineStats")
       .field("renderCpuMs", &DcEngineStats::renderCpuMs)
       .field("readbackMs", &DcEngineStats::readbackMs)
@@ -1020,5 +1071,8 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("setViewportInput", &DcEngineHost::setViewportInput)
       .function("viewportState", &DcEngineHost::viewportState)
       .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes)
-      .function("renderBufferVersion", &DcEngineHost::renderBufferVersion);
+      .function("renderBufferVersion", &DcEngineHost::renderBufferVersion)
+      // ENC-1718 — discover.*: region requests out, region records in.
+      .function("takeRegionRequests", &DcEngineHost::takeRegionRequests)
+      .function("ingestRegion", &DcEngineHost::ingestRegion);
 }

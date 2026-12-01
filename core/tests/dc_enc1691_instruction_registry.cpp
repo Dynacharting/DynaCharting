@@ -335,9 +335,10 @@ int main() {
   // aggregate, sort, stack, sample, join, lookup, customCompute). ENC-1711 added
   // layout.pane@1; ENC-1697 the 4 fit units (visibleX, lifetime, fixed,
   // includeZero). ENC-1695 added source.stream@1. ENC-1698 the 2 follow units
-  // (live, holdOnPan); ENC-1696 axis.x@1 and axis.y@1.
-  check(reg.all().size() == 32u,
-        "C: 31 built-in units + the test unit are registered (got " +
+  // (live, holdOnPan); ENC-1696 axis.x@1 and axis.y@1. ENC-1718 the 2 discover
+  // units (onEnter, bound).
+  check(reg.all().size() == 34u,
+        "C: 33 built-in units + the test unit are registered (got " +
             std::to_string(reg.all().size()) + ")");
 
   // Registration refuses a duplicate key, a bad major and a unit with no apply.

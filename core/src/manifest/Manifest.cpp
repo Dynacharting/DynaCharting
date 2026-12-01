@@ -375,7 +375,10 @@ void Manifest::updateView(const BufferByteSource& src, bool rescan) {
   } else {
     x0 = haveDom ? dom.min : view_.extentLo;  // following, but nothing discovered
   }
-  if (active && view_.hasExtent) {
+  // ENC-1718: a manifest that rediscovers (discover.onEnter@1) lets the window
+  // enter undiscovered space — that is how it gets requested. Unloaded space is
+  // discovered-and-empty, so the window is not held to the rows.
+  if (active && view_.hasExtent && !model_.viewOpenCanvas) {
     // Clamp to discovered space: x0 between extentLo and extentHi - w (either
     // order, so a window wider than the data still covers all of it).
     const double a = view_.extentLo;

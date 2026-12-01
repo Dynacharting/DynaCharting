@@ -155,8 +155,9 @@ inline constexpr double kFitMaxRatio = 8.0;
 // re-encode — only when the window drifts past kFitMaxRatio of it.
 //
 // The window is CLAMPED to discovered space [extentLo, extentHi] (the rows
-// loaded): it never shows less data than it could. Rediscovering space past it
-// is D10's discover.* units (ENC-1718), not this.
+// loaded): it never shows less data than it could — unless the manifest
+// rediscovers (ENC-1718, discover.onEnter@1: ManifestModel::viewOpenCanvas),
+// when the window may enter undiscovered space and the host binding requests it.
 // ---------------------------------------------------------------------------
 struct ViewState {
   std::string xScaleId;   // "" => no single continuous X scale: no view window

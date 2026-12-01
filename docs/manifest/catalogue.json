@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:093dbd904d09fa5d",
+  "fingerprint": "fnv1a64:420165cc615e0351",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -124,6 +124,19 @@
       "order": 60,
       "unknownStatus": "UnknownInstruction",
       "doc": "Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane."
+    },
+    {
+      "key": "discover",
+      "path": "discover",
+      "shape": "list",
+      "category": "discover",
+      "prefix": "discover",
+      "typeKey": "type",
+      "required": false,
+      "nonEmpty": false,
+      "order": 60,
+      "unknownStatus": "UnknownInstruction",
+      "doc": "Discover (optional): per stream source, what the view does about undiscovered space. Without it the view stays inside the rows held. Needs the stream's schema to carry a time basis (x is a bar ordinal)."
     }
   ],
   "instructions": [
@@ -533,6 +546,236 @@
                 "field": "y"
               }
             }
+          }
+        ]
+      }
+    },
+    {
+      "key": "discover.bound@1",
+      "name": "discover.bound",
+      "major": 1,
+      "category": "discover",
+      "modifier": false,
+      "doc": "Bound the source's discovered space to about `extent` bars around the view. After every change that moves the view or adds rows (a pan, a zoom, a follow, an ingest), rows and discovered space outside the bound are evicted; the view's own window is never evicted. With follow.live@1 this keeps the newest `extent` bars and drops the oldest: a sliding window, with no window feature.",
+      "params": [
+        {
+          "name": "source",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis."
+        },
+        {
+          "name": "extent",
+          "types": [
+            "number"
+          ],
+          "required": true,
+          "integer": true,
+          "min": 1,
+          "max": 1000000000,
+          "doc": "How many bars (x ordinals) stay discovered: the bound is `extent` bars centred on the view's X window, widened to cover the window when the window is wider."
+        }
+      ],
+      "references": [
+        {
+          "path": "source",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-discover-bound",
+        "data": {
+          "sources": [
+            {
+              "id": "bars",
+              "type": "stream",
+              "stream": "bars",
+              "fields": [
+                "o",
+                "h",
+                "l",
+                "c"
+              ],
+              "consume": "latestPerBucket"
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domain": [
+              0,
+              100
+            ],
+            "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "candles",
+            "type": "candle",
+            "from": "bars",
+            "pipeline": "instancedCandle@1",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "yOpen": {
+                "scale": "sy",
+                "field": "o"
+              },
+              "yClose": {
+                "scale": "sy",
+                "field": "c"
+              },
+              "yHigh": {
+                "scale": "sy",
+                "field": "h"
+              },
+              "yLow": {
+                "scale": "sy",
+                "field": "l"
+              },
+              "width": {
+                "value": 0.4
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.visibleX@1",
+            "scale": "sy"
+          }
+        ],
+        "follow": {
+          "type": "follow.live@1"
+        },
+        "discover": [
+          {
+            "type": "discover.bound@1",
+            "source": "bars",
+            "extent": 500
+          }
+        ]
+      }
+    },
+    {
+      "key": "discover.onEnter@1",
+      "name": "discover.onEnter",
+      "major": 1,
+      "category": "discover",
+      "modifier": false,
+      "doc": "Let the view enter the source's undiscovered space, and rediscover it: whenever the view's X window (after a pan, a zoom, or a follow) covers bar ordinals the source has not discovered, the engine queues one region request {source, stream, x0, x1} per uncovered interval, in whole bars, for the host to take (takeRegionRequests) and answer (ingestRegion). A request in flight is not repeated. Space that is answered with no records is discovered-and-empty. Without this unit a pan only moves over the rows held.",
+      "params": [
+        {
+          "name": "source",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis."
+        }
+      ],
+      "references": [
+        {
+          "path": "source",
+          "target": "data"
+        }
+      ],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-discover-onenter",
+        "data": {
+          "sources": [
+            {
+              "id": "bars",
+              "type": "stream",
+              "stream": "bars",
+              "fields": [
+                "o",
+                "h",
+                "l",
+                "c"
+              ],
+              "consume": "latestPerBucket"
+            }
+          ]
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domain": [
+              0,
+              100
+            ],
+            "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
+          }
+        ],
+        "marks": [
+          {
+            "id": "candles",
+            "type": "candle",
+            "from": "bars",
+            "pipeline": "instancedCandle@1",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "yOpen": {
+                "scale": "sy",
+                "field": "o"
+              },
+              "yClose": {
+                "scale": "sy",
+                "field": "c"
+              },
+              "yHigh": {
+                "scale": "sy",
+                "field": "h"
+              },
+              "yLow": {
+                "scale": "sy",
+                "field": "l"
+              },
+              "width": {
+                "value": 0.4
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fit.visibleX@1",
+            "scale": "sy"
+          }
+        ],
+        "follow": {
+          "type": "follow.live@1"
+        },
+        "discover": [
+          {
+            "type": "discover.onEnter@1",
+            "source": "bars"
           }
         ]
       }
