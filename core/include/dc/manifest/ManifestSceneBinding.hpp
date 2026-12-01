@@ -189,8 +189,9 @@ class ManifestSceneBinding {
   // its units. A source.columns@1 source has no x lane, so it has no extents.
   //
   //   * A live append (ingestFrame / ingestColumns) is CONTIGUOUS with the live
-  //     data before it: it discovers [min(new x, previous live end), max(new x)]
-  //     (closed on the right, so stored as [lo, nextafter(hi))). Space between
+  //     data before it: it discovers [min(new x, previous live end), max(new x)
+  //     + 1) — x is a bar ordinal and a record discovers its whole bar
+  //     (ENC-1718; ENC-1717 stored [lo, nextafter(hi))). Space between
   //     a region and the live tail stays undiscovered until something covers it.
   //   * A region (ingestRegion) discovers exactly [x0, x1) — also when it holds
   //     no records: that space is discovered-and-EMPTY, never an error and never
@@ -254,6 +255,46 @@ class ManifestSceneBinding {
   // auto-domains forget them. Refused (nothing changed) with no manifest, an
   // unknown source or one with no x lane, or a non-finite / empty bound.
   EvictResult evictOutside(const std::string& sourceId, double x0, double x1);
+
+  // ===== ENC-1718 — the discover.* policy (SPEC D10, §2.3) ===================
+  //
+  // The manifest's `discover` units (DiscoverV1.hpp) drive the mechanism above.
+  // After every call that can move the view or the data — load,
+  // registerStreamSchema, ingestColumns, ingestFrame, ingestRegion and
+  // setViewportInput — the binding runs one DISCOVER STEP per declared source:
+  //
+  //   1. discover.bound@1: the bound is `extent` bars centred on the bars in
+  //      view, widened to the view when the view is wider; anything discovered
+  //      outside it is evicted (evictOutside), and so is anything in flight.
+  //   2. discover.onEnter@1: the bars in view, minus the discovered extents,
+  //      minus the requests still in flight, are queued as region requests —
+  //      one per uncovered interval, snapped out to whole bars. Only once the
+  //      stream's schema is registered (an unknown stream cannot be answered).
+  //
+  // "The bars in view" are the x ordinals b with x0 <= b <= x1 of the view
+  // window, i.e. [ceil(x0), floor(x1) + 1). A live record at x discovers its
+  // whole bar [x, x + 1) (ENC-1718's rule; ENC-1717 recorded [x, nextafter(x))),
+  // so live data and a region that starts at the next bar touch, with no sliver.
+  //
+  // A request leaves the in-flight set when ingestRegion covers it (with or
+  // without records: an empty reply is discovered-and-empty), when the bound
+  // evicts it, or on load / clear. Nothing here knows a transport: the host
+  // polls takeRegionRequests() and answers with ingestRegion().
+  struct RegionRequest {
+    std::uint64_t id{0};  // increasing per binding, never reused
+    std::string source;   // the manifest source id
+    std::string stream;   // its stream (what ingestRegion takes)
+    double x0{0.0};       // bar ordinals, half-open [x0, x1)
+    double x1{0.0};
+  };
+  // Take (and clear) the queued requests, oldest first.
+  std::vector<RegionRequest> takeRegionRequests();
+  // The same, as a JSON array [{id, source, stream, x0, x1}, …] (the wasm form).
+  std::string takeRegionRequestsJson();
+  // Requests queued and not yet taken (diagnostics, tests).
+  std::size_t queuedRegionRequests() const { return queue_.size(); }
+  // The intervals of `sourceId` requested and not yet answered, ascending.
+  std::vector<XInterval> regionsInFlight(const std::string& sourceId) const;
 
   // ENC-1711 — the render surface size in pixels (the host's render(w,h)). A
   // manifest with `layout.pane@1` needs it to turn gutter reservations (pixels)
@@ -486,6 +527,14 @@ class ManifestSceneBinding {
   // the first time a viewport input puts the window in force. Sticky until the
   // next load, so a reset leaves an identity transform rather than detaching.
   bool viewBase_{false};
+
+  // ENC-1718 — the discover step (see takeRegionRequests) and its state.
+  ManifestResult discoverStep();
+  void noteLiveEdge();
+  static void subtractExtent(std::vector<XInterval>& ext, XInterval iv);
+  std::vector<RegionRequest> queue_;
+  std::unordered_map<std::string, std::vector<XInterval>> inFlight_;  // per source
+  std::uint64_t nextRequestId_{1};
 
   // ENC-1695 — registered stream schemas, by buffer id.
   std::unordered_map<std::uint32_t, StreamSchema> schemas_;

@@ -731,6 +731,15 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1717_discovered_space PRIVATE dc)
   add_test(NAME dc_enc1717_discovered_space COMMAND dc_enc1717_discovered_space)
+  # ENC-1718 — the discover.* units (manifest-view-plan SPEC D10, §2.3): a pan
+  # inside discovered space queues nothing and re-encodes nothing; past the edge
+  # it queues exactly one region request; follow.live@1 + discover.bound@1 is a
+  # sliding window with no window code.
+  add_executable(dc_enc1718_discover
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1718_discover.cpp"
+  )
+  target_link_libraries(dc_enc1718_discover PRIVATE dc)
+  add_test(NAME dc_enc1718_discover COMMAND dc_enc1718_discover)
   # ENC-1721 — source.stream@1's `consume` rule (manifest-view-plan SPEC D13):
   # latestPerBucket rewrites a repeated bucket's row in place (no stale mixed
   # bar, through the ENC-1710 incremental path), append keeps every record, and

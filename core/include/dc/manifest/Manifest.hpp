@@ -155,8 +155,9 @@ inline constexpr double kFitMaxRatio = 8.0;
 // re-encode — only when the window drifts past kFitMaxRatio of it.
 //
 // The window is CLAMPED to discovered space [extentLo, extentHi] (the rows
-// loaded): it never shows less data than it could. Rediscovering space past it
-// is D10's discover.* units (ENC-1718), not this.
+// loaded): it never shows less data than it could — unless the manifest
+// rediscovers (ENC-1718, discover.onEnter@1: ManifestModel::viewOpenCanvas),
+// when the window may enter undiscovered space and the host binding requests it.
 // ---------------------------------------------------------------------------
 struct ViewState {
   std::string xScaleId;   // "" => no single continuous X scale: no view window
@@ -192,6 +193,12 @@ struct ViewInputState {
   double width{0.0};
   bool following{false};
   std::size_t rows{0};  // rows seen at the last build (an append is a growth)
+  // ENC-1718 — the newest LIVE bar seen (set by the host binding). Under an
+  // open canvas (discover.onEnter@1) the follow pin is the newer of this and
+  // the newest held row, so "back to live" after the newest bars were evicted
+  // goes to the live edge (and rediscovers it), not to stale held data.
+  bool hasLiveEdge{false};
+  double liveEdge{0.0};
 };
 
 // ---------------------------------------------------------------------------

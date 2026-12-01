@@ -376,7 +376,10 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   bucketIndex_.clear();  // ENC-1721
   hasXWindow_ = false;
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
-  return sync(*manifest_);
+  queue_.clear();  // ENC-1718: requests were for the previous view
+  inFlight_.clear();
+  if (ManifestResult s = sync(*manifest_); !s.ok()) return s;
+  return discoverStep();
 }
 
 // ===========================================================================
@@ -504,7 +507,8 @@ ManifestResult ManifestSceneBinding::ingestColumns(
   all[0].sourceId = sourceId;
   all[0].rows = n;
   all[0].columns = std::move(staged);
-  return appendRows(all);
+  if (ManifestResult r = appendRows(all); !r.ok()) return r;
+  return discoverStep();  // ENC-1718: a follow may have moved the view
 }
 
 // 4) Append every staged source, rebuild ONCE, and on a (structural, so
@@ -636,6 +640,7 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
   }
   // ENC-1717: the rows are in; extend each stream source's discovered space.
   for (const auto& n : live) noteLiveAppend(rows_[n.s->sourceId], n.xs.data(), n.xs.size());
+  noteLiveEdge();  // ENC-1718
   return {};
 }
 
@@ -719,6 +724,7 @@ ManifestResult ManifestSceneBinding::mergeAppend(std::vector<StagedRows>& staged
   }
   if (ManifestResult r = replaceRows(repl, /*liveAppend=*/true); !r.ok()) return r;
   for (const auto& [sid, xs] : notes) noteLiveAppend(rows_[sid], xs.data(), xs.size());
+  noteLiveEdge();  // ENC-1718
   return {};
 }
 
@@ -783,10 +789,33 @@ void ManifestSceneBinding::noteLiveAppend(Rows& rows, const float* xs, std::size
   // Live data is contiguous with the live data before it: it closes the space
   // between the previous live end and its own first row.
   const double start = rows.hasLiveEnd ? std::min(lo, rows.liveEnd) : lo;
-  const double end = std::nextafter(hi, std::numeric_limits<double>::infinity());
+  // ENC-1718: x is the bar ordinal (D9), and a record discovers its whole bar
+  // [x, x + 1) — so live bars up to 99 and a region [100, 110) touch, with no
+  // undiscovered sliver (99, 100) between them (ENC-1717's open question).
+  const double end = hi + 1.0;
   addExtent(rows.extents, XInterval{start, end});
   rows.liveEnd = rows.hasLiveEnd ? std::max(rows.liveEnd, end) : end;
   rows.hasLiveEnd = true;
+}
+
+// ENC-1718 — hand the newest live bar of every discovered source to the view,
+// so a follow pin under an open canvas is the live edge (ViewInputState).
+void ManifestSceneBinding::noteLiveEdge() {
+  if (!manifest_) return;
+  bool has = false;
+  double edge = 0.0;
+  for (const auto& d : manifest_->model().discover) {
+    auto it = rows_.find(d.sourceId);
+    if (it == rows_.end() || !it->second.hasLiveEnd) continue;
+    const double e = it->second.liveEnd - 1.0;  // liveEnd is exclusive, one bar on
+    edge = has ? std::max(edge, e) : e;
+    has = true;
+  }
+  if (!has) return;
+  ViewInputState in = manifest_->viewInput();
+  in.hasLiveEdge = true;
+  in.liveEdge = edge;
+  manifest_->setViewInput(in);
 }
 
 std::vector<ManifestSceneBinding::XInterval> ManifestSceneBinding::discoveredExtents(
@@ -869,6 +898,15 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
   if (bound.empty()) {
     return refuse(ManifestStatus::DanglingRef,
                   "no source of the loaded manifest uses stream '" + stream + "'");
+  }
+  // ENC-1718: this reply answers every request it overlaps — accepted or
+  // refused, whole or partial. A request is retired whole, so whatever the
+  // reply did not discover is asked for again, never left in flight forever.
+  for (const auto* src : bound) {
+    auto& fl = inFlight_[src->id];
+    fl.erase(std::remove_if(fl.begin(), fl.end(),
+                            [&](const XInterval& e) { return e.x0 < x1 && x0 < e.x1; }),
+             fl.end());
   }
   if (!records && len != 0) return refuse(ManifestStatus::BadParam, "null records");
   const std::size_t stride = schema->strideBytes();
@@ -985,10 +1023,14 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     }
   }
   // Discovered — with or without records (discovered-and-empty, SPEC §2.3).
-  for (const auto* src : bound) addExtent(rows_[src->id].extents, XInterval{x0, x1});
+  for (const auto* src : bound) {
+    addExtent(rows_[src->id].extents, XInterval{x0, x1});
+  }
   out.ingestedRecords = m * bound.size();
   out.replacedRows = replaced;
   out.firstChangedRow = firstChanged;
+  // ENC-1718: the region may lie outside a discover.bound@1 (a late reply).
+  if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
   return out;
 }
 
@@ -1066,6 +1108,160 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
 }
 
 // ===========================================================================
+// ENC-1718 — the discover.* policy (SPEC D10, §2.3)
+// ===========================================================================
+// Remove `iv` from an ascending list of disjoint intervals.
+void ManifestSceneBinding::subtractExtent(std::vector<XInterval>& ext, XInterval iv) {
+  if (!(iv.x1 > iv.x0)) return;
+  std::vector<XInterval> out;
+  out.reserve(ext.size() + 1);
+  for (const XInterval& e : ext) {
+    if (e.x1 <= iv.x0 || iv.x1 <= e.x0) {
+      out.push_back(e);
+      continue;
+    }
+    if (e.x0 < iv.x0) out.push_back(XInterval{e.x0, iv.x0});
+    if (iv.x1 < e.x1) out.push_back(XInterval{iv.x1, e.x1});
+  }
+  ext = std::move(out);
+}
+
+std::vector<ManifestSceneBinding::RegionRequest> ManifestSceneBinding::takeRegionRequests() {
+  std::vector<RegionRequest> out;
+  out.swap(queue_);
+  return out;
+}
+
+std::string ManifestSceneBinding::takeRegionRequestsJson() {
+  auto esc = [](const std::string& s) {
+    std::string o;
+    for (char c : s) {
+      if (c == '"' || c == '\\') {
+        o += '\\';
+        o += c;
+      } else if (static_cast<unsigned char>(c) < 0x20) {
+        o += ' ';
+      } else {
+        o += c;
+      }
+    }
+    return o;
+  };
+  // Exact: a host echoes x0/x1 back into ingestRegion, so they must round-trip.
+  auto exact = [](double v) {
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%.17g", v);
+    return std::string(buf);
+  };
+  std::string out = "[";
+  for (const RegionRequest& q : takeRegionRequests()) {
+    if (out.size() > 1) out += ",";
+    out += R"({"id":)" + std::to_string(q.id) + R"(,"source":")" + esc(q.source) +
+           R"(","stream":")" + esc(q.stream) + R"(","x0":)" + exact(q.x0) + R"(,"x1":)" +
+           exact(q.x1) + "}";
+  }
+  return out + "]";
+}
+
+std::vector<ManifestSceneBinding::XInterval> ManifestSceneBinding::regionsInFlight(
+    const std::string& sourceId) const {
+  auto it = inFlight_.find(sourceId);
+  return it == inFlight_.end() ? std::vector<XInterval>{} : it->second;
+}
+
+ManifestResult ManifestSceneBinding::discoverStep() {
+  if (!manifest_) return {};
+  const ManifestModel& model = manifest_->model();
+  if (model.discover.empty()) return {};
+  const ViewState& v = manifest_->view();
+  if (v.xScaleId.empty()) return {};
+  const double wx0 = std::min(v.x0, v.x1);
+  const double wx1 = std::max(v.x0, v.x1);
+  if (!std::isfinite(wx0) || !std::isfinite(wx1) || !(wx1 > wx0)) return {};
+  // The bars in view: ordinals b with wx0 <= b <= wx1.
+  const double b0 = std::ceil(wx0);
+  const double b1 = std::floor(wx1) + 1.0;
+  if (!(b1 > b0)) return {};  // the window holds no bar
+
+  // Copy: an eviction re-loads the manifest on a failure (recoverView), which
+  // would leave a reference into the model dangling.
+  const std::vector<ManifestModel::DiscoverEntry> entries = model.discover;
+  ManifestResult firstError;
+  for (const auto& d : entries) {
+    // A request is answered once its space is discovered, by a region reply or
+    // by live data that arrived meanwhile.
+    if (auto fit = inFlight_.find(d.sourceId); fit != inFlight_.end())
+      for (const XInterval& e : rows_[d.sourceId].extents) subtractExtent(fit->second, e);
+    if (d.bounded) {
+      // `extent` bars centred on the bars in view, widened to cover them, and
+      // shifted back so they do not reach past the newest discovered bar: a
+      // followed view keeps the newest `extent` bars, not half of them.
+      const auto& ext0 = rows_[d.sourceId].extents;
+      const double end = ext0.empty() ? b1 : std::max(b1, ext0.back().x1);
+      const double c = 0.5 * (b0 + b1);
+      double lo = std::min(b0, std::floor(c - 0.5 * d.extent));
+      double hi = std::max(b1, lo + d.extent);
+      if (hi > end) {
+        lo -= hi - end;
+        hi = end;
+      }
+      // Hysteresis: evict only once the bound is overrun by a quarter of it,
+      // so a sliding window repacks once per extent/4 bars, not once per bar
+      // (an eviction repacks the source's marks, DC-L-1717 (6)).
+      const double slack = std::max(1.0, std::floor(0.25 * d.extent));
+      const auto& ext = rows_[d.sourceId].extents;
+      if (!ext.empty() && (ext.front().x0 < lo - slack || ext.back().x1 > hi + slack)) {
+        EvictResult er = evictOutside(d.sourceId, lo, hi);
+        if (!er.result.ok()) {
+          er.result.message = "discover.bound@1 on source '" + d.sourceId + "': " +
+                              er.result.message;
+          if (firstError.ok()) firstError = er.result;
+          continue;
+        }
+      }
+      auto fit = inFlight_.find(d.sourceId);
+      if (fit != inFlight_.end()) {
+        std::vector<XInterval> clipped;
+        for (const XInterval& e : fit->second) {
+          const XInterval c2{std::max(e.x0, lo), std::min(e.x1, hi)};
+          if (c2.x1 > c2.x0) clipped.push_back(c2);
+        }
+        fit->second = std::move(clipped);
+      }
+    }
+    if (d.rediscover) {
+      const ManifestModel::Source* src = manifest_->model().source(d.sourceId);
+      if (!src || !streamSchemaByName(src->stream)) continue;  // nothing can answer yet
+      const Rows& rows = rows_[d.sourceId];
+      // Before any data the X window is the scale's placeholder domain, not a
+      // place in the stream: nothing to ask for until something is discovered.
+      if (rows.extents.empty() && !rows.hasLiveEnd) continue;
+      // Known = discovered + in flight.
+      std::vector<XInterval> known = rows.extents;
+      for (const XInterval& e : inFlight_[d.sourceId]) addExtent(known, e);
+      std::vector<XInterval> want{XInterval{b0, b1}};
+      for (const XInterval& e : known) subtractExtent(want, e);
+      // Whole bars: snap each piece outward, merging any two that then touch.
+      std::vector<XInterval> snapped;
+      for (const XInterval& w : want)
+        addExtent(snapped, XInterval{std::floor(w.x0), std::ceil(w.x1)});
+      for (const XInterval& w : snapped) {
+        RegionRequest q;
+        q.id = nextRequestId_++;
+        q.source = d.sourceId;
+        q.stream = src->stream;
+        q.x0 = w.x0;
+        q.x1 = w.x1;
+        queue_.push_back(std::move(q));
+        // Unmerged: each request is retired whole by the reply that answers it.
+        inFlight_[d.sourceId].push_back(w);
+      }
+    }
+  }
+  return firstError;
+}
+
+// ===========================================================================
 // ENC-1721 — latestPerBucket's bucket index (SPEC D13)
 // ===========================================================================
 // The bucket key is the record's x lane (the bar ordinal) as f32 bits, with -0
@@ -1124,6 +1320,17 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                                 units + "). There is no default follow (SPEC D5)",
                             src.id, "follow"};
     }
+    // ENC-1718 (Nick, on the ticket): a discovered source measures its space in
+    // bars, so its stream must be bucketed — an unbucketed stream carries no
+    // time basis and its x is no bar ordinal.
+    if (const auto* d = m.model().findDiscover(src.id); d && !s.hasTimeBasis) {
+      return ManifestResult{ManifestStatus::BadParam,
+                            label + ": " + (d->rediscover ? d->rediscoverPath : d->boundPath) +
+                                " discovers this source in bars, but the stream's schema "
+                                "has no timeBasis (an unbucketed stream has no bars to "
+                                "discover)",
+                            src.id, "discover"};
+    }
     for (const auto& f : src.streamFields) {
       if (s.laneOf(f) >= 0) continue;
       std::string carried;
@@ -1160,7 +1367,7 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
       ++it;
   }
   schemas_.emplace(s.bufferId, std::move(s));
-  return {};
+  return discoverStep();  // ENC-1718: the stream can now be asked for regions
 }
 
 const StreamSchema* ManifestSceneBinding::streamSchema(std::uint32_t bufferId) const {
@@ -1384,6 +1591,14 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   dropUnboundBytes_ += unboundBytes;
   out.ingestedRecords = records;
   out.droppedFrames = static_cast<std::size_t>(unregFrames + unboundFrames);
+  // ENC-1718: a follow may have moved the view; a bound evicts behind it. The
+  // records are in either way, so a discover failure is reported, not undone.
+  if (!staged.empty()) {
+    if (ManifestResult r = discoverStep(); !r.ok()) {
+      r.message = "ingestFrame: " + r.message;
+      out.result = r;
+    }
+  }
   return out;
 }
 
@@ -1757,8 +1972,11 @@ ManifestResult ManifestSceneBinding::setViewportInput(const ViewportInput& in) {
   const ViewInputState before = manifest_->viewInput();
   if (ManifestResult r = manifest_->viewportInput(in); !r.ok()) return r;
   ManifestResult r = refitOnly();
-  if (!r.ok()) manifest_->setViewInput(before);
-  return r;
+  if (!r.ok()) {
+    manifest_->setViewInput(before);
+    return r;
+  }
+  return discoverStep();  // ENC-1718: the view may have entered undiscovered space
 }
 
 ManifestResult ManifestSceneBinding::setViewportInput(const std::string& json) {
@@ -2074,6 +2292,8 @@ void ManifestSceneBinding::clear() {
   columns_.clear();
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
+  queue_.clear();        // ENC-1718
+  inFlight_.clear();
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();
   dropUnregFrames_ = dropUnregBytes_ = dropUnboundFrames_ = dropUnboundBytes_ = 0;

@@ -243,9 +243,9 @@ std::string fmt(const std::vector<dc::ManifestSceneBinding::XInterval>& e) {
   }
   return s.empty() ? "(none)" : s;
 }
-double after(float v) {
-  return std::nextafter(static_cast<double>(v), std::numeric_limits<double>::infinity());
-}
+// The exclusive end of live data whose newest bar is `v`. ENC-1718: a live
+// record discovers its whole bar [x, x + 1) (it was [x, nextafter(x)) here).
+double after(float v) { return static_cast<double>(v) + 1.0; }
 
 // ---------------------------------------------------------------------------
 void testRegionBeforeHead(const std::string& xScale, const char* label, bool expectTail) {

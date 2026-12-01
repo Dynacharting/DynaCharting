@@ -175,7 +175,11 @@ export type ManifestOp =
   | "loadManifest"
   | "ingestFrame"
   | "clearManifest"
-  | "setViewportInput";
+  | "setViewportInput"
+  | "ingestRegion";
+
+/** ENC-1718 — one region request the engine queued (SPEC D10). x in bar ordinals, [x0, x1). */
+export type RegionRequest = { id: number; source: string; stream: string; x0: number; x1: number };
 
 /** The outcome of one manifest-path call. */
 export type ManifestOutcome = {
@@ -188,11 +192,14 @@ export type ManifestOutcome = {
   /** ingestFrame only: records appended, and frames counted-and-dropped. */
   ingestedRecords?: number;
   droppedFrames?: number;
+  /** ingestRegion only: held rows the region superseded. */
+  replacedRows?: number;
 };
 
 type PendingManifestOp =
   | { op: "registerStreamSchema" | "loadManifest" | "setViewportInput"; json: string }
   | { op: "ingestFrame"; bytes: Uint8Array }
+  | { op: "ingestRegion"; stream: string; x0: number; x1: number; bytes: Uint8Array }
   | { op: "clearManifest" };
 
 export class EngineHost {
@@ -517,6 +524,30 @@ export class EngineHost {
   }
 
   /**
+   * ENC-1718 — take (and clear) the region requests the engine queued when the
+   * view entered undiscovered space (`discover.onEnter@1`, SPEC D10). A poll:
+   * the host forwards each over whatever transport it has and answers it with
+   * `ingestRegion`. Null when the core cannot be read right now (not ready, a
+   * render in flight, or manifest calls still queued — their requests come on
+   * a later poll); an empty array when nothing is asked.
+   */
+  takeRegionRequests(): RegionRequest[] | null {
+    if (!this.ready || !this.core || this.rendering || this.pendingManifest.length > 0) return null;
+    return JSON.parse(this.core.takeRegionRequests()) as RegionRequest[];
+  }
+
+  /**
+   * ENC-1718 — answer a region request: region [x0, x1) of `stream`, as whole
+   * D9 records `[x][fields…]` (f32 LE, no frame header). Empty records mark the
+   * region discovered-and-empty. Queued behind earlier manifest calls like any
+   * other, and never dropped (an unanswered request would stay in flight).
+   */
+  ingestRegion(stream: string, x0: number, x1: number, records: ArrayBuffer | Uint8Array): ManifestOutcome {
+    const bytes = records instanceof Uint8Array ? records : new Uint8Array(records);
+    return this.manifestCall({ op: "ingestRegion", stream, x0, x1, bytes });
+  }
+
+  /**
    * Draw items in the core's scene (recipe + manifest), or -1 when the core
    * cannot be read right now (not ready, or a render is in flight) — which is
    * not the same as "no view".
@@ -556,6 +587,8 @@ export class EngineHost {
       // Own the bytes: the caller may reuse or transfer its buffer (or hand a
       // view into wasm memory) before the queue drains.
       op = { op: "ingestFrame", bytes: op.bytes.slice() };
+    } else if (op.op === "ingestRegion") {
+      op = { ...op, bytes: op.bytes.slice() };  // own the bytes, like a frame
     }
     this.pendingManifest.push(op);
     this.frameDirty = true;
@@ -581,6 +614,18 @@ export class EngineHost {
           deferred,
           ingestedRecords: r.ingestedRecords,
           droppedFrames: r.droppedFrames,
+        };
+        break;
+      }
+      case "ingestRegion": {
+        const r = core.ingestRegion(op.stream, op.x0, op.x1, op.bytes);
+        out = {
+          op: op.op,
+          ok: r.ok,
+          error: r.ok ? "" : r.error,
+          deferred,
+          ingestedRecords: r.ingestedRecords,
+          replacedRows: r.replacedRows,
         };
         break;
       }

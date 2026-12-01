@@ -6,8 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:093dbd904d09fa5d`
-- 31 instructions in 9 sections
+- Fingerprint: `fnv1a64:2331898f63a0a590`
+- 33 instructions in 10 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -30,6 +30,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | `fit` | list | fit | `fit` | `type` |  |  | Fit (required for every continuous Y scale): each node gives one scale its domain policy, or modifies it. Exactly one policy per Y scale; no default. |
 | `follow` | single | follow | `follow` | `type` |  |  | Follow (required when a source is live): how the view's X window tracks a growing stream. One policy; no default. |
 | `axes` | list | guide | `axis` | `type` |  |  | Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane. |
+| `discover` | list | discover | `discover` | `type` |  |  | Discover (optional): per stream source, what the view does about undiscovered space. Without it the view stays inside the rows held. Needs the stream's schema to carry a time basis (x is a bar ordinal). |
 
 ## Instructions
 
@@ -38,6 +39,8 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | [`axis.x@1`](#axis.x@1) | guide |
 | [`axis.y@1`](#axis.y@1) | guide |
 | [`coords.cartesian@1`](#coords.cartesian@1) | layout |
+| [`discover.bound@1`](#discover.bound@1) | discover |
+| [`discover.onEnter@1`](#discover.onEnter@1) | discover |
 | [`fit.fixed@1`](#fit.fixed@1) | fit |
 | [`fit.includeZero@1`](#fit.includeZero@1) | fit |
 | [`fit.lifetime@1`](#fit.lifetime@1) | fit |
@@ -283,6 +286,181 @@ Example:
           "field": "y"
         }
       }
+    }]
+}
+```
+
+<a id="discover.bound@1"></a>
+### `discover.bound@1`
+
+Category: **discover**
+
+Bound the source's discovered space to `extent` bars around the view: centred on it, but never past the newest discovered bar, and never smaller than the view. Once rows or discovered space overrun the bound by a quarter of `extent`, everything outside it is evicted, so between `extent` and 1.25 x `extent` bars stay discovered and an eviction runs about once per `extent`/4 new bars. The view's own window is never evicted. Requires discover.onEnter@1 on the same source, so evicted space is rediscovered when the view returns to it. With follow.live@1 this keeps the newest bars and drops the oldest: a sliding window, with no window feature.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `source` | string | yes | non-empty | The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis. |
+| `extent` | number | yes | integer; in [1, 1000000000] | How many bars (x ordinals) stay discovered: the bound is `extent` bars centred on the view's X window, widened to cover the window when the window is wider, and never reaching past the newest discovered bar. |
+
+References:
+
+- `source` names a **data** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-discover-bound",
+  "data": {
+    "sources": [{
+        "id": "bars",
+        "type": "stream",
+        "stream": "bars",
+        "fields": ["o", "h", "l", "c"],
+        "consume": "latestPerBucket"
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [0, 100],
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "candles",
+      "type": "candle",
+      "from": "bars",
+      "pipeline": "instancedCandle@1",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "yOpen": {
+          "scale": "sy",
+          "field": "o"
+        },
+        "yClose": {
+          "scale": "sy",
+          "field": "c"
+        },
+        "yHigh": {
+          "scale": "sy",
+          "field": "h"
+        },
+        "yLow": {
+          "scale": "sy",
+          "field": "l"
+        },
+        "width": {
+          "value": 0.4
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.visibleX@1",
+      "scale": "sy"
+    }],
+  "follow": {
+    "type": "follow.live@1"
+  },
+  "discover": [{
+      "type": "discover.onEnter@1",
+      "source": "bars"
+    }, {
+      "type": "discover.bound@1",
+      "source": "bars",
+      "extent": 500
+    }]
+}
+```
+
+<a id="discover.onEnter@1"></a>
+### `discover.onEnter@1`
+
+Category: **discover**
+
+Let the view enter the source's undiscovered space, and rediscover it: whenever the view's X window (after a pan, a zoom, or a follow) covers bar ordinals the source has not discovered, the engine queues one region request {source, stream, x0, x1} per uncovered interval, in whole bars, for the host to take (takeRegionRequests) and answer (ingestRegion). A request in flight is not repeated; a reply retires every request it overlaps, so what it did not cover is asked for again. Space answered with no records is discovered-and-empty. Nothing is asked before the source has discovered anything. Under a follow policy the view pins to the newest live bar seen. Without this unit a pan only moves over the rows held.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `source` | string | yes | non-empty | The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis. |
+
+References:
+
+- `source` names a **data** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-discover-onenter",
+  "data": {
+    "sources": [{
+        "id": "bars",
+        "type": "stream",
+        "stream": "bars",
+        "fields": ["o", "h", "l", "c"],
+        "consume": "latestPerBucket"
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [0, 100],
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "candles",
+      "type": "candle",
+      "from": "bars",
+      "pipeline": "instancedCandle@1",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "yOpen": {
+          "scale": "sy",
+          "field": "o"
+        },
+        "yClose": {
+          "scale": "sy",
+          "field": "c"
+        },
+        "yHigh": {
+          "scale": "sy",
+          "field": "h"
+        },
+        "yLow": {
+          "scale": "sy",
+          "field": "l"
+        },
+        "width": {
+          "value": 0.4
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.visibleX@1",
+      "scale": "sy"
+    }],
+  "follow": {
+    "type": "follow.live@1"
+  },
+  "discover": [{
+      "type": "discover.onEnter@1",
+      "source": "bars"
     }]
 }
 ```
