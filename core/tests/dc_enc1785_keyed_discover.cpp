@@ -189,6 +189,15 @@ std::vector<float> column(const Host& h, const char* col) {
 }
 std::string i64s(std::int64_t v) { return std::to_string(v); }
 
+// Answer every queued request EMPTY, with the ranges it carried (the follow
+// window's first look asks for the space between the view edge and the data).
+std::size_t drainEmpty(Host& h, const std::string& stream) {
+  std::size_t n = 0;
+  for (const auto& q : h.mb.takeRegionRequests())
+    if (h.mb.ingestRegionRanges(stream, dc::keyRangesJson(q.ranges), nullptr, 0).result.ok()) ++n;
+  return n;
+}
+
 bool setupTP(Host& h, const std::string& discover = kOnEnter) {
   return h.mb.registerStreamSchema(schemaTP()).ok() && h.mb.load(manifestTP(discover)).ok();
 }
@@ -199,10 +208,17 @@ void testAcceptance() {
   Host h;
   check(setupTP(h), "schema + manifest (time x price, discover.onEnter@1) load");
   check(live(h, grid(100, 120)), "live steps 100..119 ingest");
-  h.mb.takeRegionRequests();  // whatever the follow window asked so far
-  check(fmt(h.mb.discoveredExtents("d")) == "[100,120)",
-        "live keyed records discover their steps, contiguous: " +
-            fmt(h.mb.discoveredExtents("d")));
+  check(drainEmpty(h, "tp") == 1, "the follow window first asked for the space before the data");
+  {
+    Host p;  // before any reply: the live steps alone
+    setupTP(p);
+    live(p, grid(100, 120));
+    check(fmt(p.mb.discoveredExtents("d")) == "[100,120)",
+          "live keyed records discover their steps: " + fmt(p.mb.discoveredExtents("d")));
+  }
+  check(h.mb.discoveredExtents("d").size() == 1 && h.mb.discoveredExtents("d")[0].x0 < 100.0 &&
+            h.mb.discoveredExtents("d")[0].x1 == 120.0,
+        "the empty answer joins them, discovered-and-empty: " + fmt(h.mb.discoveredExtents("d")));
 
   check(pan(h, -1.0).ok(), "pan one window back, into undiscovered time");
   const std::string json = h.mb.takeRegionRequestsJson();
@@ -210,7 +226,7 @@ void testAcceptance() {
   Host t;
   setupTP(t);
   live(t, grid(100, 120));
-  t.mb.takeRegionRequests();
+  drainEmpty(t, "tp");
   pan(t, -1.0);
   const auto q = t.mb.takeRegionRequests();
   check(q.size() == 1, "exactly one request (" + std::to_string(q.size()) + ")");
@@ -268,9 +284,10 @@ void testAcceptance() {
   const std::string partial = R"([{"key":"time","lo":{"int64Value":")" + i64s(lo) +
                               R"("},"hi":{"int64Value":")" + i64s(hi) +
                               R"("}},{"key":"price","lo":{"float64Value":100},"hi":{"float64Value":100}}])";
+  const std::string tBefore = fmt(t.mb.discoveredExtents("d"));
   rr = t.mb.ingestRegionRanges("tp", partial, nullptr, 0);
   check(rr.result.ok(), "control: a price-restricted empty reply is accepted");
-  check(fmt(t.mb.discoveredExtents("d")) == "[100,120)",
+  check(fmt(t.mb.discoveredExtents("d")) == tBefore,
         "control: it discovers nothing: " + fmt(t.mb.discoveredExtents("d")));
   const auto again = t.mb.takeRegionRequests();
   check(again.size() == 1 && again[0].x0 == r.x0 && again[0].x1 == r.x1,
@@ -282,7 +299,7 @@ void testRecords() {
   Host h;
   setupTP(h);
   live(h, grid(100, 120));
-  h.mb.takeRegionRequests();
+  drainEmpty(h, "tp");
   pan(h, -1.0);
   const auto q = h.mb.takeRegionRequests();
   check(q.size() == 1 && q[0].ranges.size() == 1, "one request");
@@ -356,7 +373,7 @@ void testFloatExact() {
   }
   const auto f = frame(11, w.b);
   check(h.mb.ingestFrame(f.data(), f.size()).result.ok(), "live steps 1000..1019");
-  h.mb.takeRegionRequests();
+  drainEmpty(h, "pv");
   int asked = 0, exact = 0;
   for (int i = 0; i < 7; ++i) {
     pan(h, -0.37);
