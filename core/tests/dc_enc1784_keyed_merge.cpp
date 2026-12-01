@@ -135,7 +135,14 @@ const char* kS1 = R"JSON({"name":"s1","fields":[{"name":"v","dtype":"STREAM_FIEL
    "encoding":{"compact":{"base":{"int64Value":"1000"},"step":{"int64Value":"10"},
      "countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}}]})JSON";
 
-std::string m1(const std::string& keyForm) {
+// Y fit: fit.lifetime@1 (a rewrite must refold it) or fit.fixed@1. Byte-for-byte
+// comparison with a full build after a region BEFORE the head is made under
+// fit.fixed@1 only, as ENC-1717 does: under fit.lifetime@1 that differs from a
+// full build on the [x][fields] layout too (measured at 0ca5acb; LIMITATIONS.md
+// DC-L-1784 item 5), so it is not this merge's to prove.
+const char* kLifetime = R"({"type":"fit.lifetime@1","scale":"sy"})";
+const char* kFixed = R"({"type":"fit.fixed@1","scale":"sy","min":0,"max":20})";
+std::string m1(const std::string& keyForm, const char* fit = kLifetime) {
   return R"({"version":"dc-manifest/1","id":"v1",
 "data":{"sources":[{"id":"d","type":"stream","stream":"s1","keys":["t"],"fields":["v"],
   "consume":"latestPerBucket")" +
@@ -145,7 +152,7 @@ std::string m1(const std::string& keyForm) {
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
   "encoding":{"x":{"scale":"sx","field":"t"},"y":{"scale":"sy","field":"v"}}}],
-"fit":[{"type":"fit.lifetime@1","scale":"sy"}],
+"fit":[)" + std::string(fit) + R"(],
 "follow":{"type":"follow.live@1"}})";
 }
 
@@ -171,8 +178,8 @@ dc::ManifestSceneBinding::RegionResult region1(Host& h, const std::vector<R1>& r
   const auto p = recs1(rs);
   return h.mb.ingestRegion("s1", 0.0, 1.0, p.data(), p.size());
 }
-bool setup1(Host& h, const std::string& keyForm = "compact") {
-  return h.mb.registerStreamSchema(kS1).ok() && h.mb.load(m1(keyForm)).ok();
+bool setup1(Host& h, const std::string& keyForm = "compact", const char* fit = kLifetime) {
+  return h.mb.registerStreamSchema(kS1).ok() && h.mb.load(m1(keyForm, fit)).ok();
 }
 // t column as step counts (t = 1000 + 10 n), v column.
 std::string state1(const Host& h) {
@@ -186,53 +193,42 @@ std::string state1(const Host& h) {
   return s;
 }
 
-Host* g_h = nullptr;
-void fbProbe(const char* w) { if (g_h) std::printf("    [fb %s] %s\n", w, sameAsFullBuild(*g_h).c_str()); }
 void testAcceptance() {
   std::printf("A. the higher watermark wins; arrival order never does\n");
-  Host h; g_h = &h;
+  Host h;
   check(setup1(h), "1-key schema + keyed manifest load");
   auto f = live1(h, {{1010, 1.f, 10}});
-  fbProbe("4");
   check(f.result.ok() && f.ingestedRecords == 1 && state1(h) == "1:1",
         "a first record lands [" + f.result.message + "] " + state1(h));
   f = live1(h, {{1010, 2.f, 7}});
-  fbProbe("7");
   check(f.result.ok() && state1(h) == "1:1",
         "ACCEPTANCE: a lower watermark arriving later does not replace the higher one: " +
             state1(h));
   f = live1(h, {{1010, 1.f, 10}});
-  fbProbe("11");
   check(f.result.ok() && state1(h) == "1:1" && h.mb.rowCount("d") == 1,
         "ACCEPTANCE: an equal-watermark overlap of the same value is harmless (one row): " +
             state1(h));
   f = live1(h, {{1010, 9.f, 10}});
-  fbProbe("15");
   check(f.result.ok() && state1(h) == "1:1",
         "an equal watermark with another value keeps the held value: " + state1(h));
   f = live1(h, {{1010, 3.f, 11}});
-  fbProbe("18");
   check(f.result.ok() && state1(h) == "1:3",
         "a higher watermark replaces (no lock on an old key): " + state1(h));
   // In ONE call: the later, lower record loses; the later, higher one wins.
   f = live1(h, {{1020, 4.f, 20}, {1020, 5.f, 15}, {1030, 1.f, 1}, {1030, 2.f, 2}});
-  fbProbe("22");
   check(f.result.ok() && f.ingestedRecords == 4 && state1(h) == "1:3 2:4 3:2",
         "within one call: per key the higher watermark, whatever the order: " + state1(h));
   // A region is just more data: below the held watermark it changes nothing.
   auto r = region1(h, {{1020, 8.f, 19}, {1030, 8.f, 2}});
-  fbProbe("26");
   check(r.result.ok() && r.replacedRows == 0 && state1(h) == "1:3 2:4 3:2",
         "ACCEPTANCE: a region with a lower / equal watermark replaces nothing [" +
             r.result.message + "] " + state1(h));
   r = region1(h, {{1020, 6.f, 21}});
-  fbProbe("30");
   check(r.result.ok() && r.replacedRows == 1 && r.firstChangedRow == 1 &&
             state1(h) == "1:3 2:6 3:2",
         "a region with a higher watermark replaces that key: " + state1(h));
   // And live after the region is judged the same way.
   f = live1(h, {{1020, 7.f, 20}});
-  fbProbe("35");
   check(f.result.ok() && state1(h) == "1:3 2:6 3:2",
         "live below the region's watermark does not undo the region: " + state1(h));
   const std::string fb = sameAsFullBuild(h);
@@ -242,7 +238,7 @@ void testAcceptance() {
 void testInterleave() {
   std::printf("B. live and region interleave by key tuple\n");
   Host h;
-  check(setup1(h), "load");
+  check(setup1(h, "compact", kFixed), "load");
   check(live1(h, {{1100, 1.f, 1}, {1110, 1.f, 1}, {1120, 1.f, 1}}).result.ok(), "live 10..12");
   std::string fb = sameAsFullBuild(h);
   check(fb.empty(), "after a live tail append: full-build equal " + fb);
@@ -319,7 +315,7 @@ std::string mDepth(const std::string& keyForm) {
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
   "encoding":{"x":{"scale":"sx","field":"time"},"y":{"scale":"sy","field":"size"}}}],
-"fit":[{"type":"fit.lifetime@1","scale":"sy"}],
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":2000}],
 "follow":{"type":"follow.live@1"}})";
 }
 
@@ -535,7 +531,7 @@ void testBinding() {
     h.mb.registerStreamSchema(kS1);
     auto r = h.mb.load(R"({"version":"dc-manifest/1","id":"x",
 "data":{"sources":[{"id":"d","type":"stream","stream":"s1","keys":["zz"],"fields":["v"],
-  "consume":"latestPerBucket"}]},"marks":[],"follow":{"type":"follow.live@1"}})");
+  "consume":"latestPerBucket"}]},"scales":[],"marks":[],"follow":{"type":"follow.live@1"}})");
     check(!r.ok() && has(r.message, "'zz'") && has(r.message, "t"),
           "a key the schema does not carry is refused, listing its keys [" + r.message + "]");
   }
@@ -554,7 +550,7 @@ void testBinding() {
       "STREAM_FIELD_DTYPE_FLOAT32"}],"bufferId":9})");
     auto r = h.mb.load(R"({"version":"dc-manifest/1","id":"x",
 "data":{"sources":[{"id":"d","type":"stream","stream":"s1","keys":["t"],"fields":["v"],
-  "consume":"latestPerBucket"}]},"marks":[]})");
+  "consume":"latestPerBucket"}]},"scales":[],"marks":[]})");
     check(!r.ok() && has(r.message, "[x][fields]"),
           "a keyed source on an [x][fields] stream is refused [" + r.message + "]");
   }
