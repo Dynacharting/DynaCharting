@@ -481,6 +481,7 @@ export class EngineHost {
     this.ready = false;
     this.canvas = null;
     this.ctx2d = null;
+    this.scratch = null;
     this.pendingControl = [];
     this.dataQueue = [];
     this.pendingTextures = [];
