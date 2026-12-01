@@ -201,6 +201,8 @@ export type ManifestOp =
   | "setViewportInput"
   | "ingestRegion"
   | "ingestRegionRanges"
+  // ENC-1812 — device px per layout px (ENC-1696), on the same queue.
+  | "setPixelRatio"
   // ENC-1796 — the declared font was resolved and loaded (or why not). Always
   // asynchronous, so it is only ever reported through onManifestResult.
   | "manifestFont";
@@ -252,6 +254,7 @@ export type ManifestOutcome = {
 type PendingManifestOp =
   | { op: "registerStreamSchema" | "loadManifest" | "setViewportInput"; json: string }
   | { op: "ingestFrame"; bytes: Uint8Array }
+  | { op: "setPixelRatio"; ratio: number }
   | { op: "ingestRegion"; stream: string; x0: number; x1: number; bytes: Uint8Array }
   | { op: "ingestRegionRanges"; stream: string; ranges: string; bytes: Uint8Array }
   | { op: "clearManifest" };
@@ -576,6 +579,22 @@ export class EngineHost {
   }
 
   /**
+   * ENC-1812 — device px per layout px for the manifest view (the core's
+   * ENC-1696 `setPixelRatio`): manifest gutters, axis fonts and axis line
+   * widths are layout px, so pass the canvas's `devicePixelRatio` (and again
+   * whenever it changes) or a ratio-2 screen draws 13 px labels at 6.5 px.
+   * Data-mark line widths are NOT scaled by it (the engine sets none on a
+   * manifest mark). Queued with the other manifest calls, so it never overtakes
+   * a loadManifest made before it; it holds across manifests. The engine
+   * refuses a ratio outside (0, 16] by name — synchronously when the call runs
+   * now, through onManifestResult when it was queued. Ratio 1 is the default
+   * and changes nothing.
+   */
+  setPixelRatio(ratio: number): ManifestOutcome {
+    return this.manifestCall({ op: "setPixelRatio", ratio });
+  }
+
+  /**
    * ENC-1746 — the manifest view's window as the core's JSON (`loaded`,
    * `following`, `x0`/`x1`, `extent`, `transform`), or null when the core
    * cannot be read right now (not ready, or a render is in flight) or would
@@ -686,6 +705,11 @@ export class EngineHost {
         const r = core[op.op](op.json);
         out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
         if (op.op === "loadManifest" && r.ok) this.requestManifestFont(core);
+        break;
+      }
+      case "setPixelRatio": {
+        const r = core.setPixelRatio(op.ratio);
+        out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
         break;
       }
       case "ingestFrame": {
