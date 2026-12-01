@@ -814,10 +814,10 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
   assert(fr.ok, "A: a later, LOWER watermark for key 1 is consumed without error");
   fr = A.ingestFrame(keyedFrame([[4, 100.5, 0, 40, 50]]));
   assert(fr.ok, "A: an equal-watermark overlap of key 4 is consumed without error");
-  let rg = A.ingestRegion("depth", 0, 1, keyed([[2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 77, 20]]));
+  let rg = A.ingestRegionRanges("depth", "[]", keyed([[2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 77, 20]]));
   assert(rg.ok && rg.ingestedRecords === 3 && rg.replacedRows === 0,
     `A: a region fills keys 2, 3 between live keys; its lower-watermark key 4 replaces nothing (${JSON.stringify(rg)})`);
-  rg = A.ingestRegion("depth", 0, 1, keyed([[1, 100.5, 0, 11, 60]]));
+  rg = A.ingestRegionRanges("depth", "[]", keyed([[1, 100.5, 0, 11, 60]]));
   assert(rg.ok && rg.replacedRows === 1, "A: a region with a HIGHER watermark replaces key 1");
   fr = B.ingestFrame(keyedFrame([[1, 100.5, 0, 11, 60], [2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 40, 50]]));
   assert(fr.ok, "B: the winners, in order, in one frame");
