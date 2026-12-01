@@ -2579,7 +2579,71 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 
 ---
 
-## DC-L-1783 — KEYED records decode, but nothing lands them in a view yet, and the decoder is not in the shipped wasm 🟡
+## DC-L-1784 — The per-key merge: what a keyed source's columns can and cannot hold, and what it leaves to ENC-1785 🟡
+
+**Claim.** ENC-1784 lands KEYED records (DC-L-1783) in a view: a `source.stream@1` that names
+`keys` binds a KEYED stream, and `ingestFrame` (live) and `ingestRegion` (a region reply) both
+**merge per key** (chart-fill SPEC D-g, D-h). The rule is one line: per exact key tuple, the
+record with the **higher watermark** wins, never arrival order; an **equal** watermark leaves the
+held value (Nick, via the manager, 2026-12-01). There is no close flag and no lock: an old key
+takes a later record whose watermark is higher. Rows are one per tuple, sorted by tuple
+(`dc::planKeyedMerge`, `KeyedRecords.hpp`). A keyed source requires `consume: "latestPerBucket"`;
+`append` is refused at load. What the merge does **not** do, each measured:
+
+1. **A key column is f32, so a full value is not exact.** A key column holds the **exact step
+   count** n (value = base + n * step) when the compact form is in effect — the manifest's
+   `keyForm` preference, else the form the records carry (D-m, confirmed ws #251) — and the
+   **value narrowed to f32** when the full form is in effect. An int64 nanosecond time key at
+   today's epoch has neighbouring f32 values minutes apart, so a time key drawn in full form is
+   wrong; prefer `compact`. The merge itself compares the exact decoded tuple, so this costs
+   drawing precision only, never which record wins. A step count with |n| > 2^24 (not exact in
+   f32), a value off the declared compact grid, and a full float64 value outside f32 range are
+   **refused** — the whole call, naming the record and key — never stored inexactly. No 64-bit
+   columns here (option C, out of scope).
+2. **No time axis over a keyed key yet.** `scale.time@1` maps an epoch-ms `timestamp` column or
+   the `[x][fields]` layout's ordinal `x` through the schema's `timeBasis`; a KEYED schema has no
+   `timeBasis` (treaty refuses one) and no `x`, so a time scale over a keyed source's step-count
+   column is refused by name. The compact base and step are what it would need.
+3. **Discovered space and region requests are still x-only (ENC-1785).** A keyed source has no
+   `x`, so it has no discovered extents; `discover.*` on it is refused (no `timeBasis`); it never
+   queues a region request; and `ingestRegion`'s `[x0, x1)` must be a finite, non-empty span but
+   bounds nothing and is not recorded. A region reply on a keyed stream is merged per key exactly
+   as live data is — not "authoritative" for what it carries, as the `[x][fields]` region is.
+4. **A call carrying both layouts commits in two steps:** the `[x][fields]` sources, then the keyed
+   ones. Every record is validated before either, so only a structural rebuild failure can split
+   them, and that rolls back the keyed sources alone.
+5. **A rewrite that changes bytes repacks from row 0** (O(N)), on a fresh load of the manifest so
+   every running fold forgets the superseded value — the same price as DC-L-1721, for the same
+   reason. A rewrite that changes nothing, and new keys all after the held ones on a live frame,
+   stay O(Δ). Measured while testing this: a region **before the head** under `fit.lifetime@1`,
+   or under `follow.live@1`, gives store bytes that differ from one full build **on the
+   `[x][fields]` layout too** (a scratch probe over ENC-1717's own manifest at `0ca5acb`: 2 of 4
+   fit/domain configurations differ without follow, 4 of 4 with it), so the keyed tests compare
+   bytes under `fit.fixed@1` and a non-live stream, as ENC-1717's do.
+6. **A schema that redeclares a stream's keys while a source holds rows of it is refused**: held
+   tuples and step counts mean the old keys. Re-load the manifest to start the source over. An
+   identical re-registration is a no-op, as before.
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1784_keyed_merge --output-on-failure      # P, A–E: acceptance, live/region, 24 shuffles, columns, binding
+grep -n 'inWm\[i\] > ' core/src/manifest/KeyedRecords.cpp                  # the rule: strictly higher only (2 sites)
+node packages/dc-wasm/scripts/validate-node.mjs | grep 'ENC-1784' -A12     # the merge on the shipped module
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh dc::planKeyedMerge   # PRESENT
+```
+Falsification, run once by hand: making both sites of the rule unconditional (arrival order wins)
+turns 10 checks of `dc_enc1784_keyed_merge` red, including both acceptance checks and C.
+
+**Working around it.** (1) declare a compact form for a time key and prefer it; (2)–(3) wait for
+ENC-1785 and a scale ticket; (6) re-load the manifest.
+
+**Ticket.** ENC-1785 for (3). None yet for (2) and (1)'s 64-bit columns.
+
+**Verified at** the ENC-1784 branch (base `0ca5acb`), 2026-12-01 — every re-check above as shown.
+
+---
+
+## DC-L-1783 — A COMPACT INT64 key wraps instead of failing *(items 1 and 2 — no view landed KEYED records, and the decoder was not in the shipped wasm — RETIRED by ENC-1784)* 🟡
 
 **Claim.** ENC-1783 adds the versioned KEYED record layout (treaty ENC-1758
 `StreamSchema.record_layout = KEYED`; chart-fill SPEC D-m): `registerStreamSchema` accepts a
@@ -2587,16 +2651,14 @@ KEYED schema under every treaty key rule, and `dc::decodeKeyedRecords` (`KeyedRe
 decodes its records by applying each key's DECLARED encoding — one lane plan, one loop, for any
 number of keys. Three things it does not do yet:
 
-1. **Decoded records reach no source.** Keeping one value per key tuple with the higher
-   watermark winning is the per-key merge (ENC-1784). Until then `checkStreamBinding` refuses a
-   `source.stream@1` bound to a KEYED stream by name — when the schema arrives under a loaded
-   manifest, and when a manifest loads over a registered KEYED schema — so a KEYED frame is
-   never misread as `[x][fields]`. With no binding it is counted and dropped: as *unregistered*
-   when the schema was refused, as *unbound* when it registered but no source uses it.
-2. **So the decoder is not in the browser module.** Nothing in `dc_engine_host.cpp` names it, so
-   wasm-ld never extracts `KeyedRecords.cpp.o` (DC-L-1112's mechanism). The wasm DOES carry the
-   KEYED schema parsing, because `registerStreamSchema` is bound. Landing records (ENC-1784)
-   brings the decoder in.
+1. ~~**Decoded records reach no source.**~~ **RETIRED by ENC-1784** (2026-12-01): a
+   `source.stream@1` that names `keys` binds a KEYED stream and merges its records per key, the
+   higher watermark winning (DC-L-1784). A source over a KEYED stream that names **no** `keys` is
+   still refused by name, so a KEYED frame is never misread as `[x][fields]`
+   (`dc_enc1783_keyed_ingest` F).
+2. ~~**So the decoder is not in the browser module.**~~ **RETIRED by ENC-1784**: `ingestFrame`
+   and `ingestRegion` now call it, so wasm-ld extracts `KeyedRecords.cpp.o` (19 functions in the
+   census; 85 of 197 TUs). `validate-node.mjs` drives the merge on the shipped module.
 3. **A COMPACT INT64 key wraps instead of failing** when `base + n * step` leaves int64: treaty
    pins two's-complement arithmetic and makes such a value unrepresentable rather than an
    error, so the producer must not emit it. Categorical `labels` are parsed and held, unused.
@@ -2610,18 +2672,19 @@ to ENC-1781/1783; the krn producer, ENC-1762, owns its unit), recorded for Nick'
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1783_keyed_ingest --output-on-failure   # A–F, incl. F's refusal
+ctest --test-dir build -R dc_enc1783_keyed_ingest --output-on-failure   # A–F, incl. F's refusal of a source with no `keys`
 ctest --test-dir build -R dc_enc1783_compact_fma --output-on-failure    # no FMA, in an -mfma build (its control must fuse)
-grep -n 'KEYED layout' core/src/manifest/ManifestSceneBinding.cpp        # the binding refusal
-source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh dc::decodeKeyedRecords   # ABSENT
+grep -n 'KEYED layout' core/src/manifest/ManifestSceneBinding.cpp        # the no-`keys` refusal
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh dc::decodeKeyedRecords   # PRESENT since ENC-1784
 ```
 
-**Working around it.** None needed before ENC-1781 packs KEYED records; nothing sends them.
+**Working around it.** For (3), the producer keeps `base + n * step` inside int64.
 
-**Ticket.** ENC-1784 (land them: the per-key merge), which retires (1) and (2).
+**Ticket.** None for (3) (treaty's choice). ENC-1784 retired (1) and (2).
 
-**Verified at** the ENC-1783 branch (base `5aa4ec1`), 2026-12-01 — the ctest and grep re-checks
-as shown; the census line after the wasm rebuild.
+**Verified at** the ENC-1784 branch (base `0ca5acb`), 2026-12-01 — the ctest and grep re-checks
+as shown; the census line after the wasm rebuild. (Items 1 and 2 were verified absent at the
+ENC-1783 branch, base `5aa4ec1`.)
 
 ---
 
