@@ -2,8 +2,10 @@
 // StreamSchema.hpp.
 #include "dc/manifest/KeyedRecords.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 
 namespace dc {
@@ -110,6 +112,7 @@ ManifestResult decodeKeyedRecords(const StreamSchema& schema, const std::uint8_t
       out.keys[k].i64.resize(n);
     else
       out.keys[k].f64.resize(n);
+    if (schema.keys[k].compactOnWire) out.keys[k].count.resize(n);  // ENC-1784
   }
   out.fields.assign(schema.fields.size(), std::vector<float>(n));
   out.watermark.resize(n);
@@ -133,8 +136,9 @@ ManifestResult decodeKeyedRecords(const StreamSchema& schema, const std::uint8_t
             std::memcpy(&v, &u, 8);
           } else {
             const StreamKey& key = schema.keys[l.index];
-            v = decodeCompactFloat64(asI32(le32(p)), key.compactBase.f,
-                                     key.compactStep.f);
+            const std::int32_t cnt = asI32(le32(p));
+            out.keys[l.index].count[r] = cnt;
+            v = decodeCompactFloat64(cnt, key.compactBase.f, key.compactStep.f);
           }
           if (!std::isfinite(v)) {
             return bad("stream '" + schema.name + "' record " + std::to_string(r) + " " +
@@ -145,8 +149,10 @@ ManifestResult decodeKeyedRecords(const StreamSchema& schema, const std::uint8_t
         }
         case Op::KeyCompactInt64: {
           const StreamKey& key = schema.keys[l.index];
-          out.keys[l.index].i64[r] = decodeCompactInt64(asI32(le32(p)),
-                                                         key.compactBase.i, key.compactStep.i);
+          const std::int32_t cnt = asI32(le32(p));
+          out.keys[l.index].count[r] = cnt;
+          out.keys[l.index].i64[r] = decodeCompactInt64(cnt, key.compactBase.i,
+                                                         key.compactStep.i);
           break;
         }
         case Op::Field: {
@@ -169,6 +175,121 @@ ManifestResult decodeKeyedRecords(const StreamSchema& schema, const std::uint8_t
       p += l.width;
     }
   }
+  return {};
+}
+
+// ===========================================================================
+// ENC-1784 — the per-key merge
+// ===========================================================================
+KeyTuple keyTupleOf(const KeyedColumns& c, std::size_t row) {
+  KeyTuple t(c.keys.size());
+  for (std::size_t k = 0; k < c.keys.size(); ++k) {
+    const KeyedColumns::Key& key = c.keys[k];
+    if (key.dtype == StreamKey::Dtype::Int64) {
+      t[k] = static_cast<std::uint64_t>(key.i64[row]) ^ (std::uint64_t{1} << 63);
+    } else {
+      double v = key.f64[row];
+      if (v == 0.0) v = 0.0;  // -0.0 and +0.0 are one key
+      std::uint64_t u;
+      std::memcpy(&u, &v, 8);
+      t[k] = (u >> 63) ? ~u : (u | (std::uint64_t{1} << 63));
+    }
+  }
+  return t;
+}
+
+KeyedMergePlan planKeyedMerge(const std::vector<KeyTuple>& held,
+                              const std::vector<std::int64_t>& heldWm,
+                              const std::vector<KeyTuple>& in,
+                              const std::vector<std::int64_t>& inWm) {
+  KeyedMergePlan plan;
+  // 1) One candidate per incoming key: the highest watermark, the first on a tie.
+  std::vector<std::size_t> order(in.size());
+  for (std::size_t i = 0; i < in.size(); ++i) order[i] = i;
+  std::stable_sort(order.begin(), order.end(),
+                   [&](std::size_t a, std::size_t b) { return in[a] < in[b]; });
+  std::vector<std::size_t> best;  // ascending tuple, one per key
+  for (std::size_t i : order) {
+    if (!best.empty() && in[best.back()] == in[i]) {
+      ++plan.superseded;
+      if (inWm[i] > inWm[best.back()]) best.back() = i;  // strictly higher only
+      continue;
+    }
+    best.push_back(i);
+  }
+  // 2) Against the held rows (both ascending: one merge walk).
+  std::size_t h = 0;
+  for (std::size_t i : best) {
+    while (h < held.size() && held[h] < in[i]) ++h;
+    if (h < held.size() && held[h] == in[i]) {
+      if (inWm[i] > heldWm[h])
+        plan.rewrites.push_back({h, i});
+      else
+        ++plan.superseded;
+      continue;
+    }
+    if (h < held.size()) plan.insertsAtTail = false;
+    plan.inserts.push_back(i);
+  }
+  return plan;
+}
+
+ManifestResult keyColumnValue(const StreamKey& key, const KeyedColumns::Key& k,
+                              std::size_t row, bool compact, float& out) {
+  const bool f64 = key.dtype == StreamKey::Dtype::Float64;
+  if (!compact) {
+    if (!f64) {
+      out = static_cast<float>(k.i64[row]);
+      return {};
+    }
+    const double v = k.f64[row];
+    if (std::fabs(v) > static_cast<double>(std::numeric_limits<float>::max()))
+      return bad("key '" + key.name + "' value is outside f32 range");
+    out = static_cast<float>(v);
+    return {};
+  }
+  std::int32_t n = 0;
+  if (!k.count.empty()) {
+    n = k.count[row];  // the records carry the step count itself
+  } else if (!key.compactOffered) {  // unreachable: the binding check refuses it
+    return bad("key '" + key.name + "' declares no compact form");
+  } else if (!f64) {
+    // The step count of a FULL value: (v - base) / step, exact or refused.
+    const std::int64_t v = k.i64[row];
+    const std::int64_t d =
+        asI64(static_cast<std::uint64_t>(v) - static_cast<std::uint64_t>(key.compactBase.i));
+    const std::int64_t q = d / key.compactStep.i;
+    if (q < std::numeric_limits<std::int32_t>::min() ||
+        q > std::numeric_limits<std::int32_t>::max() ||
+        decodeCompactInt64(static_cast<std::int32_t>(q), key.compactBase.i,
+                           key.compactStep.i) != v) {
+      return bad("key '" + key.name + "' value " + std::to_string(v) +
+                 " is not base + n * step for an int32 n (the declared compact form)");
+    }
+    n = static_cast<std::int32_t>(q);
+  } else {
+    const double v = k.f64[row];
+    const double q = std::nearbyint((v - key.compactBase.f) / key.compactStep.f);
+    bool onGrid = q >= std::numeric_limits<std::int32_t>::min() &&
+                  q <= std::numeric_limits<std::int32_t>::max();
+    if (onGrid) {
+      const double back =
+          decodeCompactFloat64(static_cast<std::int32_t>(q), key.compactBase.f,
+                               key.compactStep.f);
+      onGrid = back == v;
+    }
+    if (!onGrid) {
+      return bad("key '" + key.name + "' value is not base + n * step for an int32 n "
+                 "(the declared compact form)");
+    }
+    n = static_cast<std::int32_t>(q);
+  }
+  constexpr std::int32_t kF32Exact = 1 << 24;
+  if (n > kF32Exact || n < -kF32Exact) {
+    return bad("key '" + key.name + "' step count " + std::to_string(n) +
+               " is not exact in an f32 column (|n| <= 2^24)");
+  }
+  out = static_cast<float>(n);
   return {};
 }
 

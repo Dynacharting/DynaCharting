@@ -32,8 +32,22 @@
 // record (ENC-1695's behaviour); `latestPerBucket` rewrites the held row in
 // place, last write wins. The rewrite itself is the host binding's
 // (ManifestSceneBinding::ingestFrame); LIMITATIONS.md DC-L-1721.
+//
+// ENC-1784 (chart-fill SPEC D-g, D-h, D-k, D-m) — `keys`, for a stream in the
+// KEYED record layout. Naming keys makes the source keyed: its columns are the
+// listed keys, then the listed fields, every one f32, and there is no `x`. Rows
+// are one per key tuple (all the schema's keys, exact), kept sorted by tuple,
+// and a record replaces a held row only when its watermark is HIGHER — never by
+// arrival order, and an equal watermark leaves the held value. So `consume` must
+// be `latestPerBucket` (one value per key); `append` is refused. `keyForm` states
+// the manifest's preference between the forms the schema declares for a key:
+// `compact` puts the exact step count n (value = base + n * step) in the column,
+// `full` the value itself; absent, the form the records carry. The binding
+// refuses a preference the schema does not offer (the manifest never invents an
+// encoding, D-m). LIMITATIONS.md DC-L-1784.
 #include "Builtins.hpp"
 
+#include <algorithm>
 #include <unordered_set>
 
 namespace dc {
@@ -71,6 +85,24 @@ std::vector<ParamSpec> params() {
                     "keeps every record as a new row.")
           .req()
           .oneOf({"latestPerBucket", "append"}),
+      // ENC-1784 (SPEC D-k, D-m): keys of a KEYED stream, and the form preference.
+      ParamSpec::of("keys", kParamArray,
+                    "Only for a stream in the KEYED record layout, and then required "
+                    "(non-empty). The stream keys this source uses as columns, by name "
+                    "(e.g. `[\"time\",\"price\"]`); each becomes an f32 column of that "
+                    "name, before the fields, and there is no `x` column. Rows are one "
+                    "per key tuple; a record replaces a held row only when its "
+                    "watermark is higher (arrival order never decides; an equal "
+                    "watermark keeps the held value). Requires `consume` "
+                    "`latestPerBucket`.")
+          .arrayOf(ParamSpec::of("key", kParamString, "A stream key name.").reqId()),
+      ParamSpec::of("keyForm", kParamObject,
+                    "Optional. Per listed key, the form its column holds, among those "
+                    "the stream schema declares: `compact` is the exact step count n "
+                    "(value = base + n * step, like a bar number), `full` the value "
+                    "narrowed to f32. Absent: the form the records carry.")
+          .map(ParamSpec::of("form", kParamString, "`full` or `compact`.")
+                   .oneOf({"full", "compact"})),
   };
 }
 
@@ -105,6 +137,49 @@ ManifestResult apply(const InstructionNode& node, ManifestModel& m) {
     decl.streamFields.push_back(name);
   }
 
+  // ENC-1784: a keyed source.
+  auto ks = v.FindMember("keys");
+  if (ks != v.MemberEnd()) {
+    if (ks->value.Empty()) {
+      return {ManifestStatus::MissingSection,
+              node.where + ": 'keys' is empty (name the stream keys this source uses, "
+                           "or omit it for a stream in the [x][fields] layout)"};
+    }
+    for (const auto& kv : ks->value.GetArray()) {
+      const std::string name = kv.GetString();
+      if (name == "x") {
+        return {ManifestStatus::BadParam,
+                node.where + ": key 'x' is reserved (a KEYED stream has no x lane)"};
+      }
+      if (!seen.insert(name).second) {
+        return {ManifestStatus::DuplicateId,
+                node.where + ": '" + name + "' is listed twice (keys and fields share "
+                             "the source's column names)"};
+      }
+      decl.streamKeys.push_back(name);
+    }
+    if (decl.consume != ManifestModel::Source::Consume::LatestPerBucket) {
+      return {ManifestStatus::BadParam,
+              node.where + ": a keyed source holds one value per key (the higher "
+                           "watermark wins), so 'consume' must be 'latestPerBucket'; "
+                           "'append' would keep every record"};
+    }
+  }
+  auto kf = v.FindMember("keyForm");
+  if (kf != v.MemberEnd()) {
+    for (const auto& e : kf->value.GetObject()) {
+      const std::string name = e.name.GetString();
+      if (std::find(decl.streamKeys.begin(), decl.streamKeys.end(), name) ==
+          decl.streamKeys.end()) {
+        return {ManifestStatus::BadParam,
+                node.where + ": keyForm names '" + name + "', which is not one of 'keys'"};
+      }
+      decl.keyForm[name] = std::string(e.value.GetString()) == "compact"
+                               ? ManifestModel::Source::KeyForm::Compact
+                               : ManifestModel::Source::KeyForm::Full;
+    }
+  }
+
   decl.tableId = m.nextTableId++;
   m.tables.defineTable(decl.tableId, decl.id);
   // Buffer ids are allocated off the table id exactly as source.columns@1 does.
@@ -119,7 +194,11 @@ ManifestResult apply(const InstructionNode& node, ManifestModel& m) {
     decl.columnByName[col.name] = decl.columns.size();
     decl.columns.push_back(col);
   };
-  addColumn("x");
+  if (decl.keyed()) {
+    for (const auto& k : decl.streamKeys) addColumn(k);  // ENC-1784: no x lane
+  } else {
+    addColumn("x");
+  }
   for (const auto& f : decl.streamFields) addColumn(f);
   m.addSource(std::move(decl));
   return {};
@@ -145,7 +224,12 @@ void registerSourceStreamV1(InstructionRegistry& r) {
       "consumed: `latestPerBucket` keys rows by `x` and rewrites a held bucket's "
       "row in place (last write wins), so a stream that re-emits a bucket as it "
       "updates draws one bar holding the latest values; `append` keeps every "
-      "record as its own row.";
+      "record as its own row. A stream in the KEYED record layout is bound with "
+      "`keys` (the key columns, before the fields; no `x`): one row per key tuple, "
+      "sorted by it, and a record replaces a held row only when its watermark is "
+      "higher, never by arrival order (`consume` must be `latestPerBucket`). "
+      "`keyForm` picks, per key, the exact step count (`compact`) or the value "
+      "(`full`) among the forms the schema declares.";
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-source-stream",
 "data":{"sources":[{"id":"bars","type":"stream","stream":"bars",
   "fields":["o","h","l","c"],"consume":"latestPerBucket"}]},

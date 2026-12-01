@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:8a203e3ad1850aad`
+- Fingerprint: `fnv1a64:261b46559bd2dfe4`
 - 34 instructions in 11 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -1725,7 +1725,7 @@ Example:
 
 Category: **data**
 
-A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped. `consume` (required, no default) declares how repeated records for one bucket are consumed: `latestPerBucket` keys rows by `x` and rewrites a held bucket's row in place (last write wins), so a stream that re-emits a bucket as it updates draws one bar holding the latest values; `append` keeps every record as its own row.
+A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped. `consume` (required, no default) declares how repeated records for one bucket are consumed: `latestPerBucket` keys rows by `x` and rewrites a held bucket's row in place (last write wins), so a stream that re-emits a bucket as it updates draws one bar holding the latest values; `append` keeps every record as its own row. A stream in the KEYED record layout is bound with `keys` (the key columns, before the fields; no `x`): one row per key tuple, sorted by it, and a record replaces a held row only when its watermark is higher, never by arrival order (`consume` must be `latestPerBucket`). `keyForm` picks, per key, the exact step count (`compact`) or the value (`full`) among the forms the schema declares.
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
@@ -1735,6 +1735,10 @@ A data source bound to a logical stream by name. The host binds the name to a bi
 | `fields[]` | string | yes | non-empty | A stream field name. |
 | `kind` | string |  | non-empty | Optional. The data type the stream must be (the schema's `kind`, e.g. `ohlc-bars`); a schema of another kind does not bind. |
 | `consume` | string | yes | one of `latestPerBucket`, `append` | Required, no default. How repeated records for one bucket (equal x) are consumed: `latestPerBucket` rewrites the held row IN PLACE, last write wins (one bar per bucket; also absorbs a replay that overlaps received buckets); `append` keeps every record as a new row. |
+| `keys` | array |  |  | Only for a stream in the KEYED record layout, and then required (non-empty). The stream keys this source uses as columns, by name (e.g. `["time","price"]`); each becomes an f32 column of that name, before the fields, and there is no `x` column. Rows are one per key tuple; a record replaces a held row only when its watermark is higher (arrival order never decides; an equal watermark keeps the held value). Requires `consume` `latestPerBucket`. |
+| `keys[]` | string | yes | non-empty | A stream key name. |
+| `keyForm` | object |  |  | Optional. Per listed key, the form its column holds, among those the stream schema declares: `compact` is the exact step count n (value = base + n * step, like a bar number), `full` the value narrowed to f32. Absent: the form the records carry. |
+| `keyForm.*` | string |  | one of `full`, `compact` | `full` or `compact`. |
 
 Example:
 

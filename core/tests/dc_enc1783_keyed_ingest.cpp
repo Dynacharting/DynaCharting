@@ -24,8 +24,10 @@
 //      is unchanged.
 //   E. Decode refusals: partial records, non-finite field or float64 key, a
 //      non-KEYED schema. Unaligned input decodes.
-//   F. A KEYED stream registers, but a source.stream@1 binding to it is refused
-//      by name (landing is the per-key merge's, ENC-1784) in either order.
+//   F. A KEYED stream registers, but a source.stream@1 that declares no `keys` is
+//      refused by name in either order (KEYED bytes are never read as
+//      [x][fields]). Binding one WITH `keys` is the per-key merge's test,
+//      dc_enc1784_keyed_merge.
 #include "dc/commands/CommandProcessor.hpp"
 #include "dc/ingest/IngestProcessor.hpp"
 #include "dc/manifest/KeyedRecords.hpp"
@@ -616,7 +618,7 @@ struct Host {
 };
 
 void testBinding() {
-  std::printf("F. a KEYED stream registers; binding it to a source is refused by name\n");
+  std::printf("F. a KEYED stream registers; a source with no `keys` is refused by name\n");
   const std::string manifest = R"({"version":"dc-manifest/1","id":"v",
 "data":{"sources":[{"id":"d","type":"stream","consume":"append","stream":"depth","fields":["size"]}]},
 "scales":[{"id":"sx","type":"linear","domainFrom":{"data":"d","field":"x"},"range":"width"},
@@ -640,7 +642,7 @@ void testBinding() {
     Host h;
     check(h.mb.load(manifest).ok(), "F: the manifest loads with no schema");
     auto r = h.mb.registerStreamSchema(kKeyedDepth);
-    check(!r.ok() && has(r.message, "KEYED") && has(r.message, "ENC-1784"),
+    check(!r.ok() && has(r.message, "KEYED") && has(r.message, "`keys`"),
           "F: registering the keyed schema under it fails by name [" + r.message + "]");
     check(h.mb.streamSchemaCount() == 0, "F: ... and it is not held");
     // A frame on its buffer id is therefore unregistered: counted, dropped, never

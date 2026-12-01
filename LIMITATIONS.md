@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **219** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **220** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "219/219 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "220/220 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,15 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 271  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 219  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 272  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 220  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2218-2868` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 219 outside, 271 total — restamped by ENC-1783 on 2026-12-01 at `5aa4ec1`+ENC-1783. (It was `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
+`core/CMakeLists.txt:2226-2876` — verified by counting, not assumed: 52 `add_test(` inside that
+one block, 220 outside, 272 total — restamped by ENC-1784 on 2026-12-01 at `0ca5acb`+ENC-1784. (It was `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
-374, 391 and 2218, and the first three contain **no** `add_test` at all, so the "fourth hit"
+374, 391 and 2226, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
 
 **Target-level gap: 51 executables**, and the breakdown matters because two of the things people
@@ -1868,10 +1868,14 @@ columns. Frames on an unregistered bufferId are counted and dropped. The view eq
 ingested columnar (`dc_enc1695_source_stream`, and validate-node.mjs §3d on the shipped module).
 The wasm grew 5,855,478 → 6,062,962 B (+207,484). It has four limits:
 
-1. **`x` is the f32 bar ordinal as sent, not a time.** The schema's `timeBasis` is parsed and
+1. ~~**`x` is the f32 bar ordinal as sent, not a time.** The schema's `timeBasis` is parsed and
    kept (`streamSchema(id)->baseMs/periodMs`), but nothing turns `x` into epoch-ms. So a stream
    source's `x` column is `f32`, and a `scale.time@1` cannot bind it; use `scale.linear@1` over
-   the ordinal. Applying the basis is for whichever ticket needs a time axis (ENC-1696).
+   the ordinal. Applying the basis is for whichever ticket needs a time axis (ENC-1696).~~ —
+   **struck 2026-12-01 (found by ENC-1784 running this entry's re-check): FIXED by ENC-1748**
+   (`0d9e477`). `scale.time@1` binds a stream's ordinal `x` and maps it through the schema's
+   time basis, t = baseMs + x * periodMs; the column itself is still the f32 ordinal. The
+   re-check's "no hit" had been false since that merge (7 hits at `0ca5acb`).
 2. ~~**Every record is appended.** A krn `Pack` tree can emit up to four records per bucket
    (SPEC D13), and each one becomes its own row, so a bucket can draw more than once. Op 2
    (`updateRange`) is refused by name. The consume rule (`latestPerBucket` / `append`) is
@@ -1893,7 +1897,7 @@ The wasm grew 5,855,478 → 6,062,962 B (+207,484). It has four limits:
 **Re-check.**
 ```bash
 cmake --build build --target dc_enc1695_source_stream && ./build/core/dc_enc1695_source_stream | tail -1   # ALL PASS
-grep -n "timeBasis\|baseMs" core/src/manifest/ManifestSceneBinding.cpp            # (1): no hit, so the basis is never applied
+grep -n "baseMs + x \* periodMs" core/src/manifest/ManifestSceneBinding.cpp      # (1) struck: the basis is applied (ENC-1748)
 grep -n "updateRange" core/src/manifest/ManifestSceneBinding.cpp                  # (2): the refusal
 ```
 
@@ -1901,12 +1905,13 @@ grep -n "updateRange" core/src/manifest/ManifestSceneBinding.cpp                
 krn (ENC-1720) so there is one record per bucket. (3): reload the manifest before a full replay.
 (4): re-send the schema after a manifest change.
 
-**Ticket.** (1): ENC-1696. (2): fixed by ENC-1721 (consume rule); ENC-1720 (emit policy). (3)
+**Ticket.** (1): fixed by ENC-1748. (2): fixed by ENC-1721 (consume rule); ENC-1720 (emit policy). (3)
 under `append`, and (4): None.
 
 **Verified at** the ENC-1695 branch (base `44bb322`), 2026-11-30, using the re-check above;
 items (2) and (3) restamped on the ENC-1721 branch (base `c127091`), 2026-11-30, by
-`dc_enc1721_consume_rule`.
+`dc_enc1721_consume_rule`; item (1) struck and the whole re-check run on the ENC-1784 branch
+(base `0ca5acb`), 2026-12-01.
 
 ---
 
@@ -1955,7 +1960,9 @@ grep -n "bucketKey" core/src/manifest/ManifestSceneBinding.cpp                  
 
 **Ticket.** (1): ENC-1720 (emit policy) removes the cost for streams that use it. (2), (3), (5): None. (4): None yet; raised on ENC-1721 for Nick.
 
-**Verified at** the ENC-1721 branch (base `c127091`), 2026-11-30, using the re-check above.
+**Verified at** the ENC-1721 branch (base `c127091`), 2026-11-30, using the re-check above;
+restamped on the ENC-1784 branch (base `0ca5acb`), 2026-12-01 (it touched `ManifestSceneBinding.cpp`;
+the keyed sources' per-key merge, DC-L-1784, reuses this O(N) rewrite path and does not key by `x`).
 
 ---
 
@@ -2579,7 +2586,71 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 
 ---
 
-## DC-L-1783 — KEYED records decode, but nothing lands them in a view yet, and the decoder is not in the shipped wasm 🟡
+## DC-L-1784 — The per-key merge: what a keyed source's columns can and cannot hold, and what it leaves to ENC-1785 🟡
+
+**Claim.** ENC-1784 lands KEYED records (DC-L-1783) in a view: a `source.stream@1` that names
+`keys` binds a KEYED stream, and `ingestFrame` (live) and `ingestRegion` (a region reply) both
+**merge per key** (chart-fill SPEC D-g, D-h). The rule is one line: per exact key tuple, the
+record with the **higher watermark** wins, never arrival order; an **equal** watermark leaves the
+held value (Nick, via the manager, 2026-12-01). There is no close flag and no lock: an old key
+takes a later record whose watermark is higher. Rows are one per tuple, sorted by tuple
+(`dc::planKeyedMerge`, `KeyedRecords.hpp`). A keyed source requires `consume: "latestPerBucket"`;
+`append` is refused at load. What the merge does **not** do, each measured:
+
+1. **A key column is f32, so a full value is not exact.** A key column holds the **exact step
+   count** n (value = base + n * step) when the compact form is in effect — the manifest's
+   `keyForm` preference, else the form the records carry (D-m, confirmed ws #251) — and the
+   **value narrowed to f32** when the full form is in effect. An int64 nanosecond time key at
+   today's epoch has neighbouring f32 values minutes apart, so a time key drawn in full form is
+   wrong; prefer `compact`. The merge itself compares the exact decoded tuple, so this costs
+   drawing precision only, never which record wins. A step count with |n| > 2^24 (not exact in
+   f32), a value off the declared compact grid, and a full float64 value outside f32 range are
+   **refused** — the whole call, naming the record and key — never stored inexactly. No 64-bit
+   columns here (option C, out of scope).
+2. **No time axis over a keyed key yet.** `scale.time@1` maps an epoch-ms `timestamp` column or
+   the `[x][fields]` layout's ordinal `x` through the schema's `timeBasis`; a KEYED schema has no
+   `timeBasis` (treaty refuses one) and no `x`, so a time scale over a keyed source's step-count
+   column is refused by name. The compact base and step are what it would need.
+3. **Discovered space and region requests are still x-only (ENC-1785).** A keyed source has no
+   `x`, so it has no discovered extents; `discover.*` on it is refused (no `timeBasis`); it never
+   queues a region request; and `ingestRegion`'s `[x0, x1)` must be a finite, non-empty span but
+   bounds nothing and is not recorded. A region reply on a keyed stream is merged per key exactly
+   as live data is — not "authoritative" for what it carries, as the `[x][fields]` region is.
+4. **A call carrying both layouts commits in two steps:** the `[x][fields]` sources, then the keyed
+   ones. Every record is validated before either, so only a structural rebuild failure can split
+   them, and that rolls back the keyed sources alone.
+5. **A rewrite that changes bytes repacks from row 0** (O(N)), on a fresh load of the manifest so
+   every running fold forgets the superseded value — the same price as DC-L-1721, for the same
+   reason. A rewrite that changes nothing, and new keys all after the held ones on a live frame,
+   stay O(Δ). Measured while testing this: a region **before the head** under `fit.lifetime@1`,
+   or under `follow.live@1`, gives store bytes that differ from one full build **on the
+   `[x][fields]` layout too** (a scratch probe over ENC-1717's own manifest at `0ca5acb`: 2 of 4
+   fit/domain configurations differ without follow, 4 of 4 with it), so the keyed tests compare
+   bytes under `fit.fixed@1` and a non-live stream, as ENC-1717's do.
+6. **A schema that redeclares a stream's keys while a source holds rows of it is refused**: held
+   tuples and step counts mean the old keys. Re-load the manifest to start the source over. An
+   identical re-registration is a no-op, as before.
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1784_keyed_merge --output-on-failure      # P, A–E: acceptance, live/region, 24 shuffles, columns, binding
+grep -n 'inWm\[i\] > ' core/src/manifest/KeyedRecords.cpp                  # the rule: strictly higher only (2 sites)
+node packages/dc-wasm/scripts/validate-node.mjs | grep 'ENC-1784' -A12     # the merge on the shipped module
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh dc::planKeyedMerge   # PRESENT
+```
+Falsification, run once by hand: making both sites of the rule unconditional (arrival order wins)
+turns 10 checks of `dc_enc1784_keyed_merge` red, including both acceptance checks and C.
+
+**Working around it.** (1) declare a compact form for a time key and prefer it; (2)–(3) wait for
+ENC-1785 and a scale ticket; (6) re-load the manifest.
+
+**Ticket.** ENC-1785 for (3). None yet for (2) and (1)'s 64-bit columns.
+
+**Verified at** the ENC-1784 branch (base `0ca5acb`), 2026-12-01 — every re-check above as shown.
+
+---
+
+## DC-L-1783 — A COMPACT INT64 key wraps instead of failing *(items 1 and 2 — no view landed KEYED records, and the decoder was not in the shipped wasm — RETIRED by ENC-1784)* 🟡
 
 **Claim.** ENC-1783 adds the versioned KEYED record layout (treaty ENC-1758
 `StreamSchema.record_layout = KEYED`; chart-fill SPEC D-m): `registerStreamSchema` accepts a
@@ -2587,16 +2658,14 @@ KEYED schema under every treaty key rule, and `dc::decodeKeyedRecords` (`KeyedRe
 decodes its records by applying each key's DECLARED encoding — one lane plan, one loop, for any
 number of keys. Three things it does not do yet:
 
-1. **Decoded records reach no source.** Keeping one value per key tuple with the higher
-   watermark winning is the per-key merge (ENC-1784). Until then `checkStreamBinding` refuses a
-   `source.stream@1` bound to a KEYED stream by name — when the schema arrives under a loaded
-   manifest, and when a manifest loads over a registered KEYED schema — so a KEYED frame is
-   never misread as `[x][fields]`. With no binding it is counted and dropped: as *unregistered*
-   when the schema was refused, as *unbound* when it registered but no source uses it.
-2. **So the decoder is not in the browser module.** Nothing in `dc_engine_host.cpp` names it, so
-   wasm-ld never extracts `KeyedRecords.cpp.o` (DC-L-1112's mechanism). The wasm DOES carry the
-   KEYED schema parsing, because `registerStreamSchema` is bound. Landing records (ENC-1784)
-   brings the decoder in.
+1. ~~**Decoded records reach no source.**~~ **RETIRED by ENC-1784** (2026-12-01): a
+   `source.stream@1` that names `keys` binds a KEYED stream and merges its records per key, the
+   higher watermark winning (DC-L-1784). A source over a KEYED stream that names **no** `keys` is
+   still refused by name, so a KEYED frame is never misread as `[x][fields]`
+   (`dc_enc1783_keyed_ingest` F).
+2. ~~**So the decoder is not in the browser module.**~~ **RETIRED by ENC-1784**: `ingestFrame`
+   and `ingestRegion` now call it, so wasm-ld extracts `KeyedRecords.cpp.o` (19 functions in the
+   census; 85 of 197 TUs). `validate-node.mjs` drives the merge on the shipped module.
 3. **A COMPACT INT64 key wraps instead of failing** when `base + n * step` leaves int64: treaty
    pins two's-complement arithmetic and makes such a value unrepresentable rather than an
    error, so the producer must not emit it. Categorical `labels` are parsed and held, unused.
@@ -2610,18 +2679,19 @@ to ENC-1781/1783; the krn producer, ENC-1762, owns its unit), recorded for Nick'
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1783_keyed_ingest --output-on-failure   # A–F, incl. F's refusal
+ctest --test-dir build -R dc_enc1783_keyed_ingest --output-on-failure   # A–F, incl. F's refusal of a source with no `keys`
 ctest --test-dir build -R dc_enc1783_compact_fma --output-on-failure    # no FMA, in an -mfma build (its control must fuse)
-grep -n 'KEYED layout' core/src/manifest/ManifestSceneBinding.cpp        # the binding refusal
-source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh dc::decodeKeyedRecords   # ABSENT
+grep -n 'KEYED layout' core/src/manifest/ManifestSceneBinding.cpp        # the no-`keys` refusal
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh dc::decodeKeyedRecords   # PRESENT since ENC-1784
 ```
 
-**Working around it.** None needed before ENC-1781 packs KEYED records; nothing sends them.
+**Working around it.** For (3), the producer keeps `base + n * step` inside int64.
 
-**Ticket.** ENC-1784 (land them: the per-key merge), which retires (1) and (2).
+**Ticket.** None for (3) (treaty's choice). ENC-1784 retired (1) and (2).
 
-**Verified at** the ENC-1783 branch (base `5aa4ec1`), 2026-12-01 — the ctest and grep re-checks
-as shown; the census line after the wasm rebuild.
+**Verified at** the ENC-1784 branch (base `0ca5acb`), 2026-12-01 — the ctest and grep re-checks
+as shown; the census line after the wasm rebuild. (Items 1 and 2 were verified absent at the
+ENC-1783 branch, base `5aa4ec1`.)
 
 ---
 
