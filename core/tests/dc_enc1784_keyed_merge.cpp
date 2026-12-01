@@ -356,7 +356,7 @@ std::string modelD(const std::vector<RD>& rs, bool arrival) {
   for (const auto& [k, r] : m) {
     char buf[96];
     std::snprintf(buf, sizeof buf, "%g/%.9g/%g=%.9g;", static_cast<float>(r.n),
-                  static_cast<float>(r.price == 0.0 ? 0.0 : r.price),
+                  static_cast<float>(r.price),  // the winner's own bits (-0 stays -0)
                   static_cast<float>(r.side), r.size);
     out += buf;
   }
@@ -367,6 +367,7 @@ void testOrderIndependence() {
   std::printf("C. 3 keys: shuffled orders and live/region cuts give one merged state\n");
   std::mt19937 rng(1784);
   std::vector<RD> pool;
+  std::vector<std::int64_t> usedWm;
   // 48 keys (some before the base: n < 0; -0.0 and +0.0 prices) with 1..6
   // versions each, at distinct watermarks; plus exact duplicates (equal
   // watermark, same value), which must be harmless.
@@ -375,10 +376,15 @@ void testOrderIndependence() {
     const double price = (k % 6 == 0) ? (k % 12 == 0 ? -0.0 : 0.0) : 100.0 + 0.01 * (k / 8);
     const std::int64_t side = k % 2;
     const int versions = 1 + static_cast<int>(rng() % 6);
+    // Watermarks unique across the whole pool: -0.0 / +0.0 fold two generated
+    // keys into one, and the reference model then must not meet a tie.
     std::vector<std::int64_t> wms;
     while (static_cast<int>(wms.size()) < versions) {
-      const std::int64_t w = static_cast<std::int64_t>(rng() % 1000) - 500;
-      if (std::find(wms.begin(), wms.end(), w) == wms.end()) wms.push_back(w);
+      const std::int64_t w = static_cast<std::int64_t>(rng() % 100000) - 50000;
+      if (std::find(usedWm.begin(), usedWm.end(), w) == usedWm.end()) {
+        usedWm.push_back(w);
+        wms.push_back(w);
+      }
     }
     for (auto w : wms) {
       RD r{n, price, side, static_cast<float>(rng() % 10000) / 7.f, w};
@@ -386,9 +392,8 @@ void testOrderIndependence() {
       if (rng() % 4 == 0) pool.push_back(r);  // an identical overlap
     }
   }
-  // Price keys: (k % 6 == 0) collapses -0.0 and +0.0 onto one key when the other
-  // two key components match, which happens for k and k+... — the model folds
-  // them too (keyOf), so the check below covers it.
+  // k = 0 and k = 24 share (n, side) and spell price -0.0 / +0.0 differently
+  // only by k % 12: the model folds them onto one key (keyOf), as the merge must.
   const std::string want = modelD(pool, false);
   std::string first;
   bool allEqual = true, arrivalDiffers = false, fullBuild = true;
@@ -550,7 +555,8 @@ void testBinding() {
     s2.replace(s2.find("\"1000\""), 6, "\"2000\"");
     auto r = h.mb.registerStreamSchema(s2);
     check(!r.ok() && has(r.message, "redeclares its keys") && h.mb.rowCount("d") == 1 &&
-              h.mb.streamSchemaByName("s1") && *h.mb.streamSchemaByName("s1") != dc::StreamSchema{},
+              h.mb.streamSchemaByName("s1") &&
+              h.mb.streamSchemaByName("s1")->keys[0].compactBase.i == 1000,
           "a schema redeclaring the keys under held rows is refused [" + r.message + "]");
     check(h.mb.registerStreamSchema(kS1).ok(), "re-registering the same schema is a no-op");
   }
