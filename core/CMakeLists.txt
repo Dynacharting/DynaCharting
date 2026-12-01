@@ -1202,6 +1202,38 @@ if (DC_BUILD_TESTS)
       FONT_PATH="${DC_TEST_FONT}"
     )
     add_test(NAME dc_enc1253_text_layout_xscale COMMAND dc_enc1253_text_layout_xscale)
+
+    # ENC-1810: SDF text anti-aliasing at 11-13 px. Renders through the real
+    # atlas + layout + coverage rule on the CPU and compares each glyph with
+    # stb_truetype's exact-area raster; pins the one-pixel smoothing width and
+    # carries its own negative control (the legacy band must fail), plus the
+    # registered --legacy run below. Pure dc, so it runs in the default build.
+    add_executable(dc_enc1810_sdf_text_aa
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1810_sdf_text_aa.cpp"
+    )
+    target_link_libraries(dc_enc1810_sdf_text_aa PRIVATE dc)
+    target_include_directories(dc_enc1810_sdf_text_aa PRIVATE "${THIRD_PARTY_ROOT}/stb")
+    target_compile_definitions(dc_enc1810_sdf_text_aa PRIVATE
+      FONT_PATH="${DC_TEST_FONT}"
+    )
+    add_test(NAME dc_enc1810_sdf_text_aa COMMAND dc_enc1810_sdf_text_aa)
+    add_test(NAME dc_enc1810_sdf_text_aa_legacy COMMAND dc_enc1810_sdf_text_aa --legacy)
+    # The ticket's font (Liberation Sans, what customer-layer serves), when the
+    # box has it; the repo's own test font is Fira Sans. Absent, it is not
+    # registered, and configure says so rather than skipping silently.
+    find_file(DC_LIBERATION_SANS LiberationSans-Regular.ttf
+      PATHS /usr/share/fonts /usr/share/fonts/truetype /usr/local/share/fonts
+      PATH_SUFFIXES liberation-sans-fonts liberation-sans liberation truetype/liberation
+      NO_DEFAULT_PATH)
+    if (DC_LIBERATION_SANS)
+      add_test(NAME dc_enc1810_sdf_text_aa_liberation
+               COMMAND dc_enc1810_sdf_text_aa --font "${DC_LIBERATION_SANS}")
+    else()
+      message(STATUS "dc_enc1810_sdf_text_aa_liberation NOT registered: no LiberationSans-Regular.ttf")
+    endif()
+    # Asserts WHAT failed, not that something did (ENC-1432): the AA check.
+    set_tests_properties(dc_enc1810_sdf_text_aa_legacy PROPERTIES
+      PASS_REGULAR_EXPRESSION "FAIL: every glyph anti-aliased \\(partial-pixel share >= [0-9.]+ of the reference's\\): [1-9]")
   endif()
 
   # (ENC-501) GL render tests removed — coverage is carried by the Dawn render

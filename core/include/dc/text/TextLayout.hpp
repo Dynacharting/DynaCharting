@@ -9,6 +9,11 @@ struct TextLayoutResult {
   std::vector<float> glyphInstances; // glyph8: x0,y0,x1,y1,u0,v0,u1,v1
   int glyphCount{0};
   float advanceWidth{0};
+  // ENC-1810 — union of the glyphs' INK boxes (valid when glyphCount > 0). The
+  // emitted quads are wider than the ink by each glyph's SDF margin
+  // (GlyphInfo::pad), so a caller measuring or aligning text reads these, not
+  // the quad extents.
+  float inkMinX{0}, inkMinY{0}, inkMaxX{0}, inkMaxY{0};
 };
 
 // Lay `text` out from a baseline origin, in CLIP units.
@@ -47,10 +52,32 @@ inline TextLayoutResult layoutText(const GlyphAtlas& atlas, const char* text,
     float y1 = baselineY + g->bearingY * scale;
     float y0 = y1 - g->h * scale;
     float x1 = x0 + g->w * xs;
-    r.glyphInstances.push_back(x0); r.glyphInstances.push_back(y0);
-    r.glyphInstances.push_back(x1); r.glyphInstances.push_back(y1);
-    r.glyphInstances.push_back(g->u0); r.glyphInstances.push_back(g->v0);
-    r.glyphInstances.push_back(g->u1); r.glyphInstances.push_back(g->v1);
+    if (r.glyphCount == 0) {
+      r.inkMinX = x0; r.inkMinY = y0; r.inkMaxX = x1; r.inkMaxY = y1;
+    } else {
+      r.inkMinX = x0 < r.inkMinX ? x0 : r.inkMinX;
+      r.inkMinY = y0 < r.inkMinY ? y0 : r.inkMinY;
+      r.inkMaxX = x1 > r.inkMaxX ? x1 : r.inkMaxX;
+      r.inkMaxY = y1 > r.inkMaxY ? y1 : r.inkMaxY;
+    }
+    // ENC-1810 — draw the ink box grown by the glyph's SDF margin, in layout
+    // and in atlas UV alike, so the outer half of every edge's AA ramp is on
+    // the quad. The ratio (UV per atlas px) is read off the ink rect itself.
+    if (g->pad > 0) {
+      const float du = (g->u1 - g->u0) / g->w * g->pad;   // u grows left->right
+      const float dv = (g->v0 - g->v1) / g->h * g->pad;   // v0 is the bottom
+      x0 -= g->pad * xs; x1 += g->pad * xs;
+      y0 -= g->pad * scale; y1 += g->pad * scale;
+      r.glyphInstances.push_back(x0); r.glyphInstances.push_back(y0);
+      r.glyphInstances.push_back(x1); r.glyphInstances.push_back(y1);
+      r.glyphInstances.push_back(g->u0 - du); r.glyphInstances.push_back(g->v0 + dv);
+      r.glyphInstances.push_back(g->u1 + du); r.glyphInstances.push_back(g->v1 - dv);
+    } else {
+      r.glyphInstances.push_back(x0); r.glyphInstances.push_back(y0);
+      r.glyphInstances.push_back(x1); r.glyphInstances.push_back(y1);
+      r.glyphInstances.push_back(g->u0); r.glyphInstances.push_back(g->v0);
+      r.glyphInstances.push_back(g->u1); r.glyphInstances.push_back(g->v1);
+    }
     r.glyphCount++;
     cursorX += g->advance * xs;
   }

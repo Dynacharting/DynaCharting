@@ -2,9 +2,9 @@
 //
 // The Dawn mirror of Renderer::drawTextSdf (kTextSdfVert/kTextSdfFrag in
 // core/src/gl/Renderer.cpp). It renders instanced glyph quads sampling a single
-// R8 SDF glyph atlas, with the fragment doing the SDF alpha reconstruction
-// (smoothstep around 0.5 of the distance field) so the text edges are crisp and
-// anti-aliased. It reuses the shared instanced foundation
+// R8 SDF glyph atlas, with the fragment turning the distance field into
+// coverage over a one-screen-pixel ramp (ENC-1810, dc/text/SdfCoverage.hpp) so
+// the text edges are anti-aliased at every size. It reuses the shared instanced foundation
 // (DawnDevice::drawInstanced, ENC-488) and the DawnDevice R8 texture/sampler
 // support (ENC-491) — uploading the GlyphAtlas R8 SDF bitmap as a Dawn R8
 // texture and sampling it in the SDF shader.
@@ -25,9 +25,10 @@
 //                     mirroring the GL uploadAtlasIfDirty().
 //   * uniforms      — mat3 transform + vec4 color (the 64-byte base uniform
 //                     block) + the Sampler2D atlas binding.
-//   * SDF alpha     — fs: val = atlas.r; a = smoothstep(0.45,0.55,val);
-//                     out = vec4(u_color.rgb, u_color.a * a) — verbatim from
-//                     kTextSdfFrag's SDF branch (useSdf()==true). The default
+//   * SDF alpha     — fs: val = atlas.r; a = DC_TEXTSDF_COVERAGE_WGSL (ENC-1810;
+//                     it replaced the GL-era smoothstep(0.45,0.55,val), which was
+//                     under a pixel wide at 11-13 px text);
+//                     out = vec4(u_color.rgb, u_color.a * a). The default
 //                     Normal alpha blend (applied by DawnDevice) then composites
 //                     the SDF edges — essential for text.
 //   * D26 indexed gather — when the geometry carries an index buffer, the visible

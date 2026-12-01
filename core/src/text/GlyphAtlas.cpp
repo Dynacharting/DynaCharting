@@ -168,57 +168,75 @@ bool GlyphAtlas::ensureGlyphs(const std::uint32_t* codepoints, std::uint32_t cou
       continue;
     }
 
-    // Rasterize glyph at high resolution
-    std::vector<std::uint8_t> bitmap(static_cast<std::size_t>(gw) * gh, 0);
-    stbtt_MakeGlyphBitmap(&font, bitmap.data(), gw, gh, gw, scale, scale, glyphIdx);
-
-    std::uint32_t sdfW = static_cast<std::uint32_t>(gw);
-    std::uint32_t sdfH = static_cast<std::uint32_t>(gh);
-
-    // Either build SDF or use raw rasterized alpha
-    const std::uint8_t* atlasSource = bitmap.data();
-    std::vector<std::uint8_t> sdf;
+    // ENC-1810 — the atlas cell is the ink box plus `margin` texels of field on
+    // every side. SDF mode stores stb_truetype's exact Euclidean distance to the
+    // outline (stbtt_GetGlyphSDF) in the encoding dc/text/SdfCoverage.hpp
+    // defines: 128 on the edge, 127/kSdfSpreadTexels per texel, inside higher.
+    // It replaced a chamfer transform of the THRESHOLDED bitmap, which put every edge on a pixel boundary (no 0 distance anywhere,
+    // a stair-stepped field) and computed nothing outside the ink box, so the
+    // quad clipped the outer half of each edge's AA ramp.
+    const std::uint32_t margin = useSdf_ ? kSdfSpreadTexels : 0;
+    const std::uint32_t cellW = static_cast<std::uint32_t>(gw) + 2 * margin;
+    const std::uint32_t cellH = static_cast<std::uint32_t>(gh) + 2 * margin;
+    std::vector<std::uint8_t> cell(static_cast<std::size_t>(cellW) * cellH, 0);
     if (useSdf_) {
-      sdf.resize(static_cast<std::size_t>(sdfW) * sdfH);
-      buildSdfR8(bitmap.data(), sdfW, sdfH, sdfRange_, sdf.data());
-      atlasSource = sdf.data();
+      int sw = 0, sh = 0, sx = 0, sy = 0;
+      unsigned char* sdf = stbtt_GetGlyphSDF(
+          &font, scale, glyphIdx, static_cast<int>(margin), 128,
+          127.0f / static_cast<float>(kSdfSpreadTexels), &sw, &sh, &sx, &sy);
+      // Same box as GetGlyphBitmapBox grown by `margin` (stb derives both from
+      // GetGlyphBitmapBoxSubpixel with no shift), so the ink rect sits exactly
+      // `margin` in. Refuse anything else rather than draw a shifted glyph.
+      if (!sdf || sw != static_cast<int>(cellW) || sh != static_cast<int>(cellH) ||
+          sx != ix0 - static_cast<int>(margin) || sy != iy0 - static_cast<int>(margin)) {
+        std::fprintf(stderr, "GlyphAtlas: SDF box mismatch (cp=%u)\n", cp);
+        if (sdf) stbtt_FreeSDF(sdf, nullptr);
+        continue;
+      }
+      std::memcpy(cell.data(), sdf, cell.size());
+      stbtt_FreeSDF(sdf, nullptr);
+    } else {
+      // Raw rasterized alpha (pixel-perfect at glyphPx only).
+      stbtt_MakeGlyphBitmap(&font, cell.data(), gw, gh, gw, scale, scale, glyphIdx);
     }
 
-    // Pack into atlas
-    std::uint32_t cellW = sdfW + pad_ * 2;
-    std::uint32_t cellH = sdfH + pad_ * 2;
+    // Pack into atlas: the cell plus pad_ empty texels around it.
     std::uint32_t ax, ay;
-    if (!packGlyph(cellW, cellH, ax, ay)) {
+    if (!packGlyph(cellW + pad_ * 2, cellH + pad_ * 2, ax, ay)) {
       std::fprintf(stderr, "GlyphAtlas: atlas full (cp=%u)\n", cp);
       continue;
     }
 
-    // Copy glyph data into atlas at (ax+pad, ay+pad)
-    for (std::uint32_t row = 0; row < sdfH; row++) {
+    // Copy the cell into the atlas at (ax+pad, ay+pad)
+    for (std::uint32_t row = 0; row < cellH; row++) {
       std::uint32_t dstY = ay + pad_ + row;
       std::uint32_t dstX = ax + pad_;
-      std::memcpy(&atlas_[dstY * atlasSize_ + dstX],
-                   &atlasSource[row * sdfW],
-                   sdfW);
+      std::memcpy(&atlas_[dstY * atlasSize_ + dstX], &cell[row * cellW], cellW);
     }
 
+    // UVs are the INK rect (cell minus margin); layoutText widens the quad and
+    // the UVs by GlyphInfo::pad together, so callers that place quads from
+    // w/h/bearing themselves still sample the right glyph.
+    const std::uint32_t inkX = ax + pad_ + margin;
+    const std::uint32_t inkY = ay + pad_ + margin;
     float invAtlas = 1.0f / static_cast<float>(atlasSize_);
     GlyphInfo info;
     info.codepoint = cp;
-    info.u0 = static_cast<float>(ax + pad_) * invAtlas;
-    info.u1 = static_cast<float>(ax + pad_ + sdfW) * invAtlas;
+    info.u0 = static_cast<float>(inkX) * invAtlas;
+    info.u1 = static_cast<float>(inkX + gw) * invAtlas;
     // V coordinates: OpenGL row 0 = bottom (V=0), but our atlas row 0 = top.
     // Swap so v0 = bottom of glyph (larger atlas row → larger V) and
     // v1 = top of glyph (smaller atlas row → smaller V).
     // The shader maps uv.y 0→1 (bottom→top of quad) to v0→v1, giving
     // correct orientation.
-    info.v0 = static_cast<float>(ay + pad_ + sdfH) * invAtlas;
-    info.v1 = static_cast<float>(ay + pad_) * invAtlas;
+    info.v0 = static_cast<float>(inkY + gh) * invAtlas;
+    info.v1 = static_cast<float>(inkY) * invAtlas;
     info.advance = static_cast<float>(advW) * scale;
     info.bearingX = static_cast<float>(ix0);
     info.bearingY = static_cast<float>(-iy0);
     info.w = static_cast<float>(gw);
     info.h = static_cast<float>(gh);
+    info.pad = static_cast<float>(margin);
     glyphs_[cp] = info;
     modified = true;
   }
@@ -255,72 +273,6 @@ bool GlyphAtlas::packGlyph(std::uint32_t w, std::uint32_t h,
   outY = ny;
   shelves_.push_back({1 + w, ny, h});
   return true;
-}
-
-// 2-pass chamfer distance transform
-void GlyphAtlas::distanceTransform(float* field, std::uint32_t w, std::uint32_t h) {
-  constexpr float INF = 1e20f;
-  constexpr float DIAG = 1.4142135f;
-
-  // Forward pass (top-left to bottom-right)
-  for (std::uint32_t y = 0; y < h; y++) {
-    for (std::uint32_t x = 0; x < w; x++) {
-      std::size_t i = static_cast<std::size_t>(y) * w + x;
-      if (field[i] == 0.0f) continue; // outside — distance is 0
-
-      field[i] = INF;
-      if (x > 0)
-        field[i] = std::min(field[i], field[i - 1] + 1.0f);
-      if (y > 0)
-        field[i] = std::min(field[i], field[i - w] + 1.0f);
-      if (x > 0 && y > 0)
-        field[i] = std::min(field[i], field[i - w - 1] + DIAG);
-      if (x + 1 < w && y > 0)
-        field[i] = std::min(field[i], field[i - w + 1] + DIAG);
-    }
-  }
-
-  // Backward pass (bottom-right to top-left)
-  for (std::uint32_t y = h; y-- > 0; ) {
-    for (std::uint32_t x = w; x-- > 0; ) {
-      std::size_t i = static_cast<std::size_t>(y) * w + x;
-      if (field[i] == 0.0f) continue;
-
-      if (x + 1 < w)
-        field[i] = std::min(field[i], field[i + 1] + 1.0f);
-      if (y + 1 < h)
-        field[i] = std::min(field[i], field[i + w] + 1.0f);
-      if (x + 1 < w && y + 1 < h)
-        field[i] = std::min(field[i], field[i + w + 1] + DIAG);
-      if (x > 0 && y + 1 < h)
-        field[i] = std::min(field[i], field[i + w - 1] + DIAG);
-    }
-  }
-}
-
-void GlyphAtlas::buildSdfR8(const std::uint8_t* alpha, std::uint32_t w, std::uint32_t h,
-                              std::uint32_t sdfRange, std::uint8_t* out) {
-  std::size_t n = static_cast<std::size_t>(w) * h;
-  float rangePx = static_cast<float>(sdfRange);
-
-  // Build inside/outside masks as float fields
-  std::vector<float> inside(n);
-  std::vector<float> outside(n);
-  for (std::size_t i = 0; i < n; i++) {
-    bool isIn = alpha[i] > 127;
-    inside[i]  = isIn ? 1.0f : 0.0f;
-    outside[i] = isIn ? 0.0f : 1.0f;
-  }
-
-  distanceTransform(inside.data(), w, h);
-  distanceTransform(outside.data(), w, h);
-
-  for (std::size_t i = 0; i < n; i++) {
-    float sd = inside[i] - outside[i]; // positive inside, negative outside
-    float clamped = std::max(-rangePx, std::min(rangePx, sd));
-    float normalized = 128.0f + (clamped / rangePx) * 127.0f;
-    out[i] = static_cast<std::uint8_t>(std::max(0.0f, std::min(255.0f, normalized)));
-  }
 }
 
 } // namespace dc
