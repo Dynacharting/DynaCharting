@@ -1,0 +1,208 @@
+// ENC-1795 — play.frames@1 end to end in a browser (chart-fill SPEC D-z).
+//
+// A KEYED stream keyed by (time at the frame rate, price, depth level), one
+// field `size`. The manifest declares `play.frames@1` along `time`, so the view
+// draws one frame — the per-key merged state of one time step — at a time.
+// Frames 100..299 arrive as one LIVE frame; a moment later a REGION reply fills
+// the earlier frames 0..99 through the one region form (ingestRegionRanges), as
+// chart fill would. The engine reads no clock: this page is the host, and it
+// plays by stepping once per 100 ms of animation frames and scrubs by seeking.
+//
+// Served by the showcase dev server at /manifest-play.html. `?region=0` skips
+// the region reply; `?play=1` starts playing. State for a driver:
+// window.__manifestPlay; the host is window.__engine.
+import { EngineHost, type ManifestOutcome } from '@repo/dc-wasm';
+import type { DcEngineHostInstance } from '@repo/dc-wasm';
+
+const params = new URLSearchParams(location.search);
+const FONT_URL = new URL('../../../third_party/test_font.ttf', import.meta.url).href;
+const BUFFER_ID = 9;
+const BASE_NS = 1764581400000000000n; // 2026-12-01 09:30:00 UTC
+const STEP_NS = 100000000n; // one frame = 100 ms of event time (10 frames/s)
+const PRICES = 21; // 100.00 .. 101.00 by 0.05
+const LEVELS = 3;
+const LIVE_FROM = 100;
+const LIVE_TO = 300; // exclusive
+const REGION_TO = 100; // the region reply fills frames [0, 100)
+
+const schema = {
+  name: 'depth',
+  kind: 'depth-frames',
+  fields: [{ name: 'size', dtype: 'STREAM_FIELD_DTYPE_FLOAT32' }],
+  live: true,
+  bufferId: BUFFER_ID,
+  recordLayout: 'STREAM_RECORD_LAYOUT_KEYED',
+  keys: [
+    {
+      name: 'time', dtype: 'STREAM_KEY_DTYPE_INT64', kind: 'STREAM_KEY_KIND_ORDERED',
+      grid: { int64Value: STEP_NS.toString() }, eventTime: true,
+      encoding: {
+        form: 'STREAM_KEY_ENCODING_FORM_COMPACT',
+        compact: { base: { int64Value: BASE_NS.toString() }, step: { int64Value: STEP_NS.toString() },
+          countDtype: 'STREAM_KEY_COUNT_DTYPE_INT32' },
+      },
+    },
+    { name: 'price', dtype: 'STREAM_KEY_DTYPE_FLOAT64', kind: 'STREAM_KEY_KIND_ORDERED',
+      grid: { float64Value: 0.05 }, encoding: {} },
+    { name: 'level', dtype: 'STREAM_KEY_DTYPE_INT64', kind: 'STREAM_KEY_KIND_ORDERED', encoding: {} },
+  ],
+};
+
+const manifest = {
+  version: 'dc-manifest/1',
+  id: 'enc1795-manifest-play',
+  data: {
+    sources: [{ id: 'book', type: 'stream', stream: 'depth', keys: ['time', 'price', 'level'],
+      fields: ['size'], consume: 'latestPerBucket' }],
+  },
+  layout: { type: 'pane' },
+  font: { type: 'resource', src: FONT_URL },
+  scales: [
+    { id: 'sx', type: 'linear', domain: [99.95, 101.05], range: [-1, 1] },
+    { id: 'sy', type: 'linear', range: [-1, 1] },
+  ],
+  marks: [
+    { id: 'depth', type: 'point', from: 'book',
+      encoding: { x: { scale: 'sx', field: 'price' }, y: { scale: 'sy', field: 'size' },
+        size: { value: 7 }, color: { value: '#4fc3f7' } } },
+  ],
+  fit: [{ type: 'fit.fixed@1', scale: 'sy', min: 0, max: 16 }],
+  follow: { type: 'follow.holdOnPan@1' },
+  axes: [
+    { type: 'axis.x@1', scale: 'sx', title: 'Price' },
+    { type: 'axis.y@1', scale: 'sy', title: 'Size' },
+  ],
+  play: { type: 'play.frames@1', source: 'book', key: 'time' },
+};
+
+// A depth profile that moves with time: one size per (frame, price, level).
+const sizeAt = (n: number, p: number, l: number) =>
+  6 + 4 * Math.sin(0.09 * n + 0.45 * p + 1.3 * l) + 2 * l * (0.5 + 0.5 * Math.cos(0.05 * n));
+// KEYED records: [time n int32][price f64][level i64][size f32][watermark i64] = 32 B.
+function records(from: number, to: number, wm: number): Uint8Array {
+  const out = new Uint8Array((to - from) * PRICES * LEVELS * 32);
+  const dv = new DataView(out.buffer);
+  let o = 0;
+  for (let n = from; n < to; n++)
+    for (let p = 0; p < PRICES; p++)
+      for (let l = 0; l < LEVELS; l++) {
+        dv.setInt32(o, n, true);
+        dv.setFloat64(o + 4, 100 + 0.05 * p, true);
+        dv.setBigInt64(o + 12, BigInt(l), true);
+        dv.setFloat32(o + 20, sizeAt(n, p, l), true);
+        dv.setBigInt64(o + 24, BigInt(wm), true);
+        o += 32;
+      }
+  return out;
+}
+function liveFrame(body: Uint8Array): Uint8Array {
+  const out = new Uint8Array(13 + body.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint8(0, 1);
+  dv.setUint32(1, BUFFER_ID, true);
+  dv.setUint32(9, body.length, true);
+  out.set(body, 13);
+  return out;
+}
+
+type PlayState = {
+  declared: boolean; following?: boolean; hasFrame?: boolean; frame?: number; value?: string;
+  rows?: number; heldRows?: number; held?: [number, number] | null;
+};
+type State = {
+  outcomes: ManifestOutcome[];
+  play?: PlayState;
+  playing: boolean;
+  regionIn: boolean;
+  steps: number;
+  ready: boolean;
+};
+const state: State = { outcomes: [], playing: params.get('play') === '1', regionIn: false, steps: 0, ready: false };
+(window as unknown as { __manifestPlay: State }).__manifestPlay = state;
+
+const canvas = document.getElementById('c') as HTMLCanvasElement;
+const dpr = window.devicePixelRatio || 1;
+canvas.width = Math.round(canvas.clientWidth * dpr);
+canvas.height = Math.round(canvas.clientHeight * dpr);
+
+const host = new EngineHost({ onManifestResult: (o) => state.outcomes.push(o) });
+(window as unknown as { __engine: EngineHost }).__engine = host;
+host.init(canvas);
+host.start();
+await host.whenReady();
+const core = (host as unknown as { core: DcEngineHostInstance }).core;
+core.setPixelRatio(dpr);
+const note = (r: ManifestOutcome) => {
+  state.outcomes.push(r);
+  if (!r.ok) console.error(`[manifest-play] ${r.op} refused: ${r.error}`);
+  return r;
+};
+note(host.registerStreamSchema(JSON.stringify(schema)));
+note(host.loadManifest(JSON.stringify(manifest)));
+note(host.ingestFrame(liveFrame(records(LIVE_FROM, LIVE_TO, 1))));
+host.markDirty();
+
+if (params.get('region') !== '0') {
+  setTimeout(() => {
+    const ranges = [{ key: 'time', lo: { int64Value: BASE_NS.toString() },
+      hi: { int64Value: (BASE_NS + BigInt(REGION_TO - 1) * STEP_NS).toString() } }];
+    note(host.ingestRegionRanges('depth', ranges, records(0, REGION_TO, 1)));
+    state.regionIn = true;
+    host.markDirty();
+  }, 1500);
+}
+
+const $ = (id: string) => document.getElementById(id) as HTMLElement;
+const scrub = $('scrub') as HTMLInputElement;
+const playBtn = $('play') as HTMLButtonElement;
+const input = (o: object) => {
+  note(host.setPlayInput(JSON.stringify(o)));
+  host.markDirty();
+};
+playBtn.onclick = () => {
+  state.playing = !state.playing;
+};
+$('live').onclick = () => {
+  state.playing = false;
+  input({ op: 'live' });
+};
+scrub.oninput = () => {
+  state.playing = false;
+  input({ op: 'seek', frame: Number(scrub.value) });
+};
+(window as unknown as { __play: (o: object) => void }).__play = input;
+
+function readout(s: PlayState) {
+  if (!s.declared || !s.hasFrame) return 'frame —';
+  const ns = BigInt(s.value ?? '0');
+  const ms = Number(ns / 1000000n);
+  const t = new Date(ms).toISOString().slice(11, 23);
+  return `frame ${s.frame}  ${t}  ${s.rows} rows${s.following ? '  (live)' : ''}`;
+}
+
+// The host's pacing: one step per 100 ms of animation frames while playing,
+// looping over the frames held. The engine itself never reads a clock.
+let last = 0;
+function tick(ts: number) {
+  const raw = (host as unknown as { rendering: boolean }).rendering ? null : host.playState();
+  if (raw) {
+    const s = JSON.parse(raw) as PlayState;
+    state.play = s;
+    state.ready = true;
+    if (s.held) {
+      scrub.min = String(s.held[0]);
+      scrub.max = String(s.held[1]);
+    }
+    if (s.hasFrame && document.activeElement !== scrub) scrub.value = String(s.frame);
+    $('readout').textContent = readout(s);
+    if (state.playing && ts - last >= 100 && s.held && s.hasFrame) {
+      last = ts;
+      if ((s.frame ?? 0) >= s.held[1]) input({ op: 'seek', frame: s.held[0] });
+      else input({ op: 'step', by: 1 });
+      state.steps++;
+    }
+  }
+  playBtn.textContent = state.playing ? 'Pause' : 'Play';
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
