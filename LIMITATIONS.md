@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **220** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **226** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "220/220 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "226/226 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,15 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 272  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 220  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 278  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 226  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2226-2876` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 220 outside, 272 total — restamped by ENC-1784 on 2026-12-01 at `0ca5acb`+ENC-1784. (It was `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
+`core/CMakeLists.txt:2285-2935` — verified by counting, not assumed: 52 `add_test(` inside that
+one block, 226 outside, 278 total — restamped by ENC-1786 on 2026-12-01 at `cd70337`+ENC-1786. (It was `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
-374, 391 and 2226, and the first three contain **no** `add_test` at all, so the "fourth hit"
+374, 391 and 2285, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
 
 **Target-level gap: 51 executables**, and the breakdown matters because two of the things people
@@ -2113,7 +2113,8 @@ does not do:
    carries). Without the unit the ENC-1698 clamp to the held rows is unchanged. Under a follow
    policy the pin is the newest LIVE bar seen, so "back to live" after the newest bars were
    evicted goes there and requests them, rather than showing stale held bars.
-3. **Nothing is asked before data; then the view asks for its backfill.** Before a source holds
+3. **Nothing is asked before data — unless the manifest declares a starting range (ENC-1786:
+   `discover.start@1`, DC-L-1786); then the view asks for its backfill.** Before a source holds
    anything, the X window is the scale's placeholder domain, so nothing is requested. The first
    live bar at `x` under `follow.live@1` then requests `[x - w, x)` — the history request D10
    wants, which nothing serves today ((1)).
@@ -2739,6 +2740,58 @@ Falsification, run once by hand: the same validate-node block against the module
 
 ---
 
+## DC-L-1786 — A declared starting range is asked once per load, and does not move the view 🟡
+
+**Claim.** ENC-1786 (chart-fill SPEC `specs/2026-12-01-chart-fill/SPEC.md` D-s (iv)) adds
+`discover.start@1 {source, lo, hi}`: the first and last value, **inclusive**, of a starting range
+along the axis the source is discovered along — a bar ordinal on the `[x][fields]` layout; on a
+KEYED source, the key its marks place x by (DC-L-1785), in **its own units**. An INT64 key's bound
+may be a decimal string (exact past 2^53). As soon as the stream's schema is known — at load, or
+when the schema arrives second — the engine queues region requests for the steps whose values lie
+in `[lo, hi]`, less anything discovered or in flight, before any data and whatever the X window is.
+That retires DC-L-1718 (3)'s "nothing is asked before data" for any manifest that declares one.
+The bounds are data values: nothing in it reads a clock. What it does **not** do, each measured by
+`dc_enc1786_discover_start`:
+
+1. **Asked once per load.** A reply retires the request as any reply does (DC-L-1785 (3)); what a
+   partial reply did not cover is **not** asked again by this unit (C). `discover.onEnter@1` asks
+   for what the view enters, as before; reloading the manifest asks for the range anew. A
+   re-registered schema does not (A).
+2. **It does not move the view.** Before data the X window is the scale's placeholder domain and
+   stays so; once the reply lands, what is shown is the X scale's, the fit's and the follow's. A
+   view whose X domain is a fixed literal far from the range shows none of it until a follow or a
+   pan takes it there. Moving the view to the range would be a separate declared policy.
+3. **The bound does not clip it before data** (D). `discover.bound@1` centres on the view, which
+   before data is the placeholder; its in-flight clip now waits until the source holds something.
+   Once it does, the bound wins as before: a starting range wider than the bound is evicted
+   outside it after it lands.
+4. **Refused, by name, whichever of schema and manifest arrives second** (E): `lo > hi`; a string
+   bound on a bar ordinal or a FLOAT64 key; an INT64 bound that is not an integer, or a JSON number
+   past 2^53; a malformed decimal; a range holding no REQUESTABLE step (DC-L-1785 (2)) or no bar
+   ordinal; the unit twice on one source. A range that could ask for nothing is an error, never a
+   silent no-op.
+5. **Size: +17,362 B of `.wasm`** (1,916,353 → 1,933,715, -O3): `DiscoverStart.cpp`, now 86 of 198
+   `libdc.a` members extracted. Still 42 Embind methods: no new export (the unit is data).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1786_discover_start --output-on-failure    # A–E
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A6 'ENC-1786)' | grep -c FAIL   # -> 0
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh registerDiscoverStartV1 startSteps   # PRESENT x2
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 1933715 at ENC-1786
+```
+Falsification, run once by hand: skipping the start step in `discoverStep` (`if (true || …)`) turns
+11 checks red, the acceptance among them; dropping the bound's "holds something" guard turns D red.
+
+**Working around it.** (1) declare `discover.onEnter@1` too, so the view asks for what it enters;
+(2) declare a follow policy, or an X domain that covers the range.
+
+**Ticket.** None for (1)–(5).
+
+**Verified at** the ENC-1786 branch (base `cd70337`), 2026-12-01 — every re-check above as shown.
+
+---
+
 ## DC-L-1785 — A keyed source is discovered along ONE key, in compact steps; a reply retires every request it overlaps 🟡
 
 **Claim.** ENC-1785 generalises discovered space and region requests from `x` to the key
@@ -2834,7 +2887,8 @@ turns F's bit-exact round trip red (4/5).
 prefer it; (3) answer each request with one call.
 
 **Ticket.** ENC-1786 (a manifest-declared starting range: still nothing is asked before data,
-DC-L-1718 (3)); ENC-1788 for (6); none for (1), (2), (4), (7). (5) follows ENC-1759.
+DC-L-1718 (3)) — landed, `discover.start@1`, DC-L-1786; ENC-1788 for (6); none for (1), (2), (4),
+(7). (5) follows ENC-1759.
 
 **Verified at** the ENC-1785 branch (base `cc9f8b2`), 2026-12-01 — every re-check above as shown.
 
