@@ -111,7 +111,8 @@ echo "[dc-wasm] configuring ($BUILD_DIR) …"
 emcmake cmake -B "$BUILD_DIR" -S "$ROOT" -G Ninja \
   -DTHIRD_PARTY_ROOT="$ROOT/third_party" \
   -DRAPIDJSON_INCLUDE_DIR="$RJ" \
-  -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$ROOT=." \
+  -DCMAKE_CXX_FLAGS="$OPT_LEVEL -ffile-prefix-map=$ROOT=." \
+  -DCMAKE_EXE_LINKER_FLAGS="$OPT_LEVEL" \
   -DDC_BUILD_TESTS=OFF
 
 echo "[dc-wasm] building dc_engine_host …"
