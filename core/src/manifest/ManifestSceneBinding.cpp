@@ -77,16 +77,61 @@ bool scalarLess(StreamKey::Dtype d, const StreamKey::Scalar& a, const StreamKey:
   return d == StreamKey::Dtype::Int64 ? a.i < b.i : a.f < b.f;
 }
 
-// The steps n with lo <= value(n) <= hi, as the half-open [n0, n1), clamped to
-// [-kStepLimit, kStepLimit + 1) (empty when n1 <= n0). value(n) is
+// The REQUESTABLE steps of `k`, half-open [v0, v1): within |n| <= kStepLimit, and
+// where value(n) is a real point on the key's line — for INT64, base + n * step
+// does not wrap (the decode wraps silently, DC-L-1783, which would make value(n)
+// non-monotone and a request's lo > hi); for FLOAT64, it is finite (an infinite
+// bound is not JSON and not a key). Step 0 is always valid (value = base).
+// Review finding, ENC-1785: an ns hourly grid wraps int64 near step 2.07e6.
+void validSteps(const StreamKey& k, std::int64_t& v0, std::int64_t& v1) {
+  const std::int64_t L = kStepLimit;
+  if (k.dtype == StreamKey::Dtype::Int64) {
+    using W = __int128;
+    const W base = k.compactBase.i, step = k.compactStep.i;  // step > 0 (validated)
+    const W hiRoom = W(std::numeric_limits<std::int64_t>::max()) - base;  // >= 0
+    const W loRoom = W(std::numeric_limits<std::int64_t>::min()) - base;  // <= 0
+    const W nMax = hiRoom / step;                    // floor (hiRoom >= 0)
+    const W nMin = -((-loRoom) / step);              // ceil  (loRoom <= 0)
+    v0 = static_cast<std::int64_t>(std::max<W>(nMin, -L));
+    v1 = static_cast<std::int64_t>(std::min<W>(nMax, L)) + 1;
+    return;
+  }
+  auto finite = [&](std::int64_t n) { return std::isfinite(stepValue(k, n).f); };
+  std::int64_t a = -L, b = 0;  // first finite step in [-L, 0]
+  if (!finite(a)) {
+    while (b - a > 1) {
+      const std::int64_t m = a + (b - a) / 2;
+      (finite(m) ? b : a) = m;
+    }
+    v0 = b;
+  } else {
+    v0 = a;
+  }
+  a = 0;
+  b = L;  // last finite step in [0, L]
+  if (!finite(b)) {
+    while (b - a > 1) {
+      const std::int64_t m = a + (b - a) / 2;
+      (finite(m) ? a : b) = m;
+    }
+    v1 = a + 1;
+  } else {
+    v1 = b + 1;
+  }
+}
+
+// The steps n with lo <= value(n) <= hi, as the half-open [n0, n1), within the
+// requestable steps (validSteps; empty when n1 <= n0). Over those, value(n) is
 // non-decreasing in n (an exact int64 product, or two rounded IEEE operations,
-// each monotone), so each edge is the first step on its side.
+// each monotone), so each edge is the first step on its side. value() is never
+// evaluated outside them.
 void rangeSteps(const StreamKey& k, const StreamKey::Scalar& lo, const StreamKey::Scalar& hi,
                 std::int64_t& n0, std::int64_t& n1) {
-  const std::int64_t L = kStepLimit;
-  auto clamp = [&](double a) {
-    if (!(a > static_cast<double>(-L - 2))) return -L - 2;  // also NaN
-    if (a > static_cast<double>(L + 2)) return L + 2;
+  std::int64_t V0, V1;
+  validSteps(k, V0, V1);
+  auto clampTo = [&](double a, std::int64_t lo_, std::int64_t hi_) {
+    if (!(a > static_cast<double>(lo_))) return lo_;  // also NaN
+    if (a > static_cast<double>(hi_)) return hi_;
     return static_cast<std::int64_t>(a);
   };
   double a, b;
@@ -101,16 +146,16 @@ void rangeSteps(const StreamKey& k, const StreamKey::Scalar& lo, const StreamKey
     b = std::floor((hi.f - k.compactBase.f) / k.compactStep.f);
   }
   const StreamKey::Dtype d = k.dtype;
-  // n0: the first n with value(n) >= lo.
-  std::int64_t n = clamp(a);
-  while (n > -L - 1 && !scalarLess(d, stepValue(k, n - 1), lo)) --n;
-  while (n <= L && scalarLess(d, stepValue(k, n), lo)) ++n;
-  n0 = std::max(n, -L);
-  // n1 - 1: the last n with value(n) <= hi.
-  std::int64_t m = clamp(b);
-  while (m < L + 1 && !scalarLess(d, hi, stepValue(k, m + 1))) ++m;
-  while (m >= -L && scalarLess(d, hi, stepValue(k, m))) --m;
-  n1 = std::min(m + 1, L + 1);
+  // n0: the first n in [V0, V1) with value(n) >= lo (V1 when none).
+  std::int64_t n = clampTo(a, V0, V1);
+  while (n > V0 && !scalarLess(d, stepValue(k, n - 1), lo)) --n;
+  while (n < V1 && scalarLess(d, stepValue(k, n), lo)) ++n;
+  n0 = n;
+  // n1 - 1: the last n in [V0, V1) with value(n) <= hi (V0 - 1 when none).
+  std::int64_t m = clampTo(b, V0 - 1, V1 - 1);
+  while (m < V1 - 1 && !scalarLess(d, hi, stepValue(k, m + 1))) ++m;
+  while (m >= V0 && scalarLess(d, hi, stepValue(k, m))) --m;
+  n1 = m + 1;
 }
 
 // Does decoded record `row` lie inside every range?
@@ -1254,8 +1299,7 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     if (!k || !k->compactOffered) continue;  // checkStreamBinding guarantees both
     Along a;
     a.sourceId = src->id;
-    a.n0 = -kStepLimit;
-    a.n1 = kStepLimit + 1;
+    validSteps(*k, a.n0, a.n1);  // a key not named: every requestable step
     a.discovers = true;
     for (const KeyRange& r : ranges) {
       if (r.name == k->name)
@@ -1543,9 +1587,13 @@ ManifestResult ManifestSceneBinding::discoverStep() {
       std::vector<XInterval> known = rows.extents;
       for (const XInterval& e : inFlight_[d.sourceId]) addExtent(known, e);
       double w0 = b0, w1 = b1;
-      if (key) {  // only steps a key column can hold are ever asked for
-        w0 = std::max(w0, static_cast<double>(-kStepLimit));
-        w1 = std::min(w1, static_cast<double>(kStepLimit + 1));
+      if (key) {
+        // Only steps a key column can hold, and whose values are real points
+        // on the key's line (no int64 wrap, no infinite float), are asked for.
+        std::int64_t v0, v1;
+        validSteps(*key, v0, v1);
+        w0 = std::max(w0, static_cast<double>(v0));
+        w1 = std::min(w1, static_cast<double>(v1));
         if (!(w1 > w0)) continue;
       }
       std::vector<XInterval> want{XInterval{w0, w1}};
