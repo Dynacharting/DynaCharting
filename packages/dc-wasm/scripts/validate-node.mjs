@@ -865,6 +865,34 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
     "discovered-and-empty: panning over it again, away and back, asks for nothing");
   C.dispose?.();
   C.delete?.();
+
+  // ENC-1786 — discover.start@1 (chart-fill SPEC D-s (iv)): a view loaded with
+  // NO live data asks for its declared starting range, on the shipped module.
+  console.log("\n[manifest] discover.start@1: a starting range asked before data (ENC-1786)");
+  const S = new Module.DcEngineHost();
+  assert(S.registerStreamSchema(JSON.stringify(keyedDepth)).ok, "keyed depth schema registers");
+  const startView = {
+    ...discView, id: "enc1786-start",
+    discover: [{ type: "discover.start@1", source: "d",
+      lo: (B0 + 100n * ST).toString(), hi: (B0 + 149n * ST + 1n).toString() }],
+  };
+  const sl = S.loadManifest(JSON.stringify(startView));
+  assert(sl.ok, `a keyed view with discover.start@1 loads${sl.ok ? "" : ` — ${sl.error}`}`);
+  const sq = JSON.parse(S.takeRegionRequests());
+  assert(sq.length === 1 && sq[0].x0 === 100 && sq[0].x1 === 150 && sq[0].ranges?.length === 1 &&
+    sq[0].ranges[0].key === "time" &&
+    sq[0].ranges[0].lo.int64Value === (B0 + 100n * ST).toString() &&
+    sq[0].ranges[0].hi.int64Value === (B0 + 149n * ST).toString(),
+    `with no live data, ONE request for exactly steps 100..149 of time (${JSON.stringify(sq)})`);
+  const sr = S.ingestRegionRanges(sq[0]?.stream ?? "", JSON.stringify(sq[0]?.ranges ?? []), new Uint8Array(0));
+  assert(sr.ok && JSON.parse(S.takeRegionRequests()).length === 0,
+    "answered empty, it is discovered-and-empty and nothing is asked again");
+  const bad = S.loadManifest(JSON.stringify({ ...startView, discover: [{ type: "discover.start@1",
+    source: "d", lo: (B0 + 200n * ST).toString(), hi: (B0 + 100n * ST).toString() }] }));
+  assert(!bad.ok && /discover\.start@1/.test(bad.error) && /lo is greater than hi/.test(bad.error),
+    `lo > hi is refused by name (${bad.error})`);
+  S.dispose?.();
+  S.delete?.();
   fr = B.ingestFrame(keyedFrame([[1, 100.5, 0, 11, 60], [2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 40, 50]]));
   assert(fr.ok, "B: the winners, in order, in one frame");
   const vA = manifestView(A);
