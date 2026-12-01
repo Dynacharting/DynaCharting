@@ -125,6 +125,8 @@ std::string ManifestModel::bindColumnToScale(ScaleEntry& e, const Source& src,
              "one time basis";
     }
     e.ordinalStream = src.stream;
+    if (e.scale && e.scale->type() == ScaleType::Time)
+      static_cast<TimeScale*>(e.scale.get())->setOrdinal(true);
   } else if (e.acceptsStreamX && d == DType::Timestamp) {
     if (!e.ordinalStream.empty()) {
       return "binds timestamp column '" + field + "', but the scale already maps stream '" +

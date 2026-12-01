@@ -262,7 +262,8 @@ ManifestResult ManifestSceneBinding::setSurfaceSize(int widthPx, int heightPx) {
       std::all_of(guideItems_.begin(), guideItems_.end(),
                   [&](Id id) { return scene_.getDrawItem(id) != nullptr; });
   const bool fontArrived = guidesWantFont_ && atlas_ && atlas_->fontLoaded();
-  if (sameSize && healthy && fitsHealthy && guidesHealthy && !fontArrived) return {};
+  if (sameSize && healthy && fitsHealthy && guidesHealthy && !fontArrived && !guidesStale_)
+    return {};
   // Refused BEFORE the size is recorded, so the next call retries the change.
   if (auto f = refuseInFrame("setSurfaceSize"); !f.ok()) return f;
   surfaceW_ = widthPx;
@@ -1380,14 +1381,24 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
     else
       ++it;
   }
+  const std::string name = s.name;
   schemas_.emplace(s.bufferId, std::move(s));
   ManifestResult r = discoverStep();  // ENC-1718: the stream can now be asked for regions
   if (!r.ok()) return r;
   // ENC-1748: a time axis over this stream's bars is labelled through its time
-  // basis, which just arrived or changed. Guides are scene edits, so not from
-  // inside a caller's frame (the next ingest / render-driven refresh redraws).
-  if (manifest_ && !cp_.inFrame()) return refreshGuides();
-  return {};
+  // basis, which just arrived or changed. Only a scale mapping this stream's x
+  // needs it. Guides are scene edits, so not from inside a caller's frame: then
+  // the next setSurfaceSize (every render) or ingest redraws them.
+  bool mapped = false;
+  if (manifest_)
+    for (const auto& sc : manifest_->model().scales)
+      if (sc.ordinalStream == name) mapped = true;
+  if (!mapped) return {};
+  if (cp_.inFrame()) {
+    guidesStale_ = true;
+    return {};
+  }
+  return refreshGuides();
 }
 
 const StreamSchema* ManifestSceneBinding::streamSchema(std::uint32_t bufferId) const {
@@ -2122,6 +2133,7 @@ std::string styleCmd(Id di, const Rgba& c, const double* lineWidth) {
 // draw one is a warning (guideWarnings()), never an error that would fail the
 // ingest or load that triggered the redraw.
 ManifestResult ManifestSceneBinding::refreshGuides() {
+  guidesStale_ = false;
   unwireGuides();
   guideWarnings_.clear();
   guidesWantFont_ = false;

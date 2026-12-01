@@ -518,6 +518,9 @@ class ManifestSceneBinding {
   GlyphAtlas* atlas_{nullptr};
   bool guidePaneCreated_{false};
   bool guidesWantFont_{false};  // the last redraw had text it could not draw
+  // ENC-1748: a time basis changed while a frame was open; the next
+  // setSurfaceSize redraws the guides.
+  bool guidesStale_{false};
   std::vector<Id> guideItems_;
   std::vector<Id> guideGeometries_;
   std::vector<Id> guideBuffers_;
