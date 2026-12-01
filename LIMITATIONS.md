@@ -2788,7 +2788,12 @@ What it does **not** do, each measured by `dc_enc1795_play_frames` (A–D) and v
    directly (the same transform whenever the reference is the domain). Test D compares a played
    frame with a no-play control holding only that frame: every shown x and the axis geometry
    equal; red without the fix. In Chrome the two canvases differ by at most 8/255 on a 51x22 px AA
-   sliver. A pan past `kFitMaxRatio` re-anchors the same way and is fixed by the same change.
+   sliver. A pan past `kFitMaxRatio` re-anchors the same way and is fixed by the same change, and
+   so is a follow view whose X scale is a `domainFrom` auto-domain: its domain grows past the
+   reference with no re-anchor at all, and its axis was off by up to 0.12 clip (review, mapping
+   ticks back through the window: old 0, 19.51, 39.02… vs new 0, 20, 40…). So existing axes of
+   that kind move, to the right place; literal-domain and no-follow axes keep their geometry, up
+   to 1–3 f32 ulp (the transform is now computed in double, not read back from f32).
 10. **The proof page draws a line, not points**: `points@1`'s Dawn backend never re-uploads a
    changed vertex buffer, so a played `mark.point` shows its first frame forever — ENC-1830
    (not this ticket's; DC-L-1830 below).
