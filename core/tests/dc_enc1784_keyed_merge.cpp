@@ -23,6 +23,9 @@
 //      among the forms the schema declares; off-grid values and |n| > 2^24 are
 //      refused whole; -0.0 and +0.0 are one key.
 //   E. Binding rules, each refused by name with nothing changed.
+//   F. The independent review's two findings, as regressions: a call carrying
+//      both layouts whose [x][fields] rewrite re-loads the manifest, and a
+//      redeclare of keys after the stream's schema was displaced.
 #include "dc/commands/CommandProcessor.hpp"
 #include "dc/ingest/IngestProcessor.hpp"
 #include "dc/manifest/KeyedRecords.hpp"
@@ -576,6 +579,74 @@ void testBinding() {
   }
 }
 
+
+// ---- F: review findings (ENC-1784) -------------------------------------------------
+// F1. One ingestFrame call carrying BOTH layouts, where the [x][fields] source's
+//     latestPerBucket rewrite re-loads the manifest before the keyed merge runs:
+//     the keyed sources are re-resolved by id (ASan caught a use-after-free here).
+// F2. Displacing a stream's schema (another schema on its buffer id) and then
+//     re-registering it with other keys is refused while keyed rows are held.
+const char* kBars = R"JSON({"name":"bars","fields":[{"name":"o","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],"bufferId":9})JSON";
+const char* kMixed = R"({"version":"dc-manifest/1","id":"mixed",
+"data":{"sources":[{"id":"b","type":"stream","stream":"bars","fields":["o"],"consume":"latestPerBucket"},
+ {"id":"d","type":"stream","stream":"s1","keys":["t"],"fields":["v"],"consume":"latestPerBucket",
+  "keyForm":{"t":"compact"}}]},
+"scales":[{"id":"sx","type":"linear","domainFrom":{"data":"d","field":"t"},"range":"width"},
+  {"id":"sy","type":"linear","range":"height"}],
+"marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
+  "encoding":{"x":{"scale":"sx","field":"t"},"y":{"scale":"sy","field":"v"}}},
+  {"id":"m2","type":"line","from":"b","pipeline":"line2d@1",
+  "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"o"}}}],
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":20}]})";
+
+void testReviewFindings() {
+  std::printf("F. review findings: mixed-layout call; displaced-schema redeclare\n");
+  {
+    Host h;
+    check(h.mb.registerStreamSchema(schema1(false)).ok() &&
+              h.mb.registerStreamSchema(kBars).ok() && h.mb.load(kMixed).ok(),
+          "F1: a manifest with an [x][fields] and a keyed source loads");
+    auto call = [&](float x, float o, std::int64_t t, float v, std::int64_t wm) {
+      W b;
+      b.f32(x);
+      b.f32(o);
+      auto all = frame(9, b.b);
+      const auto k = frame(7, recs1({{t, v, wm}}));
+      all.insert(all.end(), k.begin(), k.end());
+      return h.mb.ingestFrame(all.data(), all.size());
+    };
+    auto f = call(1.f, 1.f, 1010, 1.f, 1);
+    check(f.result.ok() && f.ingestedRecords == 2, "F1: both layouts in one call");
+    f = call(1.f, 2.f, 1020, 2.f, 1);  // the bar rewrite re-loads the manifest first
+    check(f.result.ok() && f.ingestedRecords == 2 && h.mb.rowCount("b") == 1 &&
+              state1(h) == "1:1 2:2",
+          "F1: a bar rewrite (manifest re-load) then a keyed insert, one call: " + state1(h));
+    f = call(1.f, 3.f, 1010, 5.f, 9);
+    check(f.result.ok() && state1(h) == "1:5 2:2" &&
+              column(h, "b", "o") == std::vector<float>{3.f},
+          "F1: ... and a keyed rewrite after a bar rewrite: " + state1(h));
+    const std::string fb = sameAsFullBuild(h);
+    check(fb.empty(), "F1: store equals one full build " + fb);
+  }
+  {
+    Host h;
+    check(setup1(h, "compact", kFixed, false), "F2: load");
+    live1(h, {{1010, 1.f, 1}});
+    std::string s2 = schema1(false);
+    s2.replace(s2.find("\"1000\""), 6, "\"2000\"");
+    s2.replace(s2.find("\"bufferId\":7"), 12, "\"bufferId\":8");
+    // Displace s1 from buffer id 7 with an unrelated [x][fields] schema.
+    auto d = h.mb.registerStreamSchema(R"({"name":"other","fields":[{"name":"q","dtype":
+      "STREAM_FIELD_DTYPE_FLOAT32"}],"bufferId":7})");
+    check(d.ok() && !h.mb.streamSchemaByName("s1"), "F2: another schema displaces s1");
+    auto r = h.mb.registerStreamSchema(s2);
+    check(!r.ok() && has(r.message, "redeclares its keys") && h.mb.rowCount("d") == 1,
+          "F2: s1 re-registered with other keys is still refused [" + r.message + "]");
+    check(h.mb.registerStreamSchema(schema1(false)).ok(),
+          "F2: s1 with the keys its rows were merged under registers again");
+  }
+}
+
 // ---- the pure plan, directly --------------------------------------------------
 void testPlan() {
   std::printf("P. planKeyedMerge\n");
@@ -602,6 +673,7 @@ int main() {
   testOrderIndependence();
   testColumns();
   testBinding();
+  testReviewFindings();
   std::printf("%s (%d failure%s)\n", g_fail ? "FAIL" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }

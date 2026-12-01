@@ -1754,10 +1754,13 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   // ENC-1784 — the keyed sources, merged per key (the higher watermark wins).
   // Committed after the [x][fields] sources (LIMITATIONS.md DC-L-1784): by now
   // every record has been validated, so only a structural rebuild failure can
-  // refuse it, and that rolls back the keyed sources alone.
+  // refuse it, and that rolls back the keyed sources alone. Then the result
+  // still accounts for what WAS committed (the [x][fields] records, the drop
+  // counters, the discover step) and carries the keyed failure.
   bool keyedIn = false;
+  std::size_t keyedRecords = 0;
   for (const auto& in : keyedIns) {
-    records += in.keys.size();
+    keyedRecords += in.keys.size();
     if (!in.keys.empty()) keyedIn = true;
   }
   if (keyedIn) {
@@ -1766,7 +1769,9 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     if (!r.ok()) {
       r.message = "ingestFrame: " + r.message;
       out.result = r;
-      return out;
+      keyedIn = false;
+    } else {
+      records += keyedRecords;
     }
   }
   out.ingestedBytes = static_cast<std::size_t>(boundBytes);
@@ -1779,7 +1784,7 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   // ENC-1718: a follow may have moved the view; a bound evicts behind it. The
   // records are in either way, so a discover failure is reported, not undone.
   if (!staged.empty() || keyedIn) {
-    if (ManifestResult r = discoverStep(); !r.ok()) {
+    if (ManifestResult r = discoverStep(); !r.ok() && out.result.ok()) {
       r.message = "ingestFrame: " + r.message;
       out.result = r;
     }
