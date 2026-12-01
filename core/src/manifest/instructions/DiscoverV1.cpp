@@ -26,6 +26,17 @@ ManifestResult finalizeDiscover(ManifestModel& m) {
   }
   m.viewXScale = xs;
   for (const auto& d : m.discover) {
+    // A bound evicts space the view may come back to; without rediscovery it
+    // could never be had again (and the ENC-1698 clamp would then hold the
+    // view to what is left). Evicted space must be rediscoverable.
+    if (d.bounded && !d.rediscover) {
+      return {ManifestStatus::MissingSection,
+              "discover: " + d.boundPath + " evicts space of source '" + d.sourceId +
+                  "', which could then never be had again: add "
+                  "{\"type\":\"discover.onEnter@1\",\"source\":\"" + d.sourceId +
+                  "\"} so evicted space is rediscovered",
+              d.sourceId, "discover"};
+    }
     bool drawn = false;
     for (const auto& md : m.marks) {
       if (md.from != d.sourceId) continue;

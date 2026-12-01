@@ -640,6 +640,7 @@ ManifestResult ManifestSceneBinding::appendRows(std::vector<StagedRows>& staged)
   }
   // ENC-1717: the rows are in; extend each stream source's discovered space.
   for (const auto& n : live) noteLiveAppend(rows_[n.s->sourceId], n.xs.data(), n.xs.size());
+  noteLiveEdge();  // ENC-1718
   return {};
 }
 
@@ -723,6 +724,7 @@ ManifestResult ManifestSceneBinding::mergeAppend(std::vector<StagedRows>& staged
   }
   if (ManifestResult r = replaceRows(repl, /*liveAppend=*/true); !r.ok()) return r;
   for (const auto& [sid, xs] : notes) noteLiveAppend(rows_[sid], xs.data(), xs.size());
+  noteLiveEdge();  // ENC-1718
   return {};
 }
 
@@ -794,6 +796,26 @@ void ManifestSceneBinding::noteLiveAppend(Rows& rows, const float* xs, std::size
   addExtent(rows.extents, XInterval{start, end});
   rows.liveEnd = rows.hasLiveEnd ? std::max(rows.liveEnd, end) : end;
   rows.hasLiveEnd = true;
+}
+
+// ENC-1718 — hand the newest live bar of every discovered source to the view,
+// so a follow pin under an open canvas is the live edge (ViewInputState).
+void ManifestSceneBinding::noteLiveEdge() {
+  if (!manifest_) return;
+  bool has = false;
+  double edge = 0.0;
+  for (const auto& d : manifest_->model().discover) {
+    auto it = rows_.find(d.sourceId);
+    if (it == rows_.end() || !it->second.hasLiveEnd) continue;
+    const double e = it->second.liveEnd - 1.0;  // liveEnd is exclusive, one bar on
+    edge = has ? std::max(edge, e) : e;
+    has = true;
+  }
+  if (!has) return;
+  ViewInputState in = manifest_->viewInput();
+  in.hasLiveEdge = true;
+  in.liveEdge = edge;
+  manifest_->setViewInput(in);
 }
 
 std::vector<ManifestSceneBinding::XInterval> ManifestSceneBinding::discoveredExtents(

@@ -18,9 +18,11 @@ void registerDiscoverOnEnterV1(InstructionRegistry& r) {
       "ordinals the source has not discovered, the engine queues one region "
       "request {source, stream, x0, x1} per uncovered interval, in whole bars, "
       "for the host to take (takeRegionRequests) and answer (ingestRegion). A "
-      "request in flight is not repeated. Space that is answered with no records "
-      "is discovered-and-empty. Without this unit a pan only moves over the rows "
-      "held.";
+      "request in flight is not repeated; a reply retires every request it "
+      "overlaps, so what it did not cover is asked for again. Space answered with "
+      "no records is discovered-and-empty. Nothing is asked before the source has "
+      "discovered anything. Under a follow policy the view pins to the newest "
+      "live bar seen. Without this unit a pan only moves over the rows held.";
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-discover-onenter",
 "data":{"sources":[{"id":"bars","type":"stream","stream":"bars",
   "fields":["o","h","l","c"],"consume":"latestPerBucket"}]},
