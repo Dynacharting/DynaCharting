@@ -10,7 +10,7 @@
 //
 // Served by the showcase dev server at /manifest-play.html. `?region=0` skips
 // the region reply; `?play=1` starts playing; `?mark=point` draws dots
-// (ENC-1830); `?play=0&rewrite=1` rewrites the one frame held, with no play. State for a driver:
+// (ENC-1830); `?play=0&rewrite=<ms>` rewrites the one frame held, with no play. State for a driver:
 // window.__manifestPlay; the host is window.__engine.
 import { EngineHost, type ManifestOutcome } from '@repo/dc-wasm';
 import type { DcEngineHostInstance } from '@repo/dc-wasm';
@@ -156,15 +156,17 @@ note(host.loadManifest(JSON.stringify(manifest)));
 note(host.ingestFrame(liveFrame(records(control ? LIVE_TO - 1 : LIVE_FROM, LIVE_TO, 1))));
 host.markDirty();
 
-// `?play=0&rewrite=1` (ENC-1830): with no play, rewrite the one frame held in
-// place — the same keys, a higher watermark, new sizes — 1.5 s after load. The
-// per-key merge (higher watermark wins) replaces every row; nothing is appended.
-if (control && params.get('rewrite') === '1') {
+// `?play=0&rewrite=<ms>` (ENC-1830): with no play, rewrite the one frame held
+// in place — the same keys, a higher watermark, new sizes — <ms> after load.
+// The per-key merge (higher watermark wins) replaces every row; nothing is
+// appended. (A delay, not a clock in the engine: this page is the host.)
+const rewriteMs = Number(params.get('rewrite') ?? 0);
+if (control && rewriteMs > 0) {
   setTimeout(() => {
     note(host.ingestFrame(liveFrame(records(LIVE_TO - 1, LIVE_TO, 2, 40))));
     state.regionIn = true;
     host.markDirty();
-  }, 1500);
+  }, rewriteMs);
 }
 
 if (params.get('region') !== '0' && !control) {
