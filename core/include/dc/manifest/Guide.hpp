@@ -113,6 +113,9 @@ struct GuideEntry {
   std::string id;           // the node's id ("" when it has none)
   std::string instruction;  // e.g. "axis.y@1"
   std::string where;        // message label
+  // ENC-1796 — the guide draws text (labels, a title), so it needs a font: a
+  // manifest holding one and declaring no `font` is warned at load.
+  bool drawsText{false};
   std::function<void(const GuideContext& ctx, GuideOutput& out)> generate;
 };
 

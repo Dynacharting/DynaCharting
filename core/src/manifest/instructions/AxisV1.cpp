@@ -559,6 +559,7 @@ void registerAxisUnit(InstructionRegistry& r, GuideDir dir) {
     if (idIt != v.MemberEnd()) g.id = idIt->value.GetString();
     g.instruction = node.def.key();
     g.where = node.where;
+    g.drawsText = true;  // tick labels always; a title when given
     g.generate = [s](const GuideContext& ctx, GuideOutput& out) { generateAxis(s, ctx, out); };
     m.guides.push_back(std::move(g));
     return {};
