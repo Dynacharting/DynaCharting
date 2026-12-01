@@ -2506,10 +2506,15 @@ a target: this is heavy software and its current size is acceptable. Three thing
 3. **It covers the `.wasm` only.** `dc_engine_host.js` (~275 KB) and the transfer
    (compressed) size are not budgeted.
 
+> **Restamped by ENC-1756 (2026-12-01):** the module is now linked at `-O3` and is
+> **1,754,495 B** (2.5% of the budget; it was 6,932,613 B at -O0 just before). The figures below
+> are the ENC-1725 stamp; the re-check now prints the new size. `dc_engine_host.js` is 119,381 B.
+
 **Re-check.**
 ```bash
 bash scripts/check-wasm-size.sh
 #  -> ok   wasm size 5483691 B (5.48 MB) of budget 70000000 B (70.00 MB) — 7.8% used, headroom 64516309 B (64.52 MB)
+#     (since ENC-1756: ok   wasm size 1754495 B (1.75 MB) … 2.5% used …)
 bash scripts/check-wasm-size.sh --budget 5483690; echo $?
 #  -> FAIL … EXCEEDS budget 5483690 B … by 1 B … / 1   (the negative control; wasm-size.test.ts runs it too)
 ```
@@ -2575,6 +2580,21 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 
 ## DC-L-1112 — The browser wasm contains 66 of the core's 178 translation units, and 16 whole subsystems are not in it at all 🔴
 
+> **Restamped by ENC-1756 (2026-12-01): the module is linked at `-O3`, and the census
+> mechanism below changed with it.** At `-O3` a `--profiling-funcs` (or `--emit-symbol-map`)
+> relink no longer equals the shipped module: every section keeps its size but CODE, TYPE,
+> IMPORT, EXPORT, FUNCTION and ELEM change bytes, so the probe could never pass its own gate.
+> `wasm-census.sh` now relinks with only `-Wl,--Map` and `-Wl,--why-extract`, requires the
+> probe to equal the artifact **byte for byte, with no strip**, and reads demangled function
+> names from the link map's CODE section. So PRESENT now means *emitted by wasm-ld* (after
+> `--gc-sections`, before wasm-opt). wasm-opt may then inline a small function into its callers,
+> so its code is there without a function index of its own. ABSENT is unchanged: wasm-opt adds
+> no code. At `bcbef0b` (ENC-1756 merged with ENC-1796): `ok probe module == committed artifact,
+> byte for byte (sha256 6c3c4d457cd74f11…)`, **84 of 196** extracted, the same 16 zero-code
+> subsystems, EncodePass/LinearScale PRESENT, serializeScene/Recipe ABSENT. The gate was seen
+> to fail: with the -O0 artifact put back in place it exits **2**. The `--profiling-funcs`
+> wording further down is the ENC-1112 mechanism, kept as history.
+>
 > **Restamped by ENC-1718 (2026-11-30):** `takeRegionRequests` and `ingestRegion` bring the
 > surface to **40 methods**, and the census to **83 of 195** members extracted
 > (`wasm-census.sh takeRegionRequests ingestRegion discoverStep` gives PRESENT x3; the three
@@ -3180,6 +3200,16 @@ added `name` section and comparing sha256, and then reads the symbol table. **DC
 full mechanism and the census. A `strings` count that disagrees with it is `strings` being wrong.
 
 **Found at** `d66e500`, 2026-10-03 (ENC-1112).
+
+**Restamped by ENC-1756 (2026-12-01).** The module is now linked at `-O3`. Three things above
+changed, and the conclusion did not. (1) The section list is now `TYPE IMPORT FUNCTION TABLE
+MEMORY GLOBAL EXPORT ELEM DATACOUNT CODE DATA`: the optimised link also drops
+`target_features`. (2) Import names are minified, so the `encode` row's 25 `wgpu*` import
+literals are gone. `strings … | grep -ci encode` now finds 6 (at `bcbef0b`), all error- or
+doc-message text, and
+`wgpuCommandEncoder` finds 0, so the **false positive no longer exists** while every false
+negative in the table still does. `dc_engine_host.sections.test.ts` pins both. (3) The census
+no longer uses `--profiling-funcs`; see DC-L-1112's ENC-1756 restamp.
 
 ---
 

@@ -35,8 +35,9 @@ EMSDK_VERSION="6.0.9"
 
 # --- optimisation level (ENC-1756, LIMITATIONS.md DC-L-1756) -----------------
 # Until ENC-1756 this script passed no -O flag and no CMAKE_BUILD_TYPE, so the
-# committed module was compiled AND linked at -O0: 6.91 MB, with loadManifest
-# ~17x and ingestColumns ~25x slower than an optimised build (ENC-1724).
+# committed module was compiled AND linked at -O0: 6.93 MB (1.75 MB at -O3),
+# with loadManifest and ingestColumns an order of magnitude slower (ENC-1724
+# measured it; DC-L-1756 has the before/after).
 # -O3 was chosen by measurement over -O2 and -Os (DC-L-1756 has the table):
 # -O2 and -O3 run at the same speed and -O3 is 53 KB smaller; -Os is 10% smaller
 # again but loads ~70% slower.
