@@ -165,14 +165,30 @@ ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out);
 //     clock (treaty StreamKey.event_time: ORDERED INT64 nanoseconds of event
 //     time). With the compact form in effect the column holds the exact step
 //     count n, so t_ms = (base + n * step) / 1e6 (baseMs = base / 1e6, periodMs
-//     = step / 1e6); with the full form it holds the nanoseconds themselves
-//     (baseMs = 0, periodMs = 1e-6). `compact` says which form is in effect
-//     (the source's keyForm preference, else the form the records carry).
+//     = step / 1e6); with the full form it holds the value RELATIVE TO A BASE,
+//     in units of the key's grid (ENC-1838, keyColumnUnit / keyHeldFromBase
+//     below): t_ms = (fullBaseNs + v * unit) / 1e6 (baseMs = fullBaseNs / 1e6,
+//     periodMs = unit / 1e6). `compact` says which form is in effect (the
+//     source's keyForm preference, else the form the records carry);
+//     `fullBaseNs` is the base the full-form column is held from (the binding
+//     takes it from the data; 0 before any is seen).
 // False when the column has no clock (no timeBasis; a keyed stream's x lane; a
 // key the schema does not declare or that is not its event-time key); `why`
 // then says which, as a clause ("the stream's schema has no timeBasis …").
 bool streamColumnClock(const StreamSchema& s, const std::string& key, bool compact,
-                       double& baseMs, double& periodMs, std::string* why = nullptr);
+                       double& baseMs, double& periodMs, std::string* why = nullptr,
+                       std::int64_t fullBaseNs = 0);
+
+// ENC-1838 — how a key's FULL value sits in an f32 source column. A key whose
+// column has a clock (keyHeldFromBase: the event-time key, INT64 nanoseconds)
+// is held relative to a base, as (value - base) / keyColumnUnit(key): exact
+// whole units for any value within 2^24 grid steps of the base, wherever on the
+// int64 line the base is. The unit is the key's declared grid, else 1 (one of
+// the key's own units). Every other key's full value is narrowed as it is
+// (LIMITATIONS.md DC-L-1784 (1)). Neither applies to a column holding the
+// compact step count.
+bool keyHeldFromBase(const StreamKey& k);
+std::int64_t keyColumnUnit(const StreamKey& k);
 
 // ENC-1785 — one range of a region over a KEYED stream's key space (treaty
 // dataplane.v1 KeyRange, ENC-1759; chart-fill SPEC D-l, D-s (i)). INCLUSIVE

@@ -311,7 +311,7 @@ bool compactInEffect(const StreamSchema& s, const std::string& key, int pref) {
 }
 
 bool entryClock(const StreamSchema& s, const ManifestModel::ScaleEntry& e, double& baseMs,
-                double& periodMs, std::string* why = nullptr) {
+                double& periodMs, std::string* why = nullptr, std::int64_t fullBase = 0) {
   bool compact = false;
   if (!e.ordinalKey.empty()) {
     // Every bound column's preference resolves to one form (checkStreamBinding).
@@ -328,10 +328,20 @@ bool entryClock(const StreamSchema& s, const ManifestModel::ScaleEntry& e, doubl
       }
     }
   }
-  return streamColumnClock(s, e.ordinalKey, compact, baseMs, periodMs, why);
+  return streamColumnClock(s, e.ordinalKey, compact, baseMs, periodMs, why, fullBase);
 }
 
 }  // namespace
+
+std::string ManifestSceneBinding::keyBaseKey(const std::string& stream, const std::string& key) {
+  return stream + '\0' + key;
+}
+
+std::int64_t ManifestSceneBinding::keyBase(const std::string& stream,
+                                           const std::string& key) const {
+  auto it = keyBases_.find(keyBaseKey(stream, key));
+  return it == keyBases_.end() ? 0 : it->second;
+}
 
 ManifestSceneBinding::ManifestSceneBinding(CommandProcessor& cp, Scene& scene,
                                            CpuBufferStore& store, Id idBase)
@@ -663,6 +673,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
   keyed_.clear();        // ENC-1784
+  keyBases_.clear();     // ENC-1838
   playFollowing_ = true;  // ENC-1795: a new view follows its newest frame
   playFrame_ = 0;
   hasXWindow_ = false;
@@ -2134,6 +2145,24 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
                       "the source over");
     }
   }
+  // ENC-1838: with no rows of this stream held anywhere, its key bases mean
+  // nothing yet: the next data chooses them afresh (under this schema's grid).
+  {
+    bool held = false;
+    if (manifest_) {
+      for (const auto& src : manifest_->model().sources) {
+        if (src.stream != s.name || !src.keyed()) continue;
+        auto ks = keyed_.find(src.id);
+        held = held || (ks != keyed_.end() && !ks->second.keys.empty());
+      }
+    }
+    if (!held) {
+      const std::string prefix = keyBaseKey(s.name, "");
+      for (auto it = keyBases_.begin(); it != keyBases_.end();)
+        it = it->first.compare(0, prefix.size(), prefix) == 0 ? keyBases_.erase(it)
+                                                              : std::next(it);
+    }
+  }
   // ENC-1786 (review finding): requests in flight and a starting range already
   // asked are held in the discover key's STEPS. If the new schema moves those
   // steps (another dtype, base or step), they name other values now: drop that
@@ -2507,6 +2536,7 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
     bool key;
     std::size_t index;  // into schema.keys / schema.fields
     bool compact;
+    std::int64_t base{0};  // ENC-1838: a full-form key held from a base
   };
   std::vector<Plan> plan;
   plan.reserve(src.columns.size());
@@ -2518,7 +2548,27 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
       auto pref = src.keyForm.find(col.name);
       if (pref != src.keyForm.end())
         compact = pref->second == ManifestModel::Source::KeyForm::Compact;
-      plan.push_back(Plan{true, static_cast<std::size_t>(ki), compact});
+      Plan p{true, static_cast<std::size_t>(ki), compact};
+      // ENC-1838: the stream's base for this key, or — the first time the key
+      // arrives — this call's first record, committed with the call.
+      if (!compact && keyHeldFromBase(key) && kc.count > 0) {
+        const std::string bk = keyBaseKey(schema.name, key.name);
+        // (Several frames of one call gather into one KeyedIn, every source of
+        // the stream over the same frames in the same order, so each chooses
+        // the same first record.)
+        auto it = keyBases_.find(bk);
+        auto mine = std::find_if(in.newBases.begin(), in.newBases.end(),
+                                 [&](const auto& nb) { return nb.first == bk; });
+        if (it != keyBases_.end()) {
+          p.base = it->second;
+        } else if (mine != in.newBases.end()) {
+          p.base = mine->second;
+        } else {
+          p.base = kc.keys[p.index].i64[0];
+          in.newBases.emplace_back(bk, p.base);
+        }
+      }
+      plan.push_back(p);
       continue;
     }
     auto f = std::find(schema.fields.begin(), schema.fields.end(), col.name);
@@ -2536,7 +2586,7 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
       float v;
       if (plan[c].key) {
         ManifestResult res = keyColumnValue(schema.keys[plan[c].index], kc.keys[plan[c].index],
-                                            r, plan[c].compact, v);
+                                            r, plan[c].compact, v, plan[c].base);
         if (!res.ok()) {
           res.message = "record " + std::to_string(r) + ": " + res.message;
           return res;
@@ -2612,6 +2662,11 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
     pend.push_back(std::move(p));
   }
   if (pend.empty()) return {};
+  // ENC-1838: the rows about to be committed are held from these bases, and
+  // the rebuild below (guides, viewport time) reads the clock that carries
+  // them, so they are in place first.
+  for (const auto& in : ins)
+    for (const auto& nb : in.newBases) keyBases_.emplace(nb);
 
   // The merged state of each source: held rows (a rewrite takes the winner's
   // tuple-equal record), new keys interleaved by tuple.
@@ -3428,7 +3483,7 @@ bool ManifestSceneBinding::scaleClock(const std::string& scaleId, double& baseMs
   const ManifestModel::ScaleEntry* e = manifest_->model().scaleEntry(scaleId);
   const StreamSchema* s =
       e && !e->ordinalStream.empty() ? streamSchemaByName(e->ordinalStream) : nullptr;
-  return s && entryClock(*s, *e, baseMs, periodMs);
+  return s && entryClock(*s, *e, baseMs, periodMs, nullptr, keyBase(s->name, e->ordinalKey));
 }
 
 std::string ManifestSceneBinding::viewportJson() const {
@@ -3449,7 +3504,7 @@ std::string ManifestSceneBinding::viewportJson() const {
                                 : nullptr;
   // ENC-1805: or a keyed key column, through the key's declared encoding.
   double b = 0.0, p = 0.0;
-  if (sch && entryClock(*sch, *xs, b, p)) {
+  if (sch && entryClock(*sch, *xs, b, p, nullptr, keyBase(sch->name, xs->ordinalKey))) {
     auto ms = [](double t) {  // epoch-ms needs 13+ digits; num()'s %.9g has 9
       char buf[40];
       std::snprintf(buf, sizeof buf, "%.17g", t);
@@ -3707,6 +3762,7 @@ void ManifestSceneBinding::clear() {
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
   keyed_.clear();        // ENC-1784
+  keyBases_.clear();     // ENC-1838
   playFollowing_ = true;  // ENC-1795: a new view follows its newest frame
   playFrame_ = 0;
   queue_.clear();        // ENC-1718
