@@ -11,8 +11,8 @@
 // browser runs — GlyphAtlas (the shipped glyphPx 48, default spread), layoutText
 // (with its SDF margin), bilinear sampling of the R8 atlas at texel centres, and
 // dc::sdfCoverage, the rule DawnTextSdfBackend's WGSL is built from
-// (DC_TEXTSDF_COVERAGE_WGSL), with dpdx/dpdy taken as the GPU does over 2x2
-// pixel quads. Each glyph is then compared with stb_truetype rasterising the
+// (DC_TEXTSDF_COVERAGE_WGSL), its width from the screen-space derivative of the
+// atlas UV as the shader takes it. Each glyph is then compared with stb_truetype rasterising the
 // same glyph at the same size and the same subpixel pen position: exact area
 // coverage, the ground truth for "anti-aliased and intact".
 //
@@ -49,7 +49,7 @@ void check(bool ok, const std::string& what) {
   if (!ok) ++g_fail;
 }
 
-using Coverage = std::function<float(float val, float grad)>;
+using Coverage = std::function<float(float val, float texelsPerPx)>;
 
 struct Raster {
   int w{0}, h{0};
@@ -75,9 +75,9 @@ float sampleAtlas(const dc::GlyphAtlas& a, float u, float v) {
 }
 
 // One glyph quad (glyph8, y-up pixel space on an H-tall canvas) rendered into
-// `out`, composited as alpha-over. The field is evaluated at every pixel centre
-// (helper invocations extrapolate the UV past the quad), the derivative is the
-// fine 2x2-quad difference, and coverage is written inside the quad only.
+// `out`, composited as alpha-over, at every pixel centre inside the quad. The
+// UV is affine over the quad, so dpdx/dpdy of `uv * atlasSize` are exact
+// constants: the shader's texelsPerPx, computed the same way.
 void drawGlyph(const dc::GlyphAtlas& a, const float* g, const Coverage& cov, Raster& out) {
   const float x0 = g[0], y0 = g[1], x1 = g[2], y1 = g[3];
   const float u0 = g[4], v0 = g[5], u1 = g[6], v1 = g[7];
@@ -86,6 +86,9 @@ void drawGlyph(const dc::GlyphAtlas& a, const float* g, const Coverage& cov, Ras
     const float s = (px - x0) / (x1 - x0), t = (py - y0) / (y1 - y0);
     return sampleAtlas(a, u0 + (u1 - u0) * s, v0 + (v1 - v0) * t);
   };
+  const float n = static_cast<float>(a.atlasSize());
+  const float tdx = (u1 - u0) * n / (x1 - x0), tdy = (v1 - v0) * n / (y1 - y0);
+  const float texelsPerPx = std::sqrt(0.5f * (tdx * tdx + tdy * tdy));
   const int c0 = std::max(0, static_cast<int>(std::floor(x0)) - 2);
   const int c1 = std::min(out.w - 1, static_cast<int>(std::ceil(x1)) + 2);
   const int r0 = std::max(0, static_cast<int>(std::floor(out.h - y1)) - 2);
@@ -94,11 +97,7 @@ void drawGlyph(const dc::GlyphAtlas& a, const float* g, const Coverage& cov, Ras
     for (int col = c0; col <= c1; ++col) {
       const float px = col + 0.5f, py = out.h - row - 0.5f;
       if (px < x0 || px > x1 || py < y0 || py > y1) continue;
-      const float val = field(col, row);
-      const int qc = col & ~1, qr = row & ~1;
-      const float dx = field(qc + 1, row) - field(qc, row);
-      const float dy = field(col, qr + 1) - field(col, qr);
-      const float c = cov(val, std::sqrt(dx * dx + dy * dy));
+      const float c = cov(field(col, row), texelsPerPx);
       float& d = out.at(col, row);
       d = 1.0f - (1.0f - d) * (1.0f - c);
     }
@@ -192,29 +191,35 @@ int main(int argc, char** argv) {
   std::printf("ENC-1810 SDF text anti-aliasing%s\n", legacyAsMain ? " [--legacy: EXPECTED TO FAIL]" : "");
 
   // ---- A. the rule's width, on a synthetic straight edge ---------------------
-  // A field falling linearly across x at k per px (any k: the rule must not
-  // care). Coverage at pixel centre x is then the exact box-filter coverage of
-  // a straight edge at x_e: clamp(x_e - x + 0.5). Its 10%-90% span is 0.8 px.
-  std::printf("A. the coverage ramp is one screen pixel wide, whatever the field slope\n");
-  for (float k : {0.02f, 0.05f, 0.153f, 0.4f}) {
+  // A straight edge in the atlas encoding, seen at T texels per screen px (T
+  // is the text's minification: 48 px atlas / 13 px text = 3.7). x px past the
+  // edge the field reads kSdfEdgeValue - kSdfValuePerTexel * T * x, and the
+  // coverage must be the exact box-filter coverage of that edge,
+  // clamp(0.5 - x): a ramp one pixel wide, 10%-90% span 0.8 px, at every T.
+  std::printf("A. the coverage ramp is one screen pixel wide at every text size\n");
+  for (float T : {0.5f, 1.85f, 3.69f, 4.36f, 8.0f}) {
     double lo = 0, hi = 0;
     bool exact = true;
     for (int i = -4000; i <= 4000; ++i) {
       const float x = i * 0.001f;                    // distance past the edge, px
-      const float c = dc::sdfCoverage(0.5f - k * x, k);
+      const float c = dc::sdfCoverage(dc::kSdfEdgeValue - dc::kSdfValuePerTexel * T * x, T);
       exact = exact && std::abs(c - std::clamp(0.5f - x, 0.0f, 1.0f)) < 1e-4f;
       if (c >= 0.9f) lo = x;
       if (c > 0.1f) hi = x;
     }
     check(exact && std::abs((hi - lo) - 0.8) < 0.01,
-          "slope " + std::to_string(k) + "/px: coverage == box-filtered edge, 10-90% span " +
+          std::to_string(T) + " texels/px: coverage == box-filtered edge, 10-90% span " +
               std::to_string(hi - lo) + " px");
   }
   {
     const std::string wgsl = DC_TEXTSDF_COVERAGE_WGSL;
-    check(wgsl.find("dpdx(val)") != std::string::npos && wgsl.find("dpdy(val)") != std::string::npos &&
-              wgsl.find("smoothstep") == std::string::npos,
-          "the WGSL rule takes its width from dpdx/dpdy of the sample (no fixed band)");
+    check(wgsl.find("dpdx(texel)") != std::string::npos &&
+              wgsl.find("dpdy(texel)") != std::string::npos &&
+              wgsl.find("smoothstep") == std::string::npos &&
+              wgsl.find("/ " + std::to_string(dc::kSdfSpreadTexels) + ".0") != std::string::npos,
+          "the WGSL rule takes its width from the UV derivative and the shared spread (no fixed band)");
+    check(dc::GlyphAtlas().sdfRange() == dc::kSdfSpreadTexels,
+          "the atlas writes the spread the shader reads");
   }
 
   // ---- B. real glyphs at 11 and 13 px, DPR 1 and 2 ----------------------------
