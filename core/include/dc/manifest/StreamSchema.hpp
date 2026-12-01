@@ -21,6 +21,42 @@
 // the proto states are enforced here: buffer_id is never 0 or absent; a field
 // name is non-empty, unique and not "x"; dtype UNSPECIFIED is invalid (never read
 // as float32); a time basis has period_ms > 0.
+//
+// ENC-1783 — THE KEYED LAYOUT (record_layout = STREAM_RECORD_LAYOUT_KEYED; treaty
+// ENC-1758, design record specs/2026-12-01-chart-fill/SPEC.md D-m, D-h). Treaty
+// fixes only the ORDER (key values in `keys` order, then fields) and each key's
+// encoding; it leaves the exact bytes to the packing (embassy ENC-1781) and ingest
+// (this) tickets. THESE ARE THE BYTES, and ENC-1781 packs exactly this:
+//
+//   One record, PACKED (no padding, no alignment; a decoder must not assume any),
+//   every lane little-endian:
+//     1. for each key, in `keys` order, one lane by the form the key's
+//        `encoding.form` says the records carry:
+//          FULL    (also UNSPECIFIED), INT64   key: int64, two's complement  8 bytes
+//          FULL    (also UNSPECIFIED), FLOAT64 key: IEEE-754 binary64        8 bytes
+//          COMPACT, count_dtype INT32 (any dtype): int32 step count n        4 bytes
+//     2. for each field, in `fields` order: IEEE-754 binary32 (FLOAT32)      4 bytes
+//     3. the WATERMARK (SPEC D-h): int64, two's complement                   8 bytes
+//   stride = sum of the above; a frame's payloadBytes is a whole number of
+//   strides. The 13-byte frame header ([1B op][4B bufferId][4B offset]
+//   [4B payloadBytes]) is unchanged, and only op 1 (append) carries records.
+//
+//   The watermark is opaque: a signed integer whose only meaning to a consumer is
+//   its ORDER (a higher watermark has seen further into the data; the per-key
+//   merge keeps the higher, ENC-1784). The producer (krn, ENC-1762) owns its unit;
+//   nothing in DynaCharting interprets it.
+//
+//   COMPACT decodes EXACTLY as treaty pins it: n widened to the key's dtype, times
+//   step, plus base; INT64 in two's-complement (wrapping) arithmetic, FLOAT64 as
+//   two separately rounded IEEE operations, never a fused multiply-add.
+//
+//   A record whose FLOAT64 key (decoded, either form) or whose field is not finite
+//   is refused, as on the [x][fields] layout: a missing value is withheld, never
+//   sent as NaN. A watermark and an INT64 key may take any value.
+//
+// There is no `x` lane in a KEYED record, so `laneOf` and `strideBytes()`'s
+// [x][fields] meaning do not apply to it: decode one with decodeKeyedRecords
+// (KeyedRecords.hpp).
 #pragma once
 
 #include "dc/manifest/ManifestModel.hpp"  // ManifestResult
