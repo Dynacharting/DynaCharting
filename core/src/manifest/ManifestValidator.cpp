@@ -87,7 +87,10 @@ ValidationReport ManifestValidator::validate(const std::string& jsonText) const 
   ValidationReport report;
 
   rapidjson::Document d;
-  d.Parse(jsonText.c_str());
+  // ENC-1786: full precision, so a number written as an exact key value
+  // (%.17g) reads back as that value — the schema and the region ranges are
+  // parsed this way too (StreamSchema.cpp), and discover.start@1 compares them.
+  d.Parse<rapidjson::kParseFullPrecisionFlag>(jsonText.c_str());
   if (d.HasParseError() || !d.IsObject()) {
     report.issues.push_back({Severity::Error, ValidationCheck::Structure, "", "",
                              "manifest: invalid JSON object"});

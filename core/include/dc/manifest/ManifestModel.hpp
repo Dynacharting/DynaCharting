@@ -377,8 +377,12 @@ struct ManifestModel {
     // manifest's; the host binding converts it where the two meet.
     bool started{false};
     std::string startPath;
+    // A JSON integer literal that fits int64 is also held exactly (`*IsInt`,
+    // `*Int`): through a double, 2^53 + 1 would silently become 2^53.
     bool startLoIsText{false}, startHiIsText{false};
+    bool startLoIsInt{false}, startHiIsInt{false};
     double startLoNum{0.0}, startHiNum{0.0};
+    std::int64_t startLoInt{0}, startHiInt{0};
     std::string startLoText, startHiText;
     // The unit that names this source's discover entry in a message.
     const std::string& unitPath() const {
