@@ -339,6 +339,8 @@ void testArithmetic() {
   check(dc::decodeCompactInt64(2, std::numeric_limits<std::int64_t>::max(), 1) ==
             std::numeric_limits<std::int64_t>::min() + 1,
         "C: int64 wraps two's complement (defined, not UB)");
+  check(dc::decodeCompactInt64(2147483647, 0, 1000) == 2147483647000LL,
+        "C: n = INT32_MAX widens before the multiply");
   check(dc::decodeCompactInt64(-2147483647 - 1, 0, 1000) == -2147483648000LL,
         "C: n = INT32_MIN widens before the multiply");
 }
