@@ -368,6 +368,22 @@ struct ManifestModel {
     bool bounded{false};
     double extent{0.0};
     std::string boundPath;
+    // ENC-1786 — a STARTING RANGE (discover.start@1, chart-fill SPEC D-s (iv)):
+    // the first and last value, inclusive, along `key`, in that key's own
+    // units (a bar ordinal on the [x][fields] layout). Asked once at load, as
+    // soon as the stream's schema is known, before any data. Each bound is held
+    // as written — a JSON number (`*Num`) or a decimal string (`*Text`, an
+    // exact int64) — because the key's dtype is the schema's, not the
+    // manifest's; the host binding converts it where the two meet.
+    bool started{false};
+    std::string startPath;
+    bool startLoIsText{false}, startHiIsText{false};
+    double startLoNum{0.0}, startHiNum{0.0};
+    std::string startLoText, startHiText;
+    // The unit that names this source's discover entry in a message.
+    const std::string& unitPath() const {
+      return rediscover ? rediscoverPath : bounded ? boundPath : startPath;
+    }
   };
   std::vector<DiscoverEntry> discover;
   // The view may leave held rows (a discover unit declared rediscovery): the
