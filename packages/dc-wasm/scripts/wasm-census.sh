@@ -34,9 +34,15 @@
 #
 # What a name here means, therefore: the function was EMITTED BY wasm-ld into
 # the module, read from the link map — i.e. after --gc-sections, BEFORE wasm-opt.
-# At -O3 wasm-opt may then inline a small function into its callers, so its code
-# is in the module without its own function index. "PRESENT" is "linked", and
-# "ABSENT" is still a hard absence (wasm-opt never adds code from libdc.a).
+# At -O3 wasm-opt then inlines, merges identical functions and removes what has
+# become unreachable, so a PRESENT function's code may live on inside its callers,
+# or as another identical function, or not at all. Measured at ENC-1756: 2,502
+# unique names in the link map, 1,713 surviving as their own function in a
+# --profiling-funcs build (e.g. dc::EncodePass::compileInto is inlined).
+# So: PRESENT = "linked: reachable from the bindings when wasm-ld ran", which is
+# what binding work needs to know. ABSENT is a hard absence (wasm-opt never adds
+# code from libdc.a). For "is it its own function in the optimised module", a
+# --profiling-funcs relink answers it, but describes a differently-ordered module.
 #
 # Exit 0 clean, 1 if a queried symbol is ABSENT from the module, 2 when it could
 # not run. A `could not run` is never reported as a pass (DC-L01's lesson).
@@ -104,7 +110,7 @@ awk -F'\t' 'NR>1{print $2}' "$d/why.txt" | grep 'libdc\.a' \
 "$EMBIN/llvm-ar" t "$BUILD_DIR/core/libdc.a" 2>/dev/null | sort -u > "$d/members.txt"
 
 printf '\n=== dc_engine_host.wasm — measured census ===\n'
-printf '  functions wasm-ld emitted       %s   (before wasm-opt, which may inline some)\n' "$nfun"
+printf '  functions wasm-ld emitted       %s   (before wasm-opt, which inlines, merges and drops some)\n' "$nfun"
 printf '  libdc.a translation units       %s total, %s extracted into the link\n' \
   "$(grep -c . "$d/members.txt")" "$(grep -c . "$d/extracted.txt")"
 printf '  (extraction is necessary, not sufficient: --gc-sections runs AFTER it)\n'
