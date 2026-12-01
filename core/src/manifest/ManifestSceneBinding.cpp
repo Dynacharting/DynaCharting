@@ -1157,6 +1157,162 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
   return out;
 }
 
+// ===========================================================================
+// ENC-1785 — a region over N keys (chart-fill SPEC D-g, D-l, D-s (i), (ii))
+// ===========================================================================
+ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegionRanges(
+    const std::string& stream, const std::string& rangesJson, const std::uint8_t* records,
+    std::size_t len) {
+  RegionResult out;
+  if (auto f = refuseInFrame("ingestRegionRanges"); !f.ok()) {
+    out.result = f;
+    return out;
+  }
+  const StreamSchema* schema = streamSchemaByName(stream);
+  if (!schema) {
+    out.result = fail(ManifestStatus::DanglingRef,
+                      "ingestRegionRanges: no stream schema is registered for stream '" +
+                          stream + "'");
+    return out;
+  }
+  std::vector<KeyRange> ranges;
+  if (ManifestResult r = parseKeyRanges(rangesJson, *schema, ranges); !r.ok()) {
+    out.result = fail(r.status, "ingestRegionRanges: " + r.message);
+    return out;
+  }
+  return ingestRegion(stream, ranges, records, len);
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
+    const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
+    std::size_t len) {
+  RegionResult out;
+  auto refuse = [&](ManifestStatus st, std::string msg) {
+    out.result = fail(st, "ingestRegion: " + std::move(msg));
+    out.ingestedRecords = out.replacedRows = 0;
+    out.firstChangedRow = static_cast<std::size_t>(-1);
+    return out;
+  };
+  if (auto f = refuseInFrame("ingestRegion"); !f.ok()) {
+    out.result = f;
+    return out;
+  }
+  if (!manifest_)
+    return refuse(ManifestStatus::MissingSection, "no manifest is loaded (call loadManifest first)");
+  const StreamSchema* schema = streamSchemaByName(stream);
+  if (!schema) {
+    return refuse(ManifestStatus::DanglingRef,
+                  "no stream schema is registered for stream '" + stream + "'");
+  }
+  if (!schema->keyed()) {
+    return refuse(ManifestStatus::BadParam,
+                  "stream '" + stream + "' is in the [x][fields] layout: it has no keys to "
+                  "range over — answer it with ingestRegion(stream, x0, x1, records)");
+  }
+  // A range built in C++ (not through parseKeyRanges) is held to the same rules.
+  {
+    std::vector<bool> named(schema->keys.size(), false);
+    for (const KeyRange& r : ranges) {
+      if (r.key < 0 || static_cast<std::size_t>(r.key) >= schema->keys.size() ||
+          schema->keys[static_cast<std::size_t>(r.key)].name != r.name)
+        return refuse(ManifestStatus::BadParam,
+                      "range over '" + r.name + "' names no key of stream '" + stream + "'");
+      const StreamKey& k = schema->keys[static_cast<std::size_t>(r.key)];
+      if (k.kind != StreamKey::Kind::Ordered)
+        return refuse(ManifestStatus::BadParam,
+                      "key '" + r.name + "' is CATEGORICAL, so not rangeable");
+      if (named[static_cast<std::size_t>(r.key)])
+        return refuse(ManifestStatus::BadParam, "key '" + r.name + "' is named twice");
+      named[static_cast<std::size_t>(r.key)] = true;
+      const bool bad = k.dtype == StreamKey::Dtype::Int64
+                           ? r.lo.i > r.hi.i
+                           : !(std::isfinite(r.lo.f) && std::isfinite(r.hi.f) && r.lo.f <= r.hi.f);
+      if (bad)
+        return refuse(ManifestStatus::BadParam,
+                      "the range over '" + r.name + "' is not a finite [lo, hi] with lo <= hi");
+    }
+  }
+  std::vector<const ManifestModel::Source*> bound;
+  for (const auto& src : manifest_->model().sources)
+    if (src.stream == stream) bound.push_back(&src);
+  if (bound.empty()) {
+    return refuse(ManifestStatus::DanglingRef,
+                  "no source of the loaded manifest uses stream '" + stream + "'");
+  }
+
+  // Per bound source with a discover key: the steps this region spans along
+  // it, and whether it covers ALL of every other key (then it discovers them).
+  struct Along {
+    std::string sourceId;
+    std::int64_t n0{0}, n1{0};
+    bool discovers{false};
+  };
+  std::vector<Along> along;
+  for (const auto* src : bound) {
+    const StreamKey* k = discoverKeyOf(*src, *schema);
+    if (!k || !k->compactOffered) continue;  // checkStreamBinding guarantees both
+    Along a;
+    a.sourceId = src->id;
+    a.n0 = -kStepLimit;
+    a.n1 = kStepLimit + 1;
+    a.discovers = true;
+    for (const KeyRange& r : ranges) {
+      if (r.name == k->name)
+        rangeSteps(*k, r.lo, r.hi, a.n0, a.n1);
+      else
+        a.discovers = false;  // part of another key's space only
+    }
+    along.push_back(a);
+  }
+  // ENC-1718's rule, along the discover key: this reply answers every request
+  // it overlaps — accepted or refused, whole or partial. A request is retired
+  // whole, so whatever the reply did not discover is asked for again.
+  for (const Along& a : along) {
+    if (!(a.n1 > a.n0)) continue;
+    auto& fl = inFlight_[a.sourceId];
+    const double x0 = static_cast<double>(a.n0), x1 = static_cast<double>(a.n1);
+    fl.erase(std::remove_if(fl.begin(), fl.end(),
+                            [&](const XInterval& e) { return e.x0 < x1 && x0 < e.x1; }),
+             fl.end());
+  }
+
+  if (!records && len != 0) return refuse(ManifestStatus::BadParam, "null records");
+  KeyedColumns kc;
+  if (ManifestResult r = decodeKeyedRecords(*schema, records, len, kc); !r.ok())
+    return refuse(r.status, r.message);
+  for (std::size_t row = 0; row < kc.count; ++row) {
+    std::string why;
+    if (!insideRanges(kc, row, ranges, &why))
+      return refuse(ManifestStatus::BadParam, "record " + std::to_string(row) + ": " + why);
+  }
+  std::vector<KeyedIn> ins;
+  for (const auto* src : bound) {
+    ins.push_back(KeyedIn{src, src->id, schema->keys, {}, {}, {}});
+    ins.back().cols.resize(src->columns.size());
+    if (ManifestResult r = gatherKeyed(*schema, kc, ins.back()); !r.ok())
+      return refuse(r.status, "source '" + src->id + "': " + r.message);
+  }
+  KeyedOutcome ko;
+  if (kc.count) {
+    ManifestResult r = mergeKeyed(ins, /*live=*/false, ko);
+    if (!r.ok()) {
+      r.message = "ingestRegion: " + r.message;
+      out.result = r;
+      return out;
+    }
+  }
+  // Discovered — with or without records (discovered-and-empty, SPEC D-s (ii)).
+  for (const Along& a : along)
+    if (a.discovers && a.n1 > a.n0)
+      addExtent(rows_[a.sourceId].extents,
+                XInterval{static_cast<double>(a.n0), static_cast<double>(a.n1)});
+  out.ingestedRecords = kc.count * bound.size();
+  out.replacedRows = ko.rewritten;
+  out.firstChangedRow = ko.firstChanged;
+  if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
+  return out;
+}
+
 ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
     const std::string& sourceId, double x0, double x1) {
   EvictResult out;
@@ -1175,11 +1331,11 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
   if (!src)
     return refuse(ManifestStatus::DanglingRef,
                   "'" + sourceId + "' is not a data source of the loaded manifest");
-  const Id xb = xColumnOf(*src);
+  const Id xb = laneColumnOf(*src);  // ENC-1785: a keyed source's discover key
   if (!xb) {
     return refuse(ManifestStatus::BadParam,
                   "source '" + sourceId + "' has no x lane (only a source.stream@1 "
-                  "source holds discovered space)");
+                  "source holds discovered space; a keyed one only with a discover unit)");
   }
   if (!std::isfinite(x0) || !std::isfinite(x1) || !(x1 > x0)) {
     return refuse(ManifestStatus::BadParam,
@@ -1211,11 +1367,27 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
       for (std::size_t k = 0; k < keep.size(); ++k)
         std::memcpy(dst.data() + 4 * k, hit->second.data() + 4 * keep[k], 4);
     }
+    const bool keyed = src->keyed();
     ManifestResult r = replaceRows(repl);
     if (!r.ok()) {
       r.message = "evictOutside: " + r.message;
       out.result = r;
       return out;
+    }
+    // ENC-1785: the per-key merge state is parallel to the rows; drop the same.
+    if (keyed) {
+      auto ks = keyed_.find(sourceId);
+      if (ks != keyed_.end() && ks->second.keys.size() == n) {
+        KeyedState next;
+        next.declared = ks->second.declared;
+        next.keys.reserve(keep.size());
+        next.wm.reserve(keep.size());
+        for (std::size_t k : keep) {
+          next.keys.push_back(std::move(ks->second.keys[k]));
+          next.wm.push_back(ks->second.wm[k]);
+        }
+        ks->second = std::move(next);
+      }
     }
   }
   // Clip the discovered space to the bound.
@@ -1354,7 +1526,11 @@ ManifestResult ManifestSceneBinding::discoverStep() {
     }
     if (d.rediscover) {
       const ManifestModel::Source* src = manifest_->model().source(d.sourceId);
-      if (!src || !streamSchemaByName(src->stream)) continue;  // nothing can answer yet
+      const StreamSchema* sch = src ? streamSchemaByName(src->stream) : nullptr;
+      if (!sch) continue;  // nothing can answer yet
+      // ENC-1785: a keyed source asks along its discover key, in its steps.
+      const StreamKey* key = src->keyed() ? discoverKeyOf(*src, *sch) : nullptr;
+      if (src->keyed() && (!key || !key->compactOffered)) continue;  // binding refuses it
       const Rows& rows = rows_[d.sourceId];
       // Before any data the X window is the scale's placeholder domain, not a
       // place in the stream: nothing to ask for until something is discovered.
@@ -1362,7 +1538,13 @@ ManifestResult ManifestSceneBinding::discoverStep() {
       // Known = discovered + in flight.
       std::vector<XInterval> known = rows.extents;
       for (const XInterval& e : inFlight_[d.sourceId]) addExtent(known, e);
-      std::vector<XInterval> want{XInterval{b0, b1}};
+      double w0 = b0, w1 = b1;
+      if (key) {  // only steps a key column can hold are ever asked for
+        w0 = std::max(w0, static_cast<double>(-kStepLimit));
+        w1 = std::min(w1, static_cast<double>(kStepLimit + 1));
+        if (!(w1 > w0)) continue;
+      }
+      std::vector<XInterval> want{XInterval{w0, w1}};
       for (const XInterval& e : known) subtractExtent(want, e);
       // Whole bars: snap each piece outward, merging any two that then touch.
       std::vector<XInterval> snapped;
@@ -1375,6 +1557,16 @@ ManifestResult ManifestSceneBinding::discoverStep() {
         q.stream = src->stream;
         q.x0 = w.x0;
         q.x1 = w.x1;
+        if (key) {
+          // SPEC D-s (i): the discover key's range, inclusive, in its own units;
+          // every other key left out, so all of it is asked for.
+          KeyRange kr;
+          kr.key = sch->keyIndex(key->name);
+          kr.name = key->name;
+          kr.lo = stepValue(*key, static_cast<std::int64_t>(w.x0));
+          kr.hi = stepValue(*key, static_cast<std::int64_t>(w.x1) - 1);
+          q.ranges.push_back(std::move(kr));
+        }
         queue_.push_back(std::move(q));
         // Unmerged: each request is retired whole by the reply that answers it.
         inFlight_[d.sourceId].push_back(w);
