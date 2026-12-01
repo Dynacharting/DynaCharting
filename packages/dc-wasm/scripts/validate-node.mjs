@@ -828,6 +828,113 @@ assert(!badFollow.ok && /follow\.drift/.test(badFollow.error), `an unknown follo
 assert(bytesEqual(readBuffer(10), controlBytes10), "D7: control-path buffer 10 still unchanged");
 
 // ---------------------------------------------------------------------------
+// 3e'. discover.onEnter@1 / discover.bound@1 + takeRegionRequests / ingestRegion
+//      — ENC-1718 (manifest-view-plan SPEC D10, §2.3). The ticket's acceptance
+//      on the shipped module: panning inside discovered space queues no request
+//      and leaves the render-store bytes unchanged; panning past the discovered
+//      edge queues exactly one request for the uncovered interval, and
+//      ingestRegion makes it render; follow.live@1 + discover.bound@1 shows
+//      sliding-window behaviour (old space evicted, newest kept); a discover.*
+//      param absent from the catalogue fails loadManifest naming it.
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] discover.* + takeRegionRequests / ingestRegion (ENC-1718)");
+{
+  for (const m of ["takeRegionRequests", "ingestRegion"]) {
+    assert(typeof host[m] === "function", `${m}() present on the module`);
+  }
+  assert(
+    ["discover.onEnter@1", "discover.bound@1"].every((k) => catalogueKeys.includes(k)),
+    "the shipped catalogue lists discover.onEnter@1 and discover.bound@1",
+  );
+  // A 50-bar literal X domain: the followed window is 50 bars wide.
+  const discoverView = (discover) => {
+    const v = barsView({ id: "bars", type: "stream", consume: "append", stream: "bars", fields: ["o", "h", "l", "c"] });
+    v.id = "enc1718";
+    v.scales[0] = { id: "sx", type: "linear", domain: [0, 50], range: "width" };
+    v.discover = discover;
+    return v;
+  };
+  const rows = (from, to) =>
+    Array.from({ length: to - from }, (_, k) => {
+      const i = from + k;
+      const o = 100 + 5 * Math.sin(0.4 * i);
+      const c = o + (i % 3 === 0 ? 1.5 : -1.2);
+      return [i, o, Math.max(o, c) + 1, Math.min(o, c) - 1, c].map(Math.fround);
+    });
+  const records = (rs) => barFrame(1, rs).slice(13); // D9 records, no frame header
+  const hosts = [];
+  const mk = (discover) => {
+    const h = new Module.DcEngineHost();
+    hosts.push(h);
+    assert(h.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, "schema registers");
+    const l = h.loadManifest(JSON.stringify(discoverView(discover)));
+    assert(l.ok, `loadManifest(${discover.map((d) => d.type).join(" + ")}) ok${l.ok ? "" : ` — ${l.error}`}`);
+    return h;
+  };
+  const vbOf = (h) => manifestView(h)[0]?.g.vertexBufferId;
+  const take = (h) => JSON.parse(h.takeRegionRequests());
+
+  // Rediscovery.
+  const d = mk([{ type: "discover.onEnter@1", source: "bars" }]);
+  assert(d.ingestFrame(barFrame(1, rows(0, 100))).ok, "live bars 0..99 ingest");
+  take(d); // the empty start-up view's request
+  let vw = JSON.parse(d.viewportState());
+  assert(vw.following && vw.x0 === 49 && vw.x1 === 99, `following the newest bar: [${vw.x0}, ${vw.x1}]`);
+  const vb = vbOf(d);
+  const before = Uint8Array.from(d.getRenderBufferBytes(vb));
+  const ver = d.renderBufferVersion(vb);
+  assert(d.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 })).ok, "pan dx -0.4, inside discovered space");
+  assert(take(d).length === 0, "inside discovered space: takeRegionRequests() is empty");
+  assert(
+    before.length > 0 && bytesEqual(before, Uint8Array.from(d.getRenderBufferBytes(vb))) && d.renderBufferVersion(vb) === ver,
+    `...and the render-store bytes are unchanged (${before.length} B, version ${ver})`,
+  );
+  assert(d.setViewportInput(JSON.stringify({ op: "pan", dx: -1.5 })).ok, "pan dx -1.5, past the discovered edge");
+  vw = JSON.parse(d.viewportState());
+  const q = take(d);
+  assert(
+    q.length === 1 && q[0].source === "bars" && q[0].stream === "bars" && q[0].x0 === -46 && q[0].x1 === 0,
+    `exactly one request, for the uncovered bars [-46, 0) of the window [${vw.x0}, ${vw.x1}] (${JSON.stringify(q)})`,
+  );
+  assert(take(d).length === 0, "the request was taken: the queue is empty");
+  const rr = d.ingestRegion(q[0].stream, q[0].x0, q[0].x1, records(rows(-46, 0)));
+  assert(rr.ok && rr.ingestedRecords === 46, `ingestRegion(bars, -46, 0, 46 records) ok${rr.ok ? "" : ` — ${rr.error}`}`);
+  const after = manifestView(d)[0];
+  assert(after?.g.vertexCount === 146, `the region renders: 146 candle instances (got ${after?.g.vertexCount})`);
+  const xs = new Float32Array(Uint8Array.from(after.bytes).buffer).filter((_, i) => i % 6 === 0);
+  const t = after.t ?? { sx: 1, tx: 0 };
+  const shown0 = t.sx * xs[0] + t.tx;
+  assert(Math.abs(shown0 - -1) < 1e-4, `...the first is bar -46 at the window's left edge (shown clip x ${shown0})`);
+  const empty = d.ingestRegion("bars", -60, -46, new Uint8Array(0));
+  assert(empty.ok && empty.ingestedRecords === 0, "an empty reply is accepted: discovered-and-empty");
+  const notU8 = d.ingestRegion("bars", 0, 1, [1, 2, 3]);
+  assert(!notU8.ok && /Uint8Array/.test(notU8.error), `non-Uint8Array records are refused (${notU8.error})`);
+
+  // Sliding window: follow.live@1 + discover.bound@1, no window code.
+  const s = mk([{ type: "discover.bound@1", source: "bars", extent: 100 }]);
+  for (let i = 0; i < 300; i += 10) assert(s.ingestFrame(barFrame(1, rows(i, i + 10))).ok || false, `live bars ${i}..${i + 9}`);
+  const sv = manifestView(s)[0];
+  const sx = new Float32Array(Uint8Array.from(sv.bytes).buffer).filter((_, i) => i % 6 === 0);
+  vw = JSON.parse(s.viewportState());
+  assert(sv.g.vertexCount === 76, `sliding window: 76 bars held of 300 streamed (got ${sv.g.vertexCount})`);
+  assert(vw.following && vw.x1 === 299 && vw.extent[0] === 224 && vw.extent[1] === 299,
+    `...the newest (299) kept, the oldest evicted: held [${vw.extent}], window [${vw.x0}, ${vw.x1}]`);
+  assert(sx.length === 76, "(instrument) one x per candle");
+
+  // Refused by name.
+  const bad = new Module.DcEngineHost();
+  hosts.push(bad);
+  const br = bad.loadManifest(JSON.stringify(discoverView([{ type: "discover.bound@1", source: "bars", extnt: 5 }])));
+  assert(!br.ok && /extnt/.test(br.error), `a discover.* param absent from the catalogue fails loadManifest naming it (${br.error})`);
+  const bw = bad.loadManifest(JSON.stringify(discoverView([{ type: "discover.window@1", source: "bars" }])));
+  assert(!bw.ok && /discover\.window@1/.test(bw.error), `there is no window unit (${bw.error})`);
+  for (const h of hosts) {
+    h.dispose?.();
+    h.delete?.();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 3f. axis.x@1 / axis.y@1 — ENC-1696 (manifest-view-plan SPEC D6, D3), the
 //     ticket's acceptance against THIS module: with axis.y@1, lineAA@1 tick and
 //     textSDF@1 label draw items lie inside the left gutter and the plot box is
