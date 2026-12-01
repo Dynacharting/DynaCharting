@@ -633,7 +633,18 @@ class ManifestSceneBinding {
     std::vector<std::int64_t> wm;
     std::vector<std::vector<std::uint8_t>> cols;
     std::vector<std::int32_t> frame;  // ENC-1795: a played source, per record
+    // ENC-1838: bases this call chose (keyBaseKey -> value), committed with it.
+    std::vector<std::pair<std::string, std::int64_t>> newBases;
   };
+  // ENC-1838 — the base a FULL-form key with a clock (keyHeldFromBase) is held
+  // from in every source column of its stream: the first value the stream
+  // delivered for that key, fixed from then on so all sources and all calls
+  // agree, and the scale's clock carries it. Per stream name and key name;
+  // forgotten when the manifest is (re)loaded or cleared, and when a schema is
+  // registered for the stream while no source holds rows of it.
+  std::unordered_map<std::string, std::int64_t> keyBases_;
+  static std::string keyBaseKey(const std::string& stream, const std::string& key);
+  std::int64_t keyBase(const std::string& stream, const std::string& key) const;
   ManifestResult gatherKeyed(const StreamSchema& schema, const KeyedColumns& kc,
                              KeyedIn& in) const;
   // Merge every gathered source (higher watermark wins) and rebuild once. `live`:

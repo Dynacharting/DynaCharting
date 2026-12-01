@@ -311,7 +311,7 @@ bool compactInEffect(const StreamSchema& s, const std::string& key, int pref) {
 }
 
 bool entryClock(const StreamSchema& s, const ManifestModel::ScaleEntry& e, double& baseMs,
-                double& periodMs, std::string* why = nullptr) {
+                double& periodMs, std::string* why = nullptr, std::int64_t fullBase = 0) {
   bool compact = false;
   if (!e.ordinalKey.empty()) {
     // Every bound column's preference resolves to one form (checkStreamBinding).
@@ -328,10 +328,20 @@ bool entryClock(const StreamSchema& s, const ManifestModel::ScaleEntry& e, doubl
       }
     }
   }
-  return streamColumnClock(s, e.ordinalKey, compact, baseMs, periodMs, why);
+  return streamColumnClock(s, e.ordinalKey, compact, baseMs, periodMs, why, fullBase);
 }
 
 }  // namespace
+
+std::string ManifestSceneBinding::keyBaseKey(const std::string& stream, const std::string& key) {
+  return stream + '\0' + key;
+}
+
+std::int64_t ManifestSceneBinding::keyBase(const std::string& stream,
+                                           const std::string& key) const {
+  auto it = keyBases_.find(keyBaseKey(stream, key));
+  return it == keyBases_.end() ? 0 : it->second;
+}
 
 ManifestSceneBinding::ManifestSceneBinding(CommandProcessor& cp, Scene& scene,
                                            CpuBufferStore& store, Id idBase)
@@ -2507,6 +2517,7 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
     bool key;
     std::size_t index;  // into schema.keys / schema.fields
     bool compact;
+    std::int64_t base{0};  // ENC-1838: a full-form key held from a base
   };
   std::vector<Plan> plan;
   plan.reserve(src.columns.size());
@@ -2518,7 +2529,20 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
       auto pref = src.keyForm.find(col.name);
       if (pref != src.keyForm.end())
         compact = pref->second == ManifestModel::Source::KeyForm::Compact;
-      plan.push_back(Plan{true, static_cast<std::size_t>(ki), compact});
+      Plan p{true, static_cast<std::size_t>(ki), compact};
+      // ENC-1838: the stream's base for this key, or — the first time the key
+      // arrives — this call's first record, committed with the call.
+      if (!compact && keyHeldFromBase(key) && kc.count > 0) {
+        const std::string bk = keyBaseKey(schema.name, key.name);
+        auto it = keyBases_.find(bk);
+        if (it != keyBases_.end()) {
+          p.base = it->second;
+        } else {
+          p.base = kc.keys[p.index].i64[0];
+          in.newBases.emplace_back(bk, p.base);
+        }
+      }
+      plan.push_back(p);
       continue;
     }
     auto f = std::find(schema.fields.begin(), schema.fields.end(), col.name);
@@ -2536,7 +2560,7 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
       float v;
       if (plan[c].key) {
         ManifestResult res = keyColumnValue(schema.keys[plan[c].index], kc.keys[plan[c].index],
-                                            r, plan[c].compact, v);
+                                            r, plan[c].compact, v, plan[c].base);
         if (!res.ok()) {
           res.message = "record " + std::to_string(r) + ": " + res.message;
           return res;
@@ -3428,7 +3452,7 @@ bool ManifestSceneBinding::scaleClock(const std::string& scaleId, double& baseMs
   const ManifestModel::ScaleEntry* e = manifest_->model().scaleEntry(scaleId);
   const StreamSchema* s =
       e && !e->ordinalStream.empty() ? streamSchemaByName(e->ordinalStream) : nullptr;
-  return s && entryClock(*s, *e, baseMs, periodMs);
+  return s && entryClock(*s, *e, baseMs, periodMs, nullptr, keyBase(s->name, e->ordinalKey));
 }
 
 std::string ManifestSceneBinding::viewportJson() const {
@@ -3449,7 +3473,7 @@ std::string ManifestSceneBinding::viewportJson() const {
                                 : nullptr;
   // ENC-1805: or a keyed key column, through the key's declared encoding.
   double b = 0.0, p = 0.0;
-  if (sch && entryClock(*sch, *xs, b, p)) {
+  if (sch && entryClock(*sch, *xs, b, p, nullptr, keyBase(sch->name, xs->ordinalKey))) {
     auto ms = [](double t) {  // epoch-ms needs 13+ digits; num()'s %.9g has 9
       char buf[40];
       std::snprintf(buf, sizeof buf, "%.17g", t);
