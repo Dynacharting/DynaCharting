@@ -935,7 +935,7 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
   assert(P.setPlayInput(JSON.stringify({ op: "seek", frame: 102 })).ok && drawnRows() === 3,
     "scrub back to frame 102: 3 points");
   const before = JSON.stringify(manifestView(P));
-  const regionRecs = [...frameRows(95, 5).map((r) => [95, ...r.slice(1)]), [96, 100.5, 0, 7, 5], [96, 100.6, 1, 8, 5]];
+  const regionRecs = [[95, 100.5, 0, 3, 5], [95, 100.6, 1, 4, 5], [95, 100.7, 0, 5, 5], [96, 100.5, 0, 7, 5], [96, 100.6, 1, 8, 5]];
   const rr = P.ingestRegionRanges("depth", JSON.stringify([{ key: "time",
     lo: { int64Value: (B0 + 95n * ST).toString() }, hi: { int64Value: (B0 + 99n * ST).toString() } }]),
     keyed(regionRecs));
@@ -949,8 +949,8 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
     `playState: held 95..104, frame 96 = base + 96 * step (${P.playState()})`);
   assert(P.setPlayInput(JSON.stringify({ op: "live" })).ok && ps().frame === 104 && drawnRows() === 5,
     "live: back to the newest frame, 104");
-  const bad = P.setPlayInput(JSON.stringify({ op: "seek", frame: 1.5 }));
-  assert(!bad.ok && /integer step count/.test(bad.error), `a fractional frame is refused (${bad.error})`);
+  const badSeek = P.setPlayInput(JSON.stringify({ op: "seek", frame: 1.5 }));
+  assert(!badSeek.ok && /integer step count/.test(badSeek.error), `a fractional frame is refused (${badSeek.error})`);
   P.dispose?.();
   P.delete?.();
   console.log("\n[manifest] keyed per-key merge, continued (ENC-1784)");
