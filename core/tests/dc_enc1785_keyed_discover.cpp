@@ -317,8 +317,9 @@ void testRecords() {
         "a record outside the ranges is refused: " + rr.result.message);
   check(h.mb.rowCount("d") == 40, "nothing was merged (40 rows)");
   check(fmt(h.mb.discoveredExtents("d")) == before, "nothing was discovered");
-  check(h.mb.regionsInFlight("d").empty(), "but the overlapped request is retired (re-asked)");
-  pan(h, 0.001);  // the next discover step (any view or data change) asks again
+  check(h.mb.regionsInFlight("d").size() == 1 && h.mb.queuedRegionRequests() == 1,
+        "but the overlapped request is retired and asked again AT ONCE (review F3)");
+  pan(h, 0.001);
   const auto again = h.mb.takeRegionRequests();
   check(again.size() == 1 && again[0].x0 <= n0 + 1 && again[0].x1 == n1,
         "and asked again on the next change");

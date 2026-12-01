@@ -488,6 +488,12 @@ class ManifestSceneBinding {
   static void addExtent(std::vector<XInterval>& ext, XInterval iv);
   // Record a live append of `n` rows whose x values are `xs` (after it is in).
   void noteLiveAppend(Rows& rows, const float* xs, std::size_t n);
+  // ENC-1785 — the same for a KEYED source's live records (`steps`, its discover
+  // key's step counts). A late correction BEHIND the live end discovers only its
+  // own step [n, n + 1); the records at or past it are contiguous with the live
+  // data before them ([liveEnd, max + 1)). So one frame mixing a correction for
+  // step 10 with the new step 120 never marks 11..99 discovered (review finding).
+  void noteLiveKeyed(Rows& rows, const float* steps, std::size_t n);
   // Replace whole columns of the given sources, tell the manifest which rows
   // moved, and rebuild; roll every column back and repair the view on failure.
   struct Replacement {

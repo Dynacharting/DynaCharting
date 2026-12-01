@@ -940,6 +940,33 @@ void ManifestSceneBinding::noteLiveAppend(Rows& rows, const float* xs, std::size
   rows.hasLiveEnd = true;
 }
 
+void ManifestSceneBinding::noteLiveKeyed(Rows& rows, const float* steps, std::size_t n) {
+  if (n == 0) return;
+  bool tail = false;
+  double tailHi = 0.0;
+  for (std::size_t i = 0; i < n; ++i) {
+    const double s = steps[i];
+    if (rows.hasLiveEnd && s < rows.liveEnd) {
+      addExtent(rows.extents, XInterval{s, s + 1.0});  // a correction: its own step only
+      continue;
+    }
+    tailHi = tail ? std::max(tailHi, s) : s;
+    tail = true;
+  }
+  if (!tail) return;
+  if (!rows.hasLiveEnd) {
+    // The first live data: each record discovers its own step (a gap inside
+    // the first frame stays undiscovered, and is asked for).
+    for (std::size_t i = 0; i < n; ++i)
+      addExtent(rows.extents, XInterval{static_cast<double>(steps[i]),
+                                        static_cast<double>(steps[i]) + 1.0});
+  } else {
+    addExtent(rows.extents, XInterval{rows.liveEnd, tailHi + 1.0});
+  }
+  rows.liveEnd = rows.hasLiveEnd ? std::max(rows.liveEnd, tailHi + 1.0) : tailHi + 1.0;
+  rows.hasLiveEnd = true;
+}
+
 // ENC-1718 — hand the newest live bar of every discovered source to the view,
 // so a follow pin under an open canvas is the live edge (ViewInputState).
 void ManifestSceneBinding::noteLiveEdge() {
@@ -1321,21 +1348,30 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
              fl.end());
   }
 
-  if (!records && len != 0) return refuse(ManifestStatus::BadParam, "null records");
+  // A refusal from here on has retired requests: run the discover step so what
+  // it retired is asked for again at once, not on the next unrelated change
+  // (review finding, ENC-1785). Nothing was merged or discovered.
+  auto refuseRetired = [&](ManifestStatus st, std::string msg) {
+    refuse(st, std::move(msg));
+    (void)discoverStep();
+    return out;
+  };
+  if (!records && len != 0) return refuseRetired(ManifestStatus::BadParam, "null records");
   KeyedColumns kc;
   if (ManifestResult r = decodeKeyedRecords(*schema, records, len, kc); !r.ok())
-    return refuse(r.status, r.message);
+    return refuseRetired(r.status, r.message);
   for (std::size_t row = 0; row < kc.count; ++row) {
     std::string why;
     if (!insideRanges(kc, row, ranges, &why))
-      return refuse(ManifestStatus::BadParam, "record " + std::to_string(row) + ": " + why);
+      return refuseRetired(ManifestStatus::BadParam,
+                           "record " + std::to_string(row) + ": " + why);
   }
   std::vector<KeyedIn> ins;
   for (const auto* src : bound) {
     ins.push_back(KeyedIn{src, src->id, schema->keys, {}, {}, {}});
     ins.back().cols.resize(src->columns.size());
     if (ManifestResult r = gatherKeyed(*schema, kc, ins.back()); !r.ok())
-      return refuse(r.status, "source '" + src->id + "': " + r.message);
+      return refuseRetired(r.status, "source '" + src->id + "': " + r.message);
   }
   KeyedOutcome ko;
   if (kc.count) {
@@ -2139,7 +2175,7 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
         const auto& bytes = in.cols[c->second];
         std::vector<float> steps(bytes.size() / 4);
         if (!steps.empty()) std::memcpy(steps.data(), bytes.data(), 4 * steps.size());
-        noteLiveAppend(rows_[src->id], steps.data(), steps.size());
+        noteLiveKeyed(rows_[src->id], steps.data(), steps.size());
         noted = true;
       }
       if (noted) noteLiveEdge();
