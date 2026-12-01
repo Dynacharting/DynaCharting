@@ -165,9 +165,11 @@ std::vector<Bar> bars(std::int64_t first, std::int64_t stepNs, int n, std::int64
 
 std::vector<float> column(const Host& h, const char* src, const char* col) {
   const auto id = h.mb.manifest()->columnBufferId(src, col);
-  const auto n = h.store.getCpuDataSize(id) / 4;
+  if (!id) return {};
+  const auto cs = h.mb.columnSource();
+  const std::size_t n = cs.size(*id) / 4;
   std::vector<float> out(n);
-  if (n) std::memcpy(out.data(), h.store.getCpuData(id), n * 4);
+  if (n) std::memcpy(out.data(), cs.data(*id), 4 * n);
   return out;
 }
 
