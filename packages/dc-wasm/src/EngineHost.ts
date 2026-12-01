@@ -264,7 +264,7 @@ export class EngineHost {
   // Font bytes for the SDF glyph atlas, buffered until ready (ENC-715). Only the
   // last loadFont before ready is kept — a font load replaces the atlas font.
   private pendingFont: Uint8Array | null = null;
-  private pendingFontReport: ((ok: boolean) => void) | null = null;
+  private pendingFontReport: ((ok: boolean | null) => void) | null = null;
   // ENC-1743 — manifest-path calls buffered while the core is not ready or a
   // render is in flight, applied in arrival order (schema → manifest → frames,
   // SPEC D12). Only ingestFrame ops count against MAX_QUEUE; a schema, a
