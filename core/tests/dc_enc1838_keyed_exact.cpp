@@ -387,14 +387,14 @@ int main() {
     dc::StreamSchema s;
     check(dc::parseStreamSchema(schema(kMinNs), s).ok(), "G: schema parses");
     double b = 0, p = 0;
-    check(dc::streamColumnClock(s, "time", false, b, p, nullptr, kBaseNs) &&
-              b == static_cast<double>(kBaseMs) && p == 60000.0,
+    bool ok = dc::streamColumnClock(s, "time", false, b, p, nullptr, kBaseNs);
+    check(ok && b == static_cast<double>(kBaseMs) && p == 60000.0,
           "G: full, grid 60 s: baseMs is the base, periodMs the grid [" + str(b) + ", " +
               str(p) + "]");
     dc::StreamSchema n;
     dc::parseStreamSchema(schema(0), n);
-    check(dc::streamColumnClock(n, "time", false, b, p, nullptr, -1500000) && b == -1.5 &&
-              p == 1e-6,
+    ok = dc::streamColumnClock(n, "time", false, b, p, nullptr, -1500000);
+    check(ok && b == -1.5 && p == 1e-6,
           "G: full, no grid: 1 ns units, a negative sub-ms base [" + str(b) + ", " + str(p) +
               "]");
     check(dc::keyColumnUnit(s.keys[0]) == kMinNs && dc::keyColumnUnit(n.keys[0]) == 1,
