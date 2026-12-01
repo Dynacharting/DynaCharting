@@ -2740,6 +2740,58 @@ Falsification, run once by hand: the same validate-node block against the module
 
 ---
 
+## DC-L-1786 — A declared starting range is asked once per load, and does not move the view 🟡
+
+**Claim.** ENC-1786 (chart-fill SPEC `specs/2026-12-01-chart-fill/SPEC.md` D-s (iv)) adds
+`discover.start@1 {source, lo, hi}`: the first and last value, **inclusive**, of a starting range
+along the axis the source is discovered along — a bar ordinal on the `[x][fields]` layout; on a
+KEYED source, the key its marks place x by (DC-L-1785), in **its own units**. An INT64 key's bound
+may be a decimal string (exact past 2^53). As soon as the stream's schema is known — at load, or
+when the schema arrives second — the engine queues region requests for the steps whose values lie
+in `[lo, hi]`, less anything discovered or in flight, before any data and whatever the X window is.
+That retires DC-L-1718 (3)'s "nothing is asked before data" for any manifest that declares one.
+The bounds are data values: nothing in it reads a clock. What it does **not** do, each measured by
+`dc_enc1786_discover_start`:
+
+1. **Asked once per load.** A reply retires the request as any reply does (DC-L-1785 (3)); what a
+   partial reply did not cover is **not** asked again by this unit (C). `discover.onEnter@1` asks
+   for what the view enters, as before; reloading the manifest asks for the range anew. A
+   re-registered schema does not (A).
+2. **It does not move the view.** Before data the X window is the scale's placeholder domain and
+   stays so; once the reply lands, what is shown is the X scale's, the fit's and the follow's. A
+   view whose X domain is a fixed literal far from the range shows none of it until a follow or a
+   pan takes it there. Moving the view to the range would be a separate declared policy.
+3. **The bound does not clip it before data** (D). `discover.bound@1` centres on the view, which
+   before data is the placeholder; its in-flight clip now waits until the source holds something.
+   Once it does, the bound wins as before: a starting range wider than the bound is evicted
+   outside it after it lands.
+4. **Refused, by name, whichever of schema and manifest arrives second** (E): `lo > hi`; a string
+   bound on a bar ordinal or a FLOAT64 key; an INT64 bound that is not an integer, or a JSON number
+   past 2^53; a malformed decimal; a range holding no REQUESTABLE step (DC-L-1785 (2)) or no bar
+   ordinal; the unit twice on one source. A range that could ask for nothing is an error, never a
+   silent no-op.
+5. **Size: +17,362 B of `.wasm`** (1,916,353 → 1,933,715, -O3): `DiscoverStart.cpp`, now 86 of 198
+   `libdc.a` members extracted. Still 42 Embind methods: no new export (the unit is data).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1786_discover_start --output-on-failure    # A–E
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A6 'ENC-1786)' | grep -c FAIL   # -> 0
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh registerDiscoverStartV1 startSteps   # PRESENT x2
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 1933715 at ENC-1786
+```
+Falsification, run once by hand: skipping the start step in `discoverStep` (`if (true || …)`) turns
+11 checks red, the acceptance among them; dropping the bound's "holds something" guard turns D red.
+
+**Working around it.** (1) declare `discover.onEnter@1` too, so the view asks for what it enters;
+(2) declare a follow policy, or an X domain that covers the range.
+
+**Ticket.** None for (1)–(5).
+
+**Verified at** the ENC-1786 branch (base `cd70337`), 2026-12-01 — every re-check above as shown.
+
+---
+
 ## DC-L-1785 — A keyed source is discovered along ONE key, in compact steps; a reply retires every request it overlaps 🟡
 
 **Claim.** ENC-1785 generalises discovered space and region requests from `x` to the key
