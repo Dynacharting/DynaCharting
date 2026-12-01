@@ -2511,6 +2511,29 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
       std::memcpy(in.cols[c].data() + 4 * (base + r), &v, 4);
     }
   }
+  // ENC-1795: a played source also records each record's frame — the played
+  // key's exact compact step count (checkStreamBinding: ordered, compact form
+  // declared), refused like a discover key's when off the grid or past 2^24.
+  if (played(src.id)) {
+    const int pk = schema.keyIndex(manifest_->model().play.key);
+    if (pk < 0) {  // unreachable: checkStreamBinding refuses it
+      return ManifestResult{ManifestStatus::UnknownColumn,
+                            "the played key '" + manifest_->model().play.key +
+                                "' is not a key of the stream"};
+    }
+    const StreamKey& key = schema.keys[static_cast<std::size_t>(pk)];
+    in.frame.reserve(base + kc.count);
+    for (std::size_t r = 0; r < kc.count; ++r) {
+      float v;
+      ManifestResult res = keyColumnValue(key, kc.keys[static_cast<std::size_t>(pk)], r,
+                                          /*compact=*/true, v);
+      if (!res.ok()) {
+        res.message = "record " + std::to_string(r) + ": played " + res.message;
+        return res;
+      }
+      in.frame.push_back(static_cast<std::int32_t>(v));
+    }
+  }
   in.keys.reserve(base + kc.count);
   for (std::size_t r = 0; r < kc.count; ++r) in.keys.push_back(keyTupleOf(kc, r));
   in.wm.insert(in.wm.end(), kc.watermark.begin(), kc.watermark.end());
@@ -2546,6 +2569,9 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
     Pending p{&in, planKeyedMerge(held.keys, held.wm, in.keys, in.wm), {}, in.src->id};
     if (p.plan.rewrites.empty() && p.plan.inserts.empty()) continue;  // nothing won
     if (!p.plan.insertsAtTail) allTail = false;
+    // ENC-1795: a played source's drawn rows are one frame of its merged state,
+    // so it is never a tail append of what is drawn: merge whole, then redraw.
+    if (played(in.sourceId)) allTail = false;
     outcome.rewritten += p.plan.rewrites.size();
     pend.push_back(std::move(p));
   }
@@ -2602,6 +2628,15 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
       const ManifestModel::Source& src = *p.in->src;
       const KeyedState& held = keyed_[src.id];
       const std::size_t n = held.keys.size();
+      // ENC-1795: a played source's held rows are its merged state of every
+      // frame (`full`), not the drawn columns (one frame).
+      const bool pl = played(src.id);
+      auto heldCol = [&](std::size_t c) -> const std::uint8_t* {
+        if (pl) return c < held.full.size() && !held.full[c].empty() ? held.full[c].data()
+                                                                     : nullptr;
+        const auto hit = columns_.find(src.columns[c].bufferId);
+        return hit == columns_.end() ? nullptr : hit->second.data();
+      };
       // order[k] = (fromIn, index): a held row (index into held) or a record.
       std::vector<std::pair<bool, std::size_t>> order;
       order.reserve(n + p.plan.inserts.size());
@@ -2619,17 +2654,18 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
       rp.src = &src;
       rp.rows = order.size();
       rp.fromRow = order.size();
-      // A rewrite whose bytes differ from the held row's needs a refold.
+      // A rewrite whose bytes differ from the held row's needs a refold. (A
+      // played source is redrawn from its frame below, which decides that.)
       for (const auto& rw : p.plan.rewrites) {
-        for (std::size_t c = 0; c < src.columns.size() && !refold; ++c) {
-          const auto hit = columns_.find(src.columns[c].bufferId);
-          if (hit == columns_.end() ||
-              std::memcmp(hit->second.data() + 4 * rw.heldRow, cellOf(*p.in, c, rw.record), 4))
+        for (std::size_t c = 0; c < src.columns.size() && !refold && !pl; ++c) {
+          const std::uint8_t* h = heldCol(c);
+          if (!h || std::memcmp(h + 4 * rw.heldRow, cellOf(*p.in, c, rw.record), 4))
             refold = true;
         }
       }
       p.next.keys.reserve(order.size());
       p.next.wm.reserve(order.size());
+      if (pl) p.next.frame.reserve(order.size());
       for (std::size_t k = 0; k < order.size(); ++k) {
         const auto [fromIn, at] = order[k];
         const bool changed = fromIn || k != at || winner[at] != static_cast<std::size_t>(-1);
@@ -2637,17 +2673,18 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
         if (fromIn) {
           p.next.keys.push_back(p.in->keys[at]);
           p.next.wm.push_back(p.in->wm[at]);
+          if (pl) p.next.frame.push_back(p.in->frame[at]);
         } else {
           p.next.keys.push_back(held.keys[at]);
           p.next.wm.push_back(winner[at] == static_cast<std::size_t>(-1)
                                   ? held.wm[at]
                                   : p.in->wm[winner[at]]);
+          if (pl) p.next.frame.push_back(held.frame[at]);  // same tuple, same frame
         }
       }
       rp.cols.resize(src.columns.size());
       for (std::size_t c = 0; c < src.columns.size(); ++c) {
-        const auto hit = columns_.find(src.columns[c].bufferId);
-        const std::uint8_t* heldBytes = hit == columns_.end() ? nullptr : hit->second.data();
+        const std::uint8_t* heldBytes = heldCol(c);
         auto& dst = rp.cols[c];
         dst.resize(4 * order.size());
         for (std::size_t k = 0; k < order.size(); ++k) {
@@ -2659,10 +2696,24 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
           std::memcpy(dst.data() + 4 * k, b, 4);
         }
       }
+      if (pl) {
+        // ENC-1795: keep the merged state of every frame; draw the frame shown
+        // (which, while following, may now be a newer one). Nothing to draw
+        // when that frame's rows are byte-for-byte what is drawn already.
+        p.next.full = std::move(rp.cols);
+        Replacement fr = frameReplacement(src, p.next);
+        const std::size_t drawn = rowCount(src.id);
+        if (fr.fromRow == fr.rows && fr.rows == drawn) continue;
+        if (fr.fromRow < drawn) refold = true;  // a drawn row changed or moved
+        outcome.firstChanged = std::min(outcome.firstChanged, fr.fromRow);
+        repl.push_back(std::move(fr));
+        continue;
+      }
       outcome.firstChanged = std::min(outcome.firstChanged, rp.fromRow);
       repl.push_back(std::move(rp));
     }
-    if (ManifestResult r = replaceRows(repl, live, refold); !r.ok()) return r;
+    if (!repl.empty())
+      if (ManifestResult r = replaceRows(repl, live, refold); !r.ok()) return r;
     if (live) noteLiveEdge();
   }
   for (auto& p : pend) {
