@@ -1151,6 +1151,10 @@ ManifestResult ManifestSceneBinding::discoverStep() {
   // would leave a reference into the model dangling.
   const std::vector<ManifestModel::DiscoverEntry> entries = model.discover;
   for (const auto& d : entries) {
+    // A request is answered once its space is discovered, by a region reply or
+    // by live data that arrived meanwhile.
+    if (auto fit = inFlight_.find(d.sourceId); fit != inFlight_.end())
+      for (const XInterval& e : rows_[d.sourceId].extents) subtractExtent(fit->second, e);
     if (d.bounded) {
       const double c = 0.5 * (b0 + b1);
       const double lo = std::min(b0, std::floor(c - 0.5 * d.extent));

@@ -144,17 +144,33 @@ std::vector<std::uint8_t> vbytes(const Host& h) {
   const auto* p = h.store.getCpuData(kVb);
   return p ? std::vector<std::uint8_t>(p, p + n) : std::vector<std::uint8_t>{};
 }
+// The candles DRAW what one full build over the binding's columns, with the
+// same view, draws. Byte equality is not the oracle here: a followed or panned
+// view encodes x against a sticky X reference (ENC-1698) that a fresh build
+// anchors elsewhere, and the view transform makes up the difference. So compare
+// what is SHOWN: each candle6 instance [x, o, h, l, c, halfWidth] with x taken
+// through its manifest's view transform (shown = sx * encoded + tx).
 std::string sameAsFullBuild(const Host& h) {
   dc::Manifest ref;
   if (!ref.load(h.mb.manifestJson()).ok()) return "reference load";
+  ref.setViewInput(h.mb.manifest()->viewInput());
   if (!ref.build(h.mb.columnSource(), dc::ManifestSceneBinding::kIdBase + 16).ok())
     return "reference build";
-  for (const auto& cm : ref.compiledMarks()) {
-    const dc::Id id = cm.result.geometry.vertexBufferId;
-    const auto size = h.store.getCpuDataSize(id);
-    if (size != cm.result.bytes.size()) return cm.id + ": size differs from the full build";
-    if (size && std::memcmp(h.store.getCpuData(id), cm.result.bytes.data(), size) != 0)
-      return cm.id + ": bytes differ from the full build";
+  const dc::CompiledMark* cm = ref.compiledMark("candles");
+  if (!cm) return "no reference candles";
+  const auto& bytes = cm->result.bytes;
+  const auto size = h.store.getCpuDataSize(kVb);
+  if (size != bytes.size())
+    return "size " + std::to_string(size) + " vs the full build's " + std::to_string(bytes.size());
+  const auto ta = h.mb.manifest()->view().transform, tb = ref.view().transform;
+  const float* a = reinterpret_cast<const float*>(h.store.getCpuData(kVb));
+  const float* b = reinterpret_cast<const float*>(bytes.data());
+  for (std::size_t i = 0; i < size / 24; ++i) {
+    const double xa = ta.sx * a[6 * i] + ta.tx, xb = tb.sx * b[6 * i] + tb.tx;
+    if (std::fabs(xa - xb) > 1e-4) return "instance " + std::to_string(i) + ": shown x differs";
+    for (int l = 1; l < 6; ++l)
+      if (std::fabs(a[6 * i + l] - b[6 * i + l]) > 1e-5)
+        return "instance " + std::to_string(i) + ": lane " + std::to_string(l) + " differs";
   }
   return "";
 }
