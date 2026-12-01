@@ -20,7 +20,9 @@ const FONT_URL =
 const withFont = params.get('font') !== '0';
 
 // 2026-12-01 09:30 UTC, one bar a minute — clock-time ticks like 09:30, 10:00.
-const BASE_MS = Date.UTC(2026, 11, 1, 9, 30);
+// `?baseMs=&periodMs=` move it (ENC-1810 shot second labels like 18:58:30).
+const BASE_MS = Number(params.get('baseMs') ?? Date.UTC(2026, 11, 1, 9, 30));
+const PERIOD_MS = params.get('periodMs') ?? '60000';
 const BARS = 150;
 const BUFFER_ID = 7;
 
@@ -28,7 +30,7 @@ const schema = {
   name: 'bars',
   kind: 'ohlc-bars',
   fields: ['o', 'h', 'l', 'c'].map((name) => ({ name, dtype: 'STREAM_FIELD_DTYPE_FLOAT32' })),
-  timeBasis: { baseMs: String(BASE_MS), periodMs: '60000', epochKnown: true },
+  timeBasis: { baseMs: String(BASE_MS), periodMs: PERIOD_MS, epochKnown: true },
   retentionRecords: 1000,
   live: true,
   bufferId: BUFFER_ID,
