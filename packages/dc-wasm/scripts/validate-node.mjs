@@ -1057,6 +1057,120 @@ host.setPixelRatio(1);
 host.loadManifest(JSON.stringify(candleManifest)); // leave the v0 view for what follows
 
 // ---------------------------------------------------------------------------
+// 3g. scale.time@1 over a stream's ordinal x — ENC-1748 (manifest-view-plan
+//     SPEC D4, D9, D10). The ticket's acceptance on THIS module: loaded after a
+//     schema with a timeBasis, source.stream@1 + scale.time@1 on x ingests
+//     frames (none dropped, draw items > 0); the x axis's tick segments sit at
+//     wall-clock times — each at bar (T - baseMs) / periodMs with T on a clock
+//     grid and NOT on a round bar number (the basis starts at 00:03), and the
+//     01:15 tick is pinned at bar 72; with no timeBasis it fails by name.
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] scale.time@1 over a stream's ordinal x (ENC-1748)");
+{
+  const baseMs = 1764460800000 + 3 * 60000; // 2025-11-30 00:03 UTC
+  const periodMs = 60000;
+  const timeSchema = (withBasis) => {
+    const s = structuredClone(ohlcBarsSchema);
+    if (withBasis) s.timeBasis = { baseMs: String(baseMs), periodMs: String(periodMs), epochKnown: true };
+    else delete s.timeBasis;
+    return JSON.stringify(s);
+  };
+  const timeView = {
+    version: "dc-manifest/1",
+    id: "enc1748-stream-time",
+    data: { sources: [{ id: "bars", type: "stream", stream: "bars", fields: ["o", "h", "l", "c"], consume: "latestPerBucket" }] },
+    layout: { type: "pane" },
+    scales: [
+      { id: "xt", type: "time", domain: [0, 60], range: [-1, 1] },
+      { id: "sy", type: "linear", range: "height" },
+    ],
+    marks: [{
+      id: "candles", type: "candle", from: "bars", pipeline: "instancedCandle@1",
+      encoding: {
+        x: { scale: "xt", field: "x" },
+        yOpen: { scale: "sy", field: "o" }, yClose: { scale: "sy", field: "c" },
+        yHigh: { scale: "sy", field: "h" }, yLow: { scale: "sy", field: "l" },
+        width: { value: 0.004 },
+      },
+    }],
+    fit: [{ type: "fit.visibleX@1", scale: "sy" }],
+    follow: { type: "follow.live@1" },
+    axes: [{ type: "x", scale: "xt" }],
+  };
+  const rows = (from, to) =>
+    Array.from({ length: to - from }, (_, k) => {
+      const i = from + k;
+      const o = 100 + 20 * Math.sin(0.13 * i);
+      const c = o + (i % 2 ? 1.5 : -1.25);
+      return [i, o, Math.max(o, c) + 1, Math.min(o, c) - 1, c].map(Math.fround);
+    });
+  const hosts = [];
+  const mk = () => {
+    const h = new Module.DcEngineHost();
+    hosts.push(h);
+    assert(h.loadFont(new Uint8Array(fontBytes)) === true, "loadFont(test_font.ttf)");
+    return h;
+  };
+
+  // Acceptance 1: loaded after a schema WITH a timeBasis, frames ingest.
+  const h = mk();
+  assert(h.registerStreamSchema(timeSchema(true)).ok, "a schema with a timeBasis (base 00:03, 1 min) registers");
+  const l = h.loadManifest(JSON.stringify(timeView));
+  assert(l.ok, `source.stream@1 + scale.time@1 on x loads${l.ok ? "" : ` — ${l.error}`}`);
+  await h.render(AW, AH); // records the surface size (no WebGPU in node)
+  const fr = h.ingestFrame(barFrame(1, rows(0, 120)));
+  assert(
+    fr.ok && fr.ingestedRecords === 120 && fr.droppedFrames === 0 && fr.droppedUnboundFrames === 0,
+    `120 bars ingest, nothing dropped (${JSON.stringify(fr)})`,
+  );
+  const items = manifestView(h).filter(({ id }) => Number(id) < GUIDE_BASE);
+  assert(items.length > 0 && items[0].g.vertexCount === 120, `draw items > 0: ${items.length} candle item of ${items[0]?.g.vertexCount} instances`);
+  assert(h.guideWarnings() === "[]", `no guide warnings (${h.guideWarnings()})`);
+
+  // Acceptance 2: the tick values are wall-clock times from baseMs / periodMs.
+  const vs = JSON.parse(h.viewportState());
+  assert(vs.time && vs.time.t0 === baseMs + vs.x0 * periodMs && vs.time.t1 === baseMs + vs.x1 * periodMs,
+    `viewportState's time window is baseMs + x * periodMs (${JSON.stringify(vs.time)} for bars [${vs.x0}, ${vs.x1}])`);
+  const doc = JSON.parse(h.getSceneDocument(false));
+  const plot = doc.panes?.[String(MANIFEST_BASE + 1)]?.region;
+  const lineItem = Object.entries(doc.drawItems ?? {}).find(([id, d]) => Number(id) >= GUIDE_BASE && d.pipeline === "lineAA@1")?.[1];
+  const seg = lineItem && new Float32Array(Uint8Array.from(h.getRenderBufferBytes(doc.geometries[String(lineItem.geometryId)].vertexBufferId)).buffer);
+  // Vertical segments are the x ticks (the spine is horizontal). Each clip x
+  // back through the plot box and the view window [x0, x1] gives its bar.
+  const tickBars = [];
+  for (let i = 0; seg && i + 3 < seg.length; i += 4) {
+    if (seg[i] !== seg[i + 2]) continue;
+    const u = (seg[i] - plot.clipXMin) / (plot.clipXMax - plot.clipXMin);
+    tickBars.push(vs.x0 + u * (vs.x1 - vs.x0));
+  }
+  const tickMs = tickBars.map((b) => baseMs + b * periodMs);
+  const step = tickMs.length >= 2 ? Math.round((tickMs[1] - tickMs[0]) / 60000) * 60000 : 0;
+  const offClock = tickMs.map((t) => Math.abs(t - Math.round(t / step) * step)).reduce((a, b) => Math.max(a, b), 0);
+  assert(tickMs.length >= 3 && step > 0 && offClock < 1000,
+    `${tickMs.length} x ticks, each on the ${step / 60000}-minute CLOCK grid (worst ${offClock.toFixed(1)} ms off): ${tickMs.map((t) => new Date(Math.round(t)).toISOString().slice(11, 16)).join(" ")}`);
+  const stepBars = step / periodMs;
+  const onBarGrid = tickBars.filter((b) => Math.abs(b - Math.round(b / stepBars) * stepBars) < 0.05).length;
+  assert(onBarGrid === 0, `...and none on a round bar number (bars ${tickBars.map((b) => b.toFixed(2)).join(", ")})`);
+  const t0115 = Date.UTC(2025, 10, 30, 1, 15);
+  assert((t0115 - baseMs) / periodMs === 72 && tickBars.some((b) => Math.abs(b - 72) < 0.01),
+    "pinned: the 01:15 UTC tick is at bar 72 = (01:15 - 00:03) / 1 min");
+
+  // Acceptance 3: no timeBasis fails by name, in either order.
+  const n1 = mk();
+  assert(n1.registerStreamSchema(timeSchema(false)).ok, "a schema WITHOUT a timeBasis registers on its own");
+  const nl = n1.loadManifest(JSON.stringify(timeView));
+  assert(!nl.ok && /no timeBasis/.test(nl.error) && /scale 'xt'/.test(nl.error), `...then the manifest fails to load by name (${nl.error})`);
+  const n2 = mk();
+  assert(n2.loadManifest(JSON.stringify(timeView)).ok, "the manifest alone loads");
+  const nr = n2.registerStreamSchema(timeSchema(false));
+  assert(!nr.ok && /no timeBasis/.test(nr.error) && /scale 'xt'/.test(nr.error), `...then the schema without a timeBasis is refused by name (${nr.error})`);
+  for (const x of hosts) {
+    x.dispose?.();
+    x.delete?.();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert
 //    the methods exist on the surface (the browser harness validates pixels).
 // ---------------------------------------------------------------------------
