@@ -1171,6 +1171,54 @@ console.log("\n[manifest] scale.time@1 over a stream's ordinal x (ENC-1748)");
 }
 
 // ---------------------------------------------------------------------------
+// 3h. font.resource@1 — ENC-1796: the manifest declares its font; THIS module
+//     publishes the reference (manifestFont), waits on it by name, draws labels
+//     once the bytes are loaded, refuses bytes it cannot parse, and names
+//     NoFont for axes with no declared font. (EngineHost's resolve step is
+//     EngineHost.font.test.ts.)
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] font.resource@1 (ENC-1796)");
+{
+  assert(typeof host.manifestFont === "function", "manifestFont() present on the module");
+  assert(JSON.parse(liveCatalogue).instructions.some((u) => u.key === "font.resource@1"), "the shipped catalogue lists font.resource@1");
+  const withFont = { ...structuredClone(axisManifest), id: "enc1796-font", font: { type: "resource", src: "fonts/FiraSans-Regular.ttf" } };
+  const guidePipes = (h) => {
+    const doc = JSON.parse(h.getSceneDocument(false));
+    return Object.entries(doc.drawItems ?? {})
+      .filter(([id]) => Number(id) >= GUIDE_BASE && Number(id) < MANIFEST_BASE + 0x00800000)
+      .map(([, d]) => d.pipeline);
+  };
+  const feed = async (h) => {
+    await h.render(AW, AH);
+    const r = h.ingestColumns("ohlc", { t: cols.t, open: cols.open, high: cols.high, low: cols.low, close: cols.close });
+    assert(r.ok, `ingest ok${r.ok ? "" : ` — ${r.error}`}`);
+    await h.render(AW, AH);
+  };
+  const a = new Module.DcEngineHost();
+  const l = a.loadManifest(JSON.stringify(withFont));
+  assert(l.ok, `a manifest with a font section loads${l.ok ? "" : ` — ${l.error}`}`);
+  assert(a.manifestFont() === "fonts/FiraSans-Regular.ttf", `manifestFont() publishes the declared src (${a.manifestFont()})`);
+  await feed(a);
+  assert(!guidePipes(a).includes("textSDF@1") && /no font is loaded yet.*FiraSans/.test(a.guideWarnings()),
+    `before the host loads it: no text, and guideWarnings waits on THAT font (${a.guideWarnings()})`);
+  assert(a.loadFont(new Uint8Array([1, 2, 3, 4])) === false, "loadFont refuses bytes stb_truetype cannot parse");
+  assert(a.loadFont(new Uint8Array(fontBytes)) === true, "loadFont(test_font.ttf)");
+  await a.render(AW, AH);
+  assert(guidePipes(a).includes("textSDF@1") && a.guideWarnings() === "[]", `after loadFont the labels draw, no warning (${a.guideWarnings()})`);
+
+  const b = new Module.DcEngineHost();
+  assert(b.loadManifest(JSON.stringify(axisManifest)).ok && b.manifestFont() === "", "axes and no font: loads, manifestFont() is \"\"");
+  await feed(b);
+  assert(/NoFont/.test(b.guideWarnings()) && !guidePipes(b).includes("textSDF@1"), `...and guideWarnings names NoFont (${b.guideWarnings()})`);
+  const bad = b.loadManifest(JSON.stringify({ ...withFont, font: { type: "resource", src: "a b.ttf" } }));
+  assert(!bad.ok && /src/.test(bad.error), `a src with a space is refused naming it (${bad.error})`);
+  for (const x of [a, b]) {
+    x.dispose?.();
+    x.delete?.();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 4. render()/pick() are present (callable) but require WebGPU. We only assert
 //    the methods exist on the surface (the browser harness validates pixels).
 // ---------------------------------------------------------------------------
