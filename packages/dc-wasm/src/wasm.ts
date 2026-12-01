@@ -129,6 +129,15 @@ export interface DcEngineHostInstance {
   geometryCount(): number;
   listResources(): string;
   getBufferBytes(bufferId: number): Uint8Array;
+  /**
+   * ENC-1698 — a RENDER-store buffer (what the renderer draws: manifest marks
+   * and axes, setTextGeometry glyphs); `getBufferBytes` reads the ingest store,
+   * which never holds compiled bytes. A live heap view: copy it before the next
+   * call. Declared here by ENC-1812 (the export shipped untyped).
+   */
+  getRenderBufferBytes(bufferId: number): Uint8Array;
+  /** ENC-1698 — that buffer's content version; it moves on every write. */
+  renderBufferVersion(bufferId: number): number;
   bufferSize(bufferId: number): number;
   /**
    * Export the LIVE scene as SceneDocument JSON — the structural half of a
