@@ -2448,6 +2448,13 @@ plot box until the first `render()`.
 **Restamped** on the ENC-1696 branch (merged with `main` at `c127091`), 2026-11-30 — both
 re-checks above PASS unchanged (ratio 1).
 
+**Amended by ENC-1812 (2026-12-01): (1) was reachable from the raw module only.** The `EngineHost`
+wrapper — what customer-layer holds — had no `setPixelRatio`, so the fix above was unreachable to
+a browser app and a ratio-2 screen drew 13 px labels at 6.5 px. `EngineHost.setPixelRatio(ratio)`
+now forwards to it on the manifest-path queue (never overtaking an earlier `loadManifest`; it holds
+across manifests). Re-check: `pnpm exec vitest run packages/dc-wasm/src/EngineHost.pixelRatio.test.ts`
+(ratio 2: 128 device-px gutter and label glyphs 2x as tall; ratio 1 byte-identical to never calling it).
+
 ---
 
 ## DC-L-1696 — A manifest axis's gutter is sized at load, its y title is horizontal, and its text is ASCII 🟡
