@@ -2076,6 +2076,25 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
       keyedIn = false;
     } else {
       records += keyedRecords;
+      // ENC-1785: live keyed records discover their steps along each source's
+      // discover key, contiguous with the live data before them — the [x]
+      // layout's rule (noteLiveAppend), on the step column. Every record seen
+      // counts, a superseded one too: its key has data.
+      bool noted = false;
+      for (const auto& in : keyedIns) {
+        if (in.keys.empty()) continue;
+        const ManifestModel::Source* src = manifest_->model().source(in.sourceId);
+        const auto* d = src ? manifest_->model().findDiscover(src->id) : nullptr;
+        if (!d || d->key.empty()) continue;
+        auto c = src->columnByName.find(d->key);
+        if (c == src->columnByName.end()) continue;
+        const auto& bytes = in.cols[c->second];
+        std::vector<float> steps(bytes.size() / 4);
+        if (!steps.empty()) std::memcpy(steps.data(), bytes.data(), 4 * steps.size());
+        noteLiveAppend(rows_[src->id], steps.data(), steps.size());
+        noted = true;
+      }
+      if (noted) noteLiveEdge();
     }
   }
   out.ingestedBytes = static_cast<std::size_t>(boundBytes);
