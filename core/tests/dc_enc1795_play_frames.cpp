@@ -505,6 +505,28 @@ int main() {
         check(!rr.ok() && h.mb.playJson() == before,
               std::string("refused, nothing changed: ") + bad + " — " + rr.message);
       }
+      // Review findings: a frame whose key value would wrap int64 is refused;
+      // playState is valid JSON for any source id.
+      {
+        Host w;
+        std::string s = schema();
+        const std::string b = "1764460800000000000";
+        s.replace(s.find(b), b.size(), "9223372036854775000");
+        check(w.mb.load(manifest()).ok() && w.mb.registerStreamSchema(s).ok(),
+              "a time key based 807 ns below INT64_MAX");
+        const auto r1 = play(w, seek(100));
+        check(!r1.ok() && has(r1.message, "without overflow") &&
+                  w.mb.playJson().find("\"frame\"") == std::string::npos,
+              "seek to a frame whose value wraps int64 is refused: " + r1.message);
+        check(play(w, seek(0)).ok(), "frame 0 (value = base) is accepted");
+        Host q;
+        std::string m = manifest();
+        for (std::size_t at; (at = m.find("\"book\"")) != std::string::npos;)
+          m.replace(at, 6, R"("bo\"ok")");
+        check(q.mb.load(m).ok(), "a source id holding a quote loads");
+        check(has(q.mb.playJson(), R"("source":"bo\"ok")"),
+              "playState escapes it — " + q.mb.playJson());
+      }
       const auto ev = h.mb.evictOutside("book", 0, 5);
       check(!ev.result.ok() && has(ev.result.message, "is played"),
             "evictOutside on the played source: " + ev.result.message);
