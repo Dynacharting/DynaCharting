@@ -893,6 +893,7 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
     `lo > hi is refused by name (${bad.error})`);
   S.dispose?.();
   S.delete?.();
+  console.log("\n[manifest] keyed per-key merge, continued (ENC-1784)");
   fr = B.ingestFrame(keyedFrame([[1, 100.5, 0, 11, 60], [2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 40, 50]]));
   assert(fr.ok, "B: the winners, in order, in one frame");
   const vA = manifestView(A);

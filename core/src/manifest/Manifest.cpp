@@ -70,7 +70,7 @@ ManifestResult Manifest::load(const std::string& jsonText,
   // ENC-1786: full precision, so a number written as an exact key value
   // (%.17g) reads back as that value — the schema and the region ranges are
   // parsed this way too (StreamSchema.cpp), and discover.start@1 compares them.
-  d.Parse(jsonText.c_str());
+  d.Parse<rapidjson::kParseFullPrecisionFlag>(jsonText.c_str());
   if (d.HasParseError() || !d.IsObject()) {
     return fail(ManifestStatus::BadJson, "manifest: invalid JSON object");
   }
