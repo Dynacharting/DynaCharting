@@ -163,6 +163,7 @@ ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out);
 struct KeyRange {
   int key{-1};       // index into the schema's keys
   std::string name;  // the key's name
+  StreamKey::Dtype dtype{StreamKey::Dtype::Int64};  // the key's (which arm lo/hi hold)
   StreamKey::Scalar lo;
   StreamKey::Scalar hi;
 };
@@ -177,6 +178,6 @@ ManifestResult parseKeyRanges(const std::string& json, const StreamSchema& schem
                               std::vector<KeyRange>& out);
 // The protojson form of `ranges` (int64 as decimal strings, float64 exact), the
 // form parseKeyRanges reads back unchanged.
-std::string keyRangesJson(const StreamSchema& schema, const std::vector<KeyRange>& ranges);
+std::string keyRangesJson(const std::vector<KeyRange>& ranges);
 
 }  // namespace dc

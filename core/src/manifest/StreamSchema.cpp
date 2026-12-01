@@ -535,6 +535,7 @@ ManifestResult parseKeyRanges(const std::string& json, const StreamSchema& schem
     }
     kr.key = ki;
     const StreamKey& key = schema.keys[static_cast<std::size_t>(ki)];
+    kr.dtype = key.dtype;
     if (key.kind != StreamKey::Kind::Ordered) {
       return bad(at + "key '" + kr.name +
                      "' is CATEGORICAL; only an ORDERED key is rangeable (a region always "
@@ -557,7 +558,7 @@ ManifestResult parseKeyRanges(const std::string& json, const StreamSchema& schem
   return {};
 }
 
-std::string keyRangesJson(const StreamSchema& schema, const std::vector<KeyRange>& ranges) {
+std::string keyRangesJson(const std::vector<KeyRange>& ranges) {
   auto scalar = [](StreamKey::Dtype d, const StreamKey::Scalar& v) {
     if (d == StreamKey::Dtype::Int64)
       return std::string(R"({"int64Value":")") + std::to_string(v.i) + "\"}";
@@ -567,7 +568,7 @@ std::string keyRangesJson(const StreamSchema& schema, const std::vector<KeyRange
   };
   std::string out = "[";
   for (const KeyRange& r : ranges) {
-    const StreamKey::Dtype d = schema.keys[static_cast<std::size_t>(r.key)].dtype;
+    const StreamKey::Dtype d = r.dtype;
     if (out.size() > 1) out += ",";
     // Key names come from a validated schema; escape the two JSON metacharacters.
     std::string name;

@@ -1214,7 +1214,8 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     std::vector<bool> named(schema->keys.size(), false);
     for (const KeyRange& r : ranges) {
       if (r.key < 0 || static_cast<std::size_t>(r.key) >= schema->keys.size() ||
-          schema->keys[static_cast<std::size_t>(r.key)].name != r.name)
+          schema->keys[static_cast<std::size_t>(r.key)].name != r.name ||
+          schema->keys[static_cast<std::size_t>(r.key)].dtype != r.dtype)
         return refuse(ManifestStatus::BadParam,
                       "range over '" + r.name + "' names no key of stream '" + stream + "'");
       const StreamKey& k = schema->keys[static_cast<std::size_t>(r.key)];
@@ -1453,7 +1454,10 @@ std::string ManifestSceneBinding::takeRegionRequestsJson() {
     if (out.size() > 1) out += ",";
     out += R"({"id":)" + std::to_string(q.id) + R"(,"source":")" + esc(q.source) +
            R"(","stream":")" + esc(q.stream) + R"(","x0":)" + exact(q.x0) + R"(,"x1":)" +
-           exact(q.x1) + "}";
+           exact(q.x1);
+    // ENC-1785: a KEYED request's ranges, as protojson KeyRange (treaty).
+    if (!q.ranges.empty()) out += R"(,"ranges":)" + keyRangesJson(q.ranges);
+    out += "}";
   }
   return out + "]";
 }
@@ -1563,6 +1567,7 @@ ManifestResult ManifestSceneBinding::discoverStep() {
           KeyRange kr;
           kr.key = sch->keyIndex(key->name);
           kr.name = key->name;
+          kr.dtype = key->dtype;
           kr.lo = stepValue(*key, static_cast<std::int64_t>(w.x0));
           kr.hi = stepValue(*key, static_cast<std::int64_t>(w.x1) - 1);
           q.ranges.push_back(std::move(kr));
@@ -1679,7 +1684,41 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
     // ENC-1718 (Nick, on the ticket): a discovered source measures its space in
     // bars, so its stream must be bucketed — an unbucketed stream carries no
     // time basis and its x is no bar ordinal.
-    if (const auto* d = m.model().findDiscover(src.id); d && !s.hasTimeBasis) {
+    // ENC-1785: a KEYED stream has no time basis (and no x lane). Its source is
+    // discovered along the key its marks place x by, in that key's compact
+    // steps — the keyed form of a bar ordinal (base + n * step is the time
+    // basis, generalised): the key must be ORDERED (rangeable) and the source's
+    // column must hold the step count, never a value narrowed to f32.
+    const auto* dk = m.model().findDiscover(src.id);
+    const int dki = dk && s.keyed() ? s.keyIndex(dk->key) : -1;  // -1: refused above
+    if (dk && s.keyed() && dki >= 0) {
+      const auto* d = dk;
+      const std::string unit = d->rediscover ? d->rediscoverPath : d->boundPath;
+      const StreamKey& k = s.keys[static_cast<std::size_t>(dki)];
+      if (k.kind != StreamKey::Kind::Ordered) {
+        return ManifestResult{ManifestStatus::BadParam,
+                              label + ": " + unit + " discovers this source along key '" +
+                                  k.name + "', which is CATEGORICAL: only an ordered key "
+                                  "has ranges to discover",
+                              src.id, "discover"};
+      }
+      bool compact = k.compactOnWire;
+      auto pref = src.keyForm.find(k.name);
+      if (pref != src.keyForm.end())
+        compact = pref->second == ManifestModel::Source::KeyForm::Compact;
+      if (!compact) {
+        return ManifestResult{ManifestStatus::BadParam,
+                              label + ": " + unit + " discovers this source in steps of key '" +
+                                  k.name + "', but its column holds the full value, not the "
+                                  "step count: " +
+                                  (k.compactOffered
+                                       ? "prefer `keyForm: {\"" + k.name + "\": \"compact\"}`"
+                                       : std::string("the stream's schema declares no compact "
+                                                     "form for it (a key with no steps has no "
+                                                     "bars to discover)")),
+                              src.id, "discover"};
+      }
+    } else if (const auto* d = dk; d && !s.keyed() && !s.hasTimeBasis) {
       return ManifestResult{ManifestStatus::BadParam,
                             label + ": " + (d->rediscover ? d->rediscoverPath : d->boundPath) +
                                 " discovers this source in bars, but the stream's schema "
