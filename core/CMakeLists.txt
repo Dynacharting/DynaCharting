@@ -755,6 +755,15 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1786_discover_start PRIVATE dc)
   add_test(NAME dc_enc1786_discover_start COMMAND dc_enc1786_discover_start)
+  # ENC-1795 (chart-fill SPEC D-z): play.frames@1 — a view keyed by (time at the
+  # frame rate, price, level) plays forward and scrubs back, each frame equal to
+  # the per-key merged state of that key value, also after a region fills
+  # earlier frames.
+  add_executable(dc_enc1795_play_frames
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1795_play_frames.cpp"
+  )
+  target_link_libraries(dc_enc1795_play_frames PRIVATE dc)
+  add_test(NAME dc_enc1795_play_frames COMMAND dc_enc1795_play_frames)
   # ...and the no-FMA guard, tested in a build where fusing CAN happen: the
   # decoder's own TU compiled with -mfma -ffp-contract=fast, plus a control that
   # must fuse. x86-64 GCC/Clang only; SKIP (77) on a CPU with no FMA unit.

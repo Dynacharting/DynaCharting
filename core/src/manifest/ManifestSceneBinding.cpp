@@ -2740,7 +2740,9 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
         Replacement fr = frameReplacement(src, p.next);
         const std::size_t drawn = rowCount(src.id);
         if (fr.fromRow == fr.rows && fr.rows == drawn) continue;
-        if (fr.fromRow < drawn) refold = true;  // a drawn row changed or moved
+        // A frame is drawn as one full build over its rows, never as an append
+        // to the frame drawn before it (which may be another frame entirely).
+        refold = true;
         outcome.firstChanged = std::min(outcome.firstChanged, fr.fromRow);
         repl.push_back(std::move(fr));
         continue;

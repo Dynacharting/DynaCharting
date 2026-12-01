@@ -304,7 +304,7 @@ int main() {
     const auto rr = h.mb.ingestRegionRanges("depth", ranges, rb.data(), rb.size());
     check(rr.result.ok(), "region reply over frames 0..12 merged " + rr.result.message);
     check(isFrame(h, ref, 15).empty(), "frame 15 (not in the region) is still drawn");
-    check(h.store.getCpuDataVersion(h.mb.manifest()->compiledMarks()[0].result.geometry.vertexBufferId) ==
+    check(h.store.getCpuDataVersion(ptsBuf) ==
               vBefore,
           "a region that does not touch the shown frame writes no vertex byte");
     check(has(h.mb.playJson(), R"("held":[0,19])"), "held frames now 0..19 — " + h.mb.playJson());
