@@ -1,5 +1,6 @@
 #pragma once
 #include "dc/ids/Id.hpp"
+#include "dc/text/SdfCoverage.hpp"
 
 #include <cstdint>
 #include <string>
@@ -60,8 +61,10 @@ public:
   // Parameters
   void setGlyphPx(std::uint32_t px) { glyphPx_ = px; }
   std::uint32_t glyphPx() const { return glyphPx_; }
-  void setSdfRange(std::uint32_t r) { sdfRange_ = r; }
-  std::uint32_t sdfRange() const { return sdfRange_; }
+  // ENC-1810 — the SDF spread is fixed (dc::kSdfSpreadTexels): the textSDF@1
+  // shader derives its one-pixel AA width from the field's slope per texel, so
+  // the encoding is a constant shared with it, not a per-atlas knob.
+  std::uint32_t sdfRange() const { return kSdfSpreadTexels; }
   void setAtlasSize(std::uint32_t s);
 
   // When false, stores raw rasterized alpha instead of SDF.
@@ -72,13 +75,6 @@ public:
 private:
   std::uint32_t atlasSize_{1024};
   std::uint32_t glyphPx_{48};
-  // ENC-1810 — the SDF spread in atlas px: the field is exact Euclidean
-  // distance to the outline (stbtt_GetGlyphSDF) out to this far either side of
-  // the edge, and each glyph's cell carries this much margin (GlyphInfo::pad).
-  // 8 atlas px is 1.8 screen px at 11 px text with the default glyphPx (48):
-  // room for the one-pixel AA ramp plus the 2x2-quad derivative neighbourhood
-  // the textSDF@1 fragment takes its width from.
-  std::uint32_t sdfRange_{8};
   // Empty (fully outside) texels between atlas cells, so bilinear filtering
   // never reads a neighbour's field.
   std::uint32_t pad_{1};

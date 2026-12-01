@@ -170,12 +170,12 @@ bool GlyphAtlas::ensureGlyphs(const std::uint32_t* codepoints, std::uint32_t cou
 
     // ENC-1810 — the atlas cell is the ink box plus `margin` texels of field on
     // every side. SDF mode stores stb_truetype's exact Euclidean distance to the
-    // outline (stbtt_GetGlyphSDF), 128 on the edge and 127/sdfRange_ per atlas
-    // px, inside higher. It replaced a chamfer transform of the THRESHOLDED
+    // outline (stbtt_GetGlyphSDF) in the encoding dc/text/SdfCoverage.hpp
+    // defines: 128 on the edge, 127/kSdfSpreadTexels per texel, inside higher. It replaced a chamfer transform of the THRESHOLDED
     // bitmap, which put every edge on a pixel boundary (no 0 distance anywhere,
     // a stair-stepped field) and computed nothing outside the ink box, so the
     // quad clipped the outer half of each edge's AA ramp.
-    const std::uint32_t margin = useSdf_ ? sdfRange_ : 0;
+    const std::uint32_t margin = useSdf_ ? kSdfSpreadTexels : 0;
     const std::uint32_t cellW = static_cast<std::uint32_t>(gw) + 2 * margin;
     const std::uint32_t cellH = static_cast<std::uint32_t>(gh) + 2 * margin;
     std::vector<std::uint8_t> cell(static_cast<std::size_t>(cellW) * cellH, 0);
@@ -183,8 +183,7 @@ bool GlyphAtlas::ensureGlyphs(const std::uint32_t* codepoints, std::uint32_t cou
       int sw = 0, sh = 0, sx = 0, sy = 0;
       unsigned char* sdf = stbtt_GetGlyphSDF(
           &font, scale, glyphIdx, static_cast<int>(margin), 128,
-          127.0f / static_cast<float>(std::max<std::uint32_t>(sdfRange_, 1)), &sw, &sh,
-          &sx, &sy);
+          127.0f / static_cast<float>(kSdfSpreadTexels), &sw, &sh, &sx, &sy);
       // Same box as GetGlyphBitmapBox grown by `margin` (stb derives both from
       // GetGlyphBitmapBoxSubpixel with no shift), so the ink rect sits exactly
       // `margin` in. Refuse anything else rather than draw a shifted glyph.
