@@ -137,16 +137,17 @@ std::string ManifestModel::bindColumnToScale(ScaleEntry& e, const Source& src,
       auto pref = src.keyForm.find(field);
       if (pref != src.keyForm.end()) form = static_cast<int>(pref->second);
     }
-    if (!e.ordinalStream.empty() && (e.ordinalKey != key || e.ordinalKeyForm != form)) {
+    if (!e.ordinalStream.empty() && e.ordinalKey != key) {
       return "binds stream '" + src.stream + "''s " + lane + ", but the scale already maps " +
              (e.ordinalKey.empty() ? std::string("its ordinal x lane")
                                    : "its key '" + e.ordinalKey + "'") +
-             (e.ordinalKey == key ? " under another keyForm" : std::string()) +
              "; one scale maps one column's clock";
     }
     e.ordinalStream = src.stream;
     e.ordinalKey = key;
-    e.ordinalKeyForm = form;
+    if (std::find(e.ordinalKeyForms.begin(), e.ordinalKeyForms.end(), form) ==
+        e.ordinalKeyForms.end())
+      e.ordinalKeyForms.push_back(form);
     if (e.scale && e.scale->type() == ScaleType::Time)
       static_cast<TimeScale*>(e.scale.get())->setOrdinal(true);
   } else if (e.acceptsStreamX && d == DType::Timestamp) {

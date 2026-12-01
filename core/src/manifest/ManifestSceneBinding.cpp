@@ -184,14 +184,31 @@ bool insideRanges(const KeyedColumns& kc, std::size_t row, const std::vector<Key
 // (t_ms = baseMs + v * periodMs), from schema `s` alone: the x lane's timeBasis,
 // or a key's declared encoding in the form the scale's source holds it (its
 // keyForm preference, else the form the records carry).
-bool scaleClock(const StreamSchema& s, const ManifestModel::ScaleEntry& e, double& baseMs,
+// Whether a key column with keyForm preference `pref` (-1: none) holds the
+// compact step count: the preference, else the form the records carry.
+bool compactInEffect(const StreamSchema& s, const std::string& key, int pref) {
+  if (pref >= 0) return pref == static_cast<int>(ManifestModel::Source::KeyForm::Compact);
+  const int ki = s.keyIndex(key);
+  return ki >= 0 && s.keys[static_cast<std::size_t>(ki)].compactOnWire;
+}
+
+bool entryClock(const StreamSchema& s, const ManifestModel::ScaleEntry& e, double& baseMs,
                 double& periodMs, std::string* why = nullptr) {
   bool compact = false;
   if (!e.ordinalKey.empty()) {
-    const int ki = s.keyIndex(e.ordinalKey);
-    compact = e.ordinalKeyForm >= 0
-                  ? e.ordinalKeyForm == static_cast<int>(ManifestModel::Source::KeyForm::Compact)
-                  : ki >= 0 && s.keys[static_cast<std::size_t>(ki)].compactOnWire;
+    // Every bound column's preference resolves to one form (checkStreamBinding).
+    const int pref = e.ordinalKeyForms.empty() ? -1 : e.ordinalKeyForms.front();
+    compact = compactInEffect(s, e.ordinalKey, pref);
+    for (int p : e.ordinalKeyForms) {
+      if (compactInEffect(s, e.ordinalKey, p) != compact) {
+        if (why) {
+          *why = "the columns it maps hold key '" + e.ordinalKey +
+                 "' in different forms (step count and full value; their keyForm "
+                 "preferences resolve differently under this schema)";
+        }
+        return false;
+      }
+    }
   }
   return streamColumnClock(s, e.ordinalKey, compact, baseMs, periodMs, why);
 }
@@ -1835,7 +1852,7 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
       if (sc.ordinalStream != s.name) continue;
       double b = 0.0, p = 0.0;
       std::string why;
-      if (scaleClock(s, sc, b, p, &why)) continue;
+      if (entryClock(s, sc, b, p, &why)) continue;
       if (sc.ordinalKey.empty() && !s.keyed()) {
         return ManifestResult{ManifestStatus::BadParam,
                               label + ": scale '" + sc.id + "' (" + sc.instruction +
@@ -2876,6 +2893,15 @@ ManifestResult ManifestSceneBinding::setViewportInput(const std::string& json) {
   return setViewportInput(in);
 }
 
+bool ManifestSceneBinding::scaleClock(const std::string& scaleId, double& baseMs,
+                                      double& periodMs) const {
+  if (!manifest_) return false;
+  const ManifestModel::ScaleEntry* e = manifest_->model().scaleEntry(scaleId);
+  const StreamSchema* s =
+      e && !e->ordinalStream.empty() ? streamSchemaByName(e->ordinalStream) : nullptr;
+  return s && entryClock(*s, *e, baseMs, periodMs);
+}
+
 std::string ManifestSceneBinding::viewportJson() const {
   if (!manifest_) return R"({"loaded":false})";
   const ViewState& v = manifest_->view();
@@ -2894,7 +2920,7 @@ std::string ManifestSceneBinding::viewportJson() const {
                                 : nullptr;
   // ENC-1805: or a keyed key column, through the key's declared encoding.
   double b = 0.0, p = 0.0;
-  if (sch && scaleClock(*sch, *xs, b, p)) {
+  if (sch && entryClock(*sch, *xs, b, p)) {
     auto ms = [](double t) {  // epoch-ms needs 13+ digits; num()'s %.9g has 9
       char buf[40];
       std::snprintf(buf, sizeof buf, "%.17g", t);
@@ -3018,10 +3044,7 @@ ManifestResult ManifestSceneBinding::refreshGuides() {
     return true;
   };
   auto basis = [this](const std::string& scaleId, double& baseMs, double& periodMs) {
-    const ManifestModel::ScaleEntry* e = manifest_->model().scaleEntry(scaleId);
-    const StreamSchema* s =
-        e && !e->ordinalStream.empty() ? streamSchemaByName(e->ordinalStream) : nullptr;
-    return s && scaleClock(*s, *e, baseMs, periodMs);
+    return scaleClock(scaleId, baseMs, periodMs);
   };
   const GuideContext ctx{*manifest_, manifest_->model().layout, box_, measure, haveFont, basis};
 
