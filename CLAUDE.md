@@ -237,8 +237,9 @@ bash packages/dc-wasm/scripts/wasm-census.sh                                  # 
 report unless the probe module equals the committed artifact byte for byte — then
 reads function names from the link map. (It used `--profiling-funcs` until
 ENC-1756; at `-O3` any name-bearing relink perturbs wasm-opt's output, so that
-probe could never match again.) A PRESENT therefore means *emitted by wasm-ld*:
-wasm-opt may since have inlined it into its callers. Run it **before** doing any
+probe could never match again.) A PRESENT therefore means *linked* (emitted by
+wasm-ld); wasm-opt may since have inlined, merged or dropped it. ABSENT is still
+a hard absence. Run it **before** doing any
 binding work: the thing you intend to export may not be reachable, which is a
 different problem with a different fix.
 

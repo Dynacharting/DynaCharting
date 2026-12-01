@@ -2503,7 +2503,7 @@ a target: this is heavy software and its current size is acceptable. Three thing
 2. **It measures the committed bytes, not a build.** The wasm is committed and rebuilt by hand
    (CLAUDE.md, *WASM / browser build*), so a source change that would grow it does not trip the
    budget until someone rebuilds and commits the artifact.
-3. **It covers the `.wasm` only.** `dc_engine_host.js` (~275 KB) and the transfer
+3. **It covers the `.wasm` only.** `dc_engine_host.js` (~275 KB at -O0; 119 KB since ENC-1756) and the transfer
    (compressed) size are not budgeted.
 
 > **Restamped by ENC-1756 (2026-12-01):** the module is now linked at `-O3` and is
@@ -2578,6 +2578,111 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 
 ---
 
+## DC-L-1756 — The browser wasm is -O3 now, so it no longer declares its wasm features, carries no runtime assertions, and a C++ exception escaping to JS has no message 🟡
+
+**Claim.** Until ENC-1756 `build-wasm.sh` passed no `-O` flag, so every committed
+`dc_engine_host` was compiled **and linked** at -O0. It now passes `-O3` (the constant
+`OPT_LEVEL`) on both, and changes nothing else: not `CMAKE_BUILD_TYPE` (Release would add
+`-DNDEBUG` and turn RapidJSON's asserts off), and no `-s` setting or wasm feature flag.
+`core/CMakeLists.txt` is untouched, and the `build.ninja` link line is the old one with `-O3` in
+front. What that buys, measured:
+
+| | before (`bc1d70c`, -O0) | after (`bcbef0b`, -O3) |
+|---|---:|---:|
+| `dc_engine_host.wasm` | 6,932,613 B (gzip -9: 2,126,375) | **1,754,495 B** (gzip -9: 564,596) |
+| `dc_engine_host.js` | 276,591 B (gzip -9: 61,201) | **119,381 B** (gzip -9: 27,821) |
+| e2e `loadManifest`, the shipped export from JS, cold median: real-candle / real-heavy | 789 / 1,148 µs | **80.5 / 111 µs** |
+| in-engine load (parse+validate+compile+scene): real-candle / real-heavy | 616 / 1,047 µs | 42 / 66 µs |
+| `ingestColumns` 1 row onto 1,000: real-candle / real-heavy | 23.6 / 57.2 ms | **1.06 / 2.45 ms** |
+| `new DcEngineHost()` (Node, one call, pre-ENC-1796 tree) | ~92 ms | ~0.5 ms |
+| Chrome 158, one page load: instantiate / `new DcEngineHost()` / first `loadManifest` / 40-row ingest | 47.7 / 111.6 / 126.2 / 37.6 ms | 18.0 / 1.1 / 18.8 / 4.2 ms |
+
+The before column is main's committed artifact, which a -O0 rebuild of `bc1d70c` reproduces byte
+for byte. Timings come from ENC-1724's harness
+(`specs/2026-11-30-manifest-view-plan/enc-1724/` in the workspace), run as `run-1756.sh`: it
+differs from `run.sh` only in taking the optimisation flag for the "as shipped" configure (so its
+own byte-identity `cmp` still holds, and it passed both runs), compiling the bench TU at that
+flag too (RapidJSON is header code instantiated in the TU, so an -O0 harness over an -O3 library
+measured parse 67 µs and ingest 9.0 ms, a mix nobody ships), patching the two realistic manifests
+for SPEC D5's mandatory fit (one `fit.lifetime@1` replacing `yp`'s `domainFrom`), and timing only
+those two. Node 24.19, pinned to one core of a Ryzen 7 5800XT, on a **shared box**: load average
+3–10 during the before run, ~4 during the after run, so read the ratios, not the third digit.
+Two cross-checks agree: the after run's separate all-`-O3` column gives the same ingest
+(1,064 vs 1,059 µs), and the after e2e repeated at 78.6 µs. ENC-1724 measured 24 µs in-engine at
+-O3 on `9ab52f3`; it is ~42 µs now because ENC-1697 to ENC-1796 added work to the load. Of the
+80.5 µs e2e, about 39 µs is JS/Embind marshalling around the engine call.
+
+**-O3 was chosen, not assumed.** The same source built at -O2, -O3 and -Os, then five
+interleaved rounds of ENC-1724's bench (pre-ENC-1796 tree): -O2 and -O3 ran at the same speed
+(real-candle load 75.9 vs 76.6 µs, 1-row ingest 1.94 vs 1.99 ms, medians), and -O3 was 53 KB
+smaller (1,743,686 vs 1,796,654 B). -Os was 10% smaller again (1,566,464 B) but loaded 70% slower
+(128 µs) and ingested 15% slower (2.29 ms). In Chrome all three render the identical framebuffer.
+
+What an optimised link changes, besides speed and size. Each of these follows from `-O3` alone:
+
+1. **The module no longer declares its wasm features.** The optimised link strips the
+   `target_features` custom section, so "what features does it use" can no longer be read off the
+   artifact. It is checked by **validation** instead. The -O0 module declared exactly eight:
+   mutable-globals, nontrapping-float-to-int, bulk-memory, sign-ext, reference-types, multivalue,
+   bulk-memory-opt, call-indirect-overlong. The -O3 module validates under exactly that set, and an
+   MVP-only validation rejects it (the control). It has no SIMD, atomics, shared memory, exception-
+   handling, tail-call or GC instruction, and its memory is `(memory 260 32768)`, not shared. The
+   independent review (ENC-1756) dropped the eight one at a time: the module now *needs* only
+   nontrapping-fptoint, sign-ext and bulk-memory(-opt), so the requirement shrank, it did not grow.
+   The JS glue has no `SharedArrayBuffer`, `Atomics` or `crossOriginIsolated`, so nothing needs
+   cross-origin isolation, before or after.
+2. **emcc turns `ASSERTIONS` off at -O1 and above** (`tools/link.py`: `if settings.OPT_LEVEL >= 1:
+   default_setting('ASSERTIONS', 0)`), and with it the stack-overflow check (`checkStackCookie`:
+   6 references before, 0 after), `EXCEPTION_STACK_TRACES` and the descriptive `abort()` messages.
+   A stack overflow is now undetected memory corruption, not an abort.
+3. **A C++ exception that escapes into JS is no longer an `Error`.** The -O0 glue declared
+   `class EmscriptenEH extends Error` and filled in the message via `getExceptionMessage`; the -O3
+   glue has `class EmscriptenEH{}` and no `getExceptionMessage`. So `(e as Error).message` on a
+   thrown C++ exception (an escaped `std::runtime_error`, say) reads `undefined`. Exceptions caught
+   inside C++, which is every designed path (`loadManifest`/`ingestColumns` return `{ok, error}`),
+   are unaffected.
+4. **Import names are minified**, which is what removed §C7's `encode` false positive.
+5. **`wasm-census.sh` had to change.** Any name-bearing relink perturbs the -O3 output, so it now
+   gates on a map-only relink, byte for byte (DC-L-1112's ENC-1756 restamp).
+
+Browser behaviour did not change in what was measured: in Chrome 158.0.8127.36, headless with
+`--enable-unsafe-webgpu --enable-features=Vulkan --ignore-gpu-blocklist --use-angle=vulkan`, on
+the NVIDIA Ampere GPU (`adapter.info`: vendor `nvidia`, architecture `ampere`,
+`isFallbackAdapter: false`), the -O0 and -O3 modules both `loadManifest` a candle+line manifest,
+ingest 40 candles and render 2 draw calls through WebGPU, and the two **framebuffers are
+SHA-256-identical** (`1600cdb6…`). Control: 39 candles hash differently (`bb3f2fa6…`), so the hash
+does see the scene. Firefox was not tested (out of scope by Nick's call, 2026-12-01). The build is
+byte-reproducible across checkout paths: a clone at a second path, and the reviewer's at a third
+of a different length, produced the committed sha256 `6c3c4d45…` / js `cef8b93f…`.
+
+**Re-check.**
+```bash
+grep -E '^ *(FLAGS|LINK_FLAGS) =' build-wasm/build.ninja | grep -vc -- '-O3'     # 0: every line carries -O3
+grep -E '^ *FLAGS =' build-wasm/build.ninja | grep -c NDEBUG                      # 0: asserts stay on
+B=~/emsdk/upstream/bin; W=packages/dc-wasm/wasm/dc_engine_host.wasm
+$B/wasm-opt $W --mvp-features --enable-mutable-globals --enable-nontrapping-float-to-int \
+  --enable-bulk-memory --enable-sign-ext --enable-reference-types --enable-multivalue \
+  --enable-bulk-memory-opt --enable-call-indirect-overlong -o /dev/null && echo VALID   # VALID
+$B/wasm-opt $W --mvp-features -o /dev/null 2>/dev/null || echo REJECTED                   # REJECTED (the control)
+grep -c 'class EmscriptenEH{}' packages/dc-wasm/wasm/dc_engine_host.js                   # 1 (2 and 3 above)
+```
+
+**Working around it.** For (2) and (3), a debug build is one line: set `OPT_LEVEL="-O0"` in
+`build-wasm.sh` locally and rebuild (never commit it; `pnpm test`'s sections test fails on an -O0
+module, which is the guard). To catch an escaped C++ exception's text in production, catch it in
+C++ at the binding and return it as `{ok:false, error}`, which is the pattern every manifest
+method already follows.
+
+**Ticket.** None: (1)–(4) are the known price of an optimised build, recorded so nobody reads
+them as regressions. Re-enabling `-sASSERTIONS` or `-sSTACK_OVERFLOW_CHECK` in the shipped
+module would be a separate decision (it adds a setting, so it is outside ENC-1756's
+"optimisation level only").
+
+**Verified at** `bcbef0b` (ENC-1756 merged with ENC-1796 `bc1d70c`), 2026-12-01: every re-check
+above as shown, plus `pnpm test` 520/520 and `validate-node.mjs` PASS.
+
+---
+
 ## DC-L-1112 — The browser wasm contains 66 of the core's 178 translation units, and 16 whole subsystems are not in it at all 🔴
 
 > **Restamped by ENC-1756 (2026-12-01): the module is linked at `-O3`, and the census
@@ -2586,10 +2691,12 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 > IMPORT, EXPORT, FUNCTION and ELEM change bytes, so the probe could never pass its own gate.
 > `wasm-census.sh` now relinks with only `-Wl,--Map` and `-Wl,--why-extract`, requires the
 > probe to equal the artifact **byte for byte, with no strip**, and reads demangled function
-> names from the link map's CODE section. So PRESENT now means *emitted by wasm-ld* (after
-> `--gc-sections`, before wasm-opt). wasm-opt may then inline a small function into its callers,
-> so its code is there without a function index of its own. ABSENT is unchanged: wasm-opt adds
-> no code. At `bcbef0b` (ENC-1756 merged with ENC-1796): `ok probe module == committed artifact,
+> names from the link map's CODE section. So PRESENT now means *linked*, i.e. emitted by wasm-ld
+> after `--gc-sections` and before wasm-opt. wasm-opt then inlines, merges identical functions and
+> drops what became unreachable. Of 2,502 unique link-map names, 1,713 survive as their own
+> function in a `--profiling-funcs` build (`dc::EncodePass::compileInto` is inlined, for one), so a
+> PRESENT function's code may live on in its callers, or as an identical twin, or not at all.
+> ABSENT is unchanged: wasm-opt adds no code. At `bcbef0b` (ENC-1756 merged with ENC-1796): `ok probe module == committed artifact,
 > byte for byte (sha256 6c3c4d457cd74f11…)`, **84 of 196** extracted, the same 16 zero-code
 > subsystems, EncodePass/LinearScale PRESENT, serializeScene/Recipe ABSENT. The gate was seen
 > to fail: with the -O0 artifact put back in place it exits **2**. The `--profiling-funcs`
