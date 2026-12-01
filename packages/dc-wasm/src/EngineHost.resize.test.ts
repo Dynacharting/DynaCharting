@@ -288,7 +288,8 @@ describe("EngineHost: an in-flight frame does not undo a resize (ENC-1814)", () 
     // The drag stops; a couple more frames settle it.
     for (let i = 0; i < 3; i++) await browserFrame(null);
     expect([t.canvas.width, t.canvas.height]).toEqual([600, 350]);
-    const last = t.putImageData.mock.calls.at(-1)![0] as ImageData;
+    const calls = t.putImageData.mock.calls;
+    const last = calls[calls.length - 1][0] as ImageData;
     expect([last.width, last.height]).toEqual([600, 350]);
     t.host.shutdown();
   });
