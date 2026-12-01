@@ -79,12 +79,14 @@ const char* kSchema = R"JSON({"name":"s1","fields":[{"name":"v","dtype":"STREAM_
    "encoding":{"compact":{"base":{"int64Value":"1000"},"step":{"int64Value":"10"},
      "countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}}]})JSON";
 
-// A dot chart: x by key step, y by v under a fixed 0..20 fit.
+// A dot chart: x by key step (steps 0,1,2 -> clip x -0.5, 0, +0.5), y by v under
+// a fixed 0..20 fit onto clip [-1, 1]. Literal clip ranges, so the expected
+// pixels follow from the data alone.
 const char* kManifest = R"({"version":"dc-manifest/1","id":"dots",
 "data":{"sources":[{"id":"d","type":"stream","stream":"s1","keys":["t"],"fields":["v"],
   "consume":"latestPerBucket","keyForm":{"t":"compact"}}]},
-"scales":[{"id":"sx","type":"linear","domainFrom":{"data":"d","field":"t"},"range":"width"},
-  {"id":"sy","type":"linear","range":"height"}],
+"scales":[{"id":"sx","type":"linear","domain":[-1,3],"range":[-1,1]},
+  {"id":"sy","type":"linear","range":[-1,1]}],
 "marks":[{"id":"p","type":"point","from":"d",
   "encoding":{"x":{"scale":"sx","field":"t"},"y":{"scale":"sy","field":"v"}}}],
 "fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":20}]})";
@@ -185,7 +187,7 @@ int main() {
   check(lr.ok(), "mark.point manifest loads [" + lr.message + "]");
   check(h.mb.setSurfaceSize(W, H).ok(), "surface size set");
 
-  // Three keys at steps 0,1,2 -> clip x -1, 0, +1. The middle one is the probe.
+  // Three keys at steps 0,1,2 -> clip x -0.5, 0, +0.5. The middle one is the probe.
   check(live(h, {{1000, 4.f, 1}, {1010, 5.f, 1}, {1020, 4.f, 1}}), "frame 1 rows land");
   const auto* p = h.mb.manifest() ? h.mb.manifest()->compiledMark("p") : nullptr;
   check(p && p->pipeline == "points@1", "the mark draws on points@1");
