@@ -321,3 +321,92 @@ describe("EngineHost manifest path (ENC-1743) — real wasm", () => {
     host.shutdown();
   });
 });
+
+// ENC-1746 — setViewportInput / viewportState behind the same render guard.
+describe("EngineHost viewport input (ENC-1746) — real wasm", () => {
+  const holdManifest = { ...manifest, follow: { type: "follow.holdOnPan@1" } };
+  type View = { loaded: boolean; following: boolean; x0: number; x1: number };
+  const view = (host: EngineHost): View => JSON.parse(host.viewportState()!) as View;
+
+  async function mounted(m: object, onManifestResult?: (o: ManifestOutcome) => void) {
+    const host = await readyHost(onManifestResult);
+    host.registerStreamSchema(JSON.stringify(schema));
+    expect(host.loadManifest(JSON.stringify(m)).ok).toBe(true);
+    host.ingestFrame(barFrame(7, 20));
+    return host;
+  }
+
+  it("pan stops follow, reset resumes it; data and draw items are untouched", async () => {
+    const host = await mounted(holdManifest);
+    expect(view(host)).toMatchObject({ loaded: true, following: true });
+    // The window starts over all of discovered space, and a pan cannot leave
+    // it; zoom in on the newest edge (follow survives a zoom) to make room.
+    expect(host.setViewportInput(JSON.stringify({ op: "zoom", factor: 4, anchor: 1 })).ok).toBe(true);
+    const v0 = view(host);
+    expect(v0.following).toBe(true);
+    const items = host.drawItemCount();
+    const pan = host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.5 }));
+    expect(pan).toMatchObject({ op: "setViewportInput", ok: true, deferred: false });
+    const v1 = view(host);
+    expect(v1.following).toBe(false);
+    expect(v1.x0).toBeLessThan(v0.x0);
+    expect(v1.x1 - v1.x0).toBeCloseTo(v0.x1 - v0.x0);
+    expect(host.drawItemCount()).toBe(items);
+    // holdOnPan: a new bar does not resume follow.
+    host.ingestFrame(barFrame(7, 1));
+    expect(view(host).following).toBe(false);
+    expect(host.setViewportInput(JSON.stringify({ op: "reset" })).ok).toBe(true);
+    expect(view(host).following).toBe(true);
+    host.shutdown();
+  });
+
+  it("zoom narrows the window about its anchor", async () => {
+    const host = await mounted(holdManifest);
+    const v0 = view(host);
+    expect(host.setViewportInput(JSON.stringify({ op: "zoom", factor: 2, anchor: 1 })).ok).toBe(true);
+    const v1 = view(host);
+    expect(v1.x1 - v1.x0).toBeCloseTo((v0.x1 - v0.x0) / 2);
+    expect(v1.x1).toBeCloseTo(v0.x1);
+    host.shutdown();
+  });
+
+  it("a refusal carries the engine's message", async () => {
+    const host = await readyHost();
+    const r = host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.5 }));
+    expect(r).toMatchObject({ ok: false, deferred: false });
+    expect(r.error).toMatch(/no manifest is loaded/);
+    host.shutdown();
+    const loaded = await mounted(holdManifest);
+    const bad = loaded.setViewportInput(JSON.stringify({ op: "spin" }));
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toMatch(/unknown op 'spin'/);
+    loaded.shutdown();
+  });
+
+  it("mid-render: input is deferred and runs in order after a queued manifest; viewportState is null", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    setRendering(host, true);
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(holdManifest));
+    host.ingestFrame(barFrame(7, 20));
+    const pan = host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.5 }));
+    expect(pan).toMatchObject({ op: "setViewportInput", ok: true, deferred: true });
+    expect(host.viewportState()).toBeNull();
+    setRendering(host, false);
+    drain(host);
+    expect(outcomes.map((o) => `${o.op}:${o.ok}`)).toEqual([
+      "registerStreamSchema:true",
+      "loadManifest:true",
+      "ingestFrame:true",
+      "setViewportInput:true",
+    ]);
+    expect(view(host).following).toBe(false);
+    host.shutdown();
+  });
+
+  it("viewportState is null before the module is ready", () => {
+    const host = new EngineHost({ factory: realFactory });
+    expect(host.viewportState()).toBeNull();
+  });
+});

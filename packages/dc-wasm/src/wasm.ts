@@ -193,6 +193,16 @@ export interface DcEngineHostInstance {
    * Refused (nothing changed) while a beginFrame transaction is open.
    */
   clearManifest(): { ok: boolean; error: string };
+  /**
+   * One viewport input on the loaded manifest view (ENC-1698, SPEC D5):
+   * `{"op":"pan","dx":f}` (dx in window-widths, + = later x),
+   * `{"op":"zoom","factor":k,"anchor":a}` (k > 1 zooms in; a in [0,1] stays put)
+   * or `{"op":"reset"}`. A pan/zoom only refits the view transform; it never
+   * re-encodes data. A pan back in time stops follow (holdOnPan until reset).
+   */
+  setViewportInput(json: string): { ok: boolean; error: string };
+  /** The view's window as JSON: loaded, following, x0/x1, extent, transform (ENC-1698). */
+  viewportState(): string;
   delete(): void;
 }
 
