@@ -645,6 +645,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   queue_.clear();  // ENC-1718: requests were for the previous view
   inFlight_.clear();
+  startAsked_.clear();  // ENC-1786: the new manifest's starting ranges are asked anew
   if (ManifestResult s = sync(*manifest_); !s.ok()) return s;
   return discoverStep();
 }
@@ -1690,10 +1691,65 @@ std::vector<ManifestSceneBinding::XInterval> ManifestSceneBinding::regionsInFlig
   return it == inFlight_.end() ? std::vector<XInterval>{} : it->second;
 }
 
+// Queue one region request per piece of [w0, w1) (discover-axis steps) not in
+// `known`, snapped out to whole bars, and hold each in flight. A keyed request
+// carries the discover key's range, inclusive, in its own units.
+void ManifestSceneBinding::askFor(const std::string& sourceId, const ManifestModel::Source& src,
+                                  const StreamSchema& sch, const StreamKey* key,
+                                  const std::vector<XInterval>& known, double w0, double w1) {
+  std::vector<XInterval> want{XInterval{w0, w1}};
+  for (const XInterval& e : known) subtractExtent(want, e);
+  // Whole bars: snap each piece outward, merging any two that then touch.
+  std::vector<XInterval> snapped;
+  for (const XInterval& w : want)
+    addExtent(snapped, XInterval{std::floor(w.x0), std::ceil(w.x1)});
+  for (const XInterval& w : snapped) {
+    RegionRequest q;
+    q.id = nextRequestId_++;
+    q.source = sourceId;
+    q.stream = src.stream;
+    q.x0 = w.x0;
+    q.x1 = w.x1;
+    if (key) {
+      // SPEC D-s (i): the discover key's range, inclusive, in its own units;
+      // every other key left out, so all of it is asked for.
+      KeyRange kr;
+      kr.key = sch.keyIndex(key->name);
+      kr.name = key->name;
+      kr.dtype = key->dtype;
+      kr.lo = stepValue(*key, static_cast<std::int64_t>(w.x0));
+      kr.hi = stepValue(*key, static_cast<std::int64_t>(w.x1) - 1);
+      q.ranges.push_back(std::move(kr));
+    }
+    queue_.push_back(std::move(q));
+    // Unmerged: each request is retired whole by the reply that answers it.
+    inFlight_[sourceId].push_back(w);
+  }
+}
+
 ManifestResult ManifestSceneBinding::discoverStep() {
   if (!manifest_) return {};
   const ManifestModel& model = manifest_->model();
   if (model.discover.empty()) return {};
+  // ENC-1786 (chart-fill SPEC D-s (iv)): a declared STARTING RANGE is asked
+  // once per load, as soon as the stream's schema is known — before any data,
+  // and whatever the X window is (before data it is the scale's placeholder,
+  // not a place in the stream, so it plays no part here).
+  for (const auto& d : model.discover) {
+    if (!d.started || startAsked_.count(d.sourceId)) continue;
+    const ManifestModel::Source* src = model.source(d.sourceId);
+    const StreamSchema* sch = src ? streamSchemaByName(src->stream) : nullptr;
+    if (!sch) continue;  // nothing can answer yet: asked when the schema arrives
+    const StreamKey* key = src->keyed() ? discoverKeyOf(*src, *sch) : nullptr;
+    if (src->keyed() && (!key || !key->compactOffered)) continue;  // binding refuses it
+    startAsked_.insert(d.sourceId);
+    double s0 = 0.0, s1 = 0.0;
+    std::string why;
+    if (!startSteps(d, key, s0, s1, &why)) continue;  // checkStreamBinding refuses it
+    std::vector<XInterval> known = rows_[d.sourceId].extents;
+    for (const XInterval& e : inFlight_[d.sourceId]) addExtent(known, e);
+    askFor(d.sourceId, *src, *sch, key, known, s0, s1);
+  }
   const ViewState& v = manifest_->view();
   if (v.xScaleId.empty()) return {};
   const double wx0 = std::min(v.x0, v.x1);
@@ -1740,8 +1796,12 @@ ManifestResult ManifestSceneBinding::discoverStep() {
           continue;
         }
       }
+      // ENC-1786: before the source holds anything the bound is centred on the
+      // X scale's placeholder window, which is no place in the stream; it must
+      // not clip a starting range asked before any data.
       auto fit = inFlight_.find(d.sourceId);
-      if (fit != inFlight_.end()) {
+      const Rows& held = rows_[d.sourceId];
+      if (fit != inFlight_.end() && (!held.extents.empty() || held.hasLiveEnd)) {
         std::vector<XInterval> clipped;
         for (const XInterval& e : fit->second) {
           const XInterval c2{std::max(e.x0, lo), std::min(e.x1, hi)};
@@ -1774,34 +1834,7 @@ ManifestResult ManifestSceneBinding::discoverStep() {
         w1 = std::min(w1, static_cast<double>(v1));
         if (!(w1 > w0)) continue;
       }
-      std::vector<XInterval> want{XInterval{w0, w1}};
-      for (const XInterval& e : known) subtractExtent(want, e);
-      // Whole bars: snap each piece outward, merging any two that then touch.
-      std::vector<XInterval> snapped;
-      for (const XInterval& w : want)
-        addExtent(snapped, XInterval{std::floor(w.x0), std::ceil(w.x1)});
-      for (const XInterval& w : snapped) {
-        RegionRequest q;
-        q.id = nextRequestId_++;
-        q.source = d.sourceId;
-        q.stream = src->stream;
-        q.x0 = w.x0;
-        q.x1 = w.x1;
-        if (key) {
-          // SPEC D-s (i): the discover key's range, inclusive, in its own units;
-          // every other key left out, so all of it is asked for.
-          KeyRange kr;
-          kr.key = sch->keyIndex(key->name);
-          kr.name = key->name;
-          kr.dtype = key->dtype;
-          kr.lo = stepValue(*key, static_cast<std::int64_t>(w.x0));
-          kr.hi = stepValue(*key, static_cast<std::int64_t>(w.x1) - 1);
-          q.ranges.push_back(std::move(kr));
-        }
-        queue_.push_back(std::move(q));
-        // Unmerged: each request is retired whole by the reply that answers it.
-        inFlight_[d.sourceId].push_back(w);
-      }
+      askFor(d.sourceId, *src, *sch, key, known, w0, w1);
     }
   }
   return firstError;
@@ -3305,6 +3338,7 @@ void ManifestSceneBinding::clear() {
   keyed_.clear();        // ENC-1784
   queue_.clear();        // ENC-1718
   inFlight_.clear();
+  startAsked_.clear();   // ENC-1786
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();
   dropUnregFrames_ = dropUnregBytes_ = dropUnboundFrames_ = dropUnboundBytes_ = 0;
