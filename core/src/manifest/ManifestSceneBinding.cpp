@@ -1834,17 +1834,20 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
 ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool live,
                                                 KeyedOutcome& outcome) {
   outcome = KeyedOutcome{};
+  // `sourceId` is copied: a rewrite that changes bytes re-loads the manifest
+  // (appendRows), which frees the model the sources point into.
   struct Pending {
     KeyedIn* in;
     KeyedMergePlan plan;
     KeyedState next;  // committed only on success
+    std::string sourceId;
   };
   std::vector<Pending> pend;
   bool allTail = live;
   for (auto& in : ins) {
     if (in.keys.empty()) continue;
     const KeyedState& held = keyed_[in.src->id];
-    Pending p{&in, planKeyedMerge(held.keys, held.wm, in.keys, in.wm), {}};
+    Pending p{&in, planKeyedMerge(held.keys, held.wm, in.keys, in.wm), {}, in.src->id};
     if (p.plan.rewrites.empty() && p.plan.inserts.empty()) continue;  // nothing won
     if (!p.plan.insertsAtTail) allTail = false;
     outcome.rewritten += p.plan.rewrites.size();
@@ -1956,7 +1959,7 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
     if (ManifestResult r = replaceRows(repl, live); !r.ok()) return r;
     if (live) noteLiveEdge();
   }
-  for (auto& p : pend) keyed_[p.in->src->id] = std::move(p.next);
+  for (auto& p : pend) keyed_[p.sourceId] = std::move(p.next);
   return {};
 }
 

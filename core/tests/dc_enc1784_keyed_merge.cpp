@@ -130,7 +130,7 @@ std::string sameAsFullBuild(const Host& h) {
 
 // ---- the 1-key stream: t (int64, FULL on the wire, compact offered: 1000 + 10n)
 const char* kS1 = R"JSON({"name":"s1","fields":[{"name":"v","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
- "live":true,"bufferId":7,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
+ "live":false,"bufferId":7,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
  "keys":[{"name":"t","dtype":"STREAM_KEY_DTYPE_INT64","kind":"STREAM_KEY_KIND_ORDERED",
    "encoding":{"compact":{"base":{"int64Value":"1000"},"step":{"int64Value":"10"},
      "countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}}]})JSON";
@@ -145,8 +145,7 @@ std::string m1(const std::string& keyForm) {
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
   "encoding":{"x":{"scale":"sx","field":"t"},"y":{"scale":"sy","field":"v"}}}],
-"fit":[{"type":"fit.lifetime@1","scale":"sy"}],
-"follow":{"type":"follow.live@1"}})";
+"fit":[{"type":"fit.lifetime@1","scale":"sy"}]})";
 }
 
 struct R1 {
