@@ -175,59 +175,79 @@ void rangeSteps(const StreamKey& k, const StreamKey::Scalar& lo, const StreamKey
 
 // ===== ENC-1786 — discover.start@1's starting range, as discover-axis steps ===
 // One bound, as the manifest wrote it, in the units of `key` (nullptr: the
-// [x][fields] layout's bar ordinal, a number). An INT64 key takes an integral
-// number exact in a double (|v| <= 2^53) or a decimal string (exact always); a
+// [x][fields] layout's bar ordinal, a number). An INT64 key takes an integer
+// literal (held exactly by the unit) or a decimal string; a number written with
+// a fraction or an exponent only when it is integral and exact (|v| < 2^53). A
 // FLOAT64 key and a bar ordinal take a number. Never converted by guessing.
-bool startBound(const StreamKey* key, bool isText, double v, const std::string& text,
-                StreamKey::Scalar& out, std::string* why) {
+struct StartBoundIn {
+  bool isText;
+  bool isInt;
+  double num;
+  std::int64_t i;
+  const std::string& text;
+};
+bool startBound(const StreamKey* key, const StartBoundIn& b, StreamKey::Scalar& out,
+                std::string* why) {
   const bool int64 = key && key->dtype == StreamKey::Dtype::Int64;
-  if (isText) {
+  if (b.isText) {
     if (!int64) {
-      *why = "'" + text + "' is a string, but " +
+      *why = "'" + b.text + "' is a string, but " +
              (key ? "key '" + key->name + "' is FLOAT64: write a JSON number"
                   : std::string("a bar ordinal is a JSON number"));
       return false;
     }
     std::int64_t v = 0;
-    const char* b = text.data();
-    const char* e = b + text.size();
-    const auto res = std::from_chars(b, e, v);
-    if (text.empty() || res.ec != std::errc() || res.ptr != e) {
-      *why = "'" + text + "' is not a decimal int64 for key '" + key->name + "'";
+    const char* p = b.text.data();
+    const char* e = p + b.text.size();
+    const auto res = std::from_chars(p, e, v);
+    if (b.text.empty() || res.ec != std::errc() || res.ptr != e) {
+      *why = "'" + b.text + "' is not a decimal int64 for key '" + key->name + "'";
       return false;
     }
     out.i = v;
     return true;
   }
   if (!int64) {
-    out.f = v;
+    out.f = b.num;
     return true;
   }
+  if (b.isInt) {  // an integer literal: exact at any int64 magnitude
+    out.i = b.i;
+    return true;
+  }
+  // Written with a fraction or an exponent: a double. Exact only below 2^53
+  // (2^53 + 1 already reads back as 2^53, so 2^53 itself is ambiguous).
   constexpr double kExact = 9007199254740992.0;  // 2^53
-  if (v != std::floor(v) || std::fabs(v) > kExact) {
-    *why = v != std::floor(v)
-               ? num(v) + " is not an integer, and key '" + key->name + "' is INT64"
-               : num(v) + " is past 2^53, where a JSON number is not exact: write key '" +
-                     key->name + "''s value as a decimal string";
+  if (b.num != std::floor(b.num)) {
+    *why = num(b.num) + " is not an integer, and key '" + key->name + "' is INT64";
     return false;
   }
-  out.i = static_cast<std::int64_t>(v);
+  if (!(std::fabs(b.num) < kExact)) {
+    *why = num(b.num) + " is not exact as a JSON number with a fraction or exponent past "
+           "2^53: write key '" + key->name + "''s value as an integer literal or a decimal string";
+    return false;
+  }
+  out.i = static_cast<std::int64_t>(b.num);
   return true;
 }
 
 // discover.start@1's [lo, hi] (inclusive, in the axis's own units) as the
-// half-open steps [s0, s1) of the discover axis whose values lie in it — on a
-// KEYED source only the REQUESTABLE ones (rangeSteps). False, saying why, when
-// a bound cannot be read, lo > hi, or no step lies in the range: a starting
-// range that could ask for nothing is a manifest error, never a silent no-op.
+// half-open steps [s0, s1) of the discover axis whose values lie in it — only
+// the REQUESTABLE ones: on a KEYED source rangeSteps'; on the [x][fields]
+// layout the bar ordinals an f32 x lane holds exactly, |x| <= 2^24 (beyond it
+// two bars are one f32). False, saying why, when a bound cannot be read,
+// lo > hi, or no such step lies in the range: a starting range that could ask
+// for nothing is a manifest error, never a silent no-op.
 bool startSteps(const ManifestModel::DiscoverEntry& d, const StreamKey* key, double& s0,
                 double& s1, std::string* why) {
   StreamKey::Scalar lo, hi;
-  if (!startBound(key, d.startLoIsText, d.startLoNum, d.startLoText, lo, why)) {
+  if (!startBound(key, {d.startLoIsText, d.startLoIsInt, d.startLoNum, d.startLoInt, d.startLoText},
+                  lo, why)) {
     *why = "lo: " + *why;
     return false;
   }
-  if (!startBound(key, d.startHiIsText, d.startHiNum, d.startHiText, hi, why)) {
+  if (!startBound(key, {d.startHiIsText, d.startHiIsInt, d.startHiNum, d.startHiInt, d.startHiText},
+                  hi, why)) {
     *why = "hi: " + *why;
     return false;
   }
@@ -237,8 +257,9 @@ bool startSteps(const ManifestModel::DiscoverEntry& d, const StreamKey* key, dou
     return false;
   }
   if (!key) {
-    s0 = std::ceil(lo.f);
-    s1 = std::floor(hi.f) + 1.0;
+    const double L = static_cast<double>(kStepLimit);
+    s0 = std::max(std::ceil(lo.f), -L);
+    s1 = std::min(std::floor(hi.f) + 1.0, L + 1.0);
   } else {
     std::int64_t n0 = 0, n1 = 0;
     rangeSteps(*key, lo, hi, n0, n1);
@@ -248,7 +269,8 @@ bool startSteps(const ManifestModel::DiscoverEntry& d, const StreamKey* key, dou
   if (!(s1 > s0)) {
     *why = key ? "no requestable step of key '" + key->name +
                      "' lies in [lo, hi] (a step is base + n * step, |n| <= 2^24)"
-               : std::string("no bar ordinal (an integer) lies in [lo, hi]");
+               : std::string("no holdable bar ordinal lies in [lo, hi] (an integer x with "
+                             "|x| <= 2^24, which the f32 x lane holds exactly)");
     return false;
   }
   return true;
@@ -2074,6 +2096,34 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
                       std::to_string(ks->second.keys.size()) +
                       " rows merged under the old ones; re-load the manifest to start "
                       "the source over");
+    }
+  }
+  // ENC-1786 (review finding): requests in flight and a starting range already
+  // asked are held in the discover key's STEPS. If the new schema moves those
+  // steps (another dtype, base or step), they name other values now: drop that
+  // source's requests (queued and in flight) and ask its starting range anew,
+  // in the new steps. An unchanged encoding (or the [x][fields] bar ordinal)
+  // keeps them.
+  if (manifest_) {
+    const StreamSchema* old = streamSchemaByName(s.name);
+    for (const auto& src : manifest_->model().sources) {
+      if (src.stream != s.name || !src.keyed() || !old) continue;
+      const auto* d = manifest_->model().findDiscover(src.id);
+      if (!d || d->key.empty()) continue;
+      const int oi = old->keyIndex(d->key), ni = s.keyIndex(d->key);
+      bool same = oi >= 0 && ni >= 0;
+      if (same) {
+        const StreamKey& a = old->keys[static_cast<std::size_t>(oi)];
+        const StreamKey& b = s.keys[static_cast<std::size_t>(ni)];
+        same = a.dtype == b.dtype && a.compactOffered == b.compactOffered &&
+               a.compactBase == b.compactBase && a.compactStep == b.compactStep;
+      }
+      if (same) continue;
+      inFlight_.erase(src.id);
+      queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
+                                  [&](const RegionRequest& q) { return q.source == src.id; }),
+                   queue_.end());
+      startAsked_.erase(src.id);
     }
   }
   // One name <-> one buffer id: the new schema supersedes any binding of
