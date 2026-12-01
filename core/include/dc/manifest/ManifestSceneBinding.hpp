@@ -189,8 +189,9 @@ class ManifestSceneBinding {
   // its units. A source.columns@1 source has no x lane, so it has no extents.
   //
   //   * A live append (ingestFrame / ingestColumns) is CONTIGUOUS with the live
-  //     data before it: it discovers [min(new x, previous live end), max(new x)]
-  //     (closed on the right, so stored as [lo, nextafter(hi))). Space between
+  //     data before it: it discovers [min(new x, previous live end), max(new x)
+  //     + 1) — x is a bar ordinal and a record discovers its whole bar
+  //     (ENC-1718; ENC-1717 stored [lo, nextafter(hi))). Space between
   //     a region and the live tail stays undiscovered until something covers it.
   //   * A region (ingestRegion) discovers exactly [x0, x1) — also when it holds
   //     no records: that space is discovered-and-EMPTY, never an error and never
@@ -526,6 +527,13 @@ class ManifestSceneBinding {
   // the first time a viewport input puts the window in force. Sticky until the
   // next load, so a reset leaves an identity transform rather than detaching.
   bool viewBase_{false};
+
+  // ENC-1718 — the discover step (see takeRegionRequests) and its state.
+  ManifestResult discoverStep();
+  static void subtractExtent(std::vector<XInterval>& ext, XInterval iv);
+  std::vector<RegionRequest> queue_;
+  std::unordered_map<std::string, std::vector<XInterval>> inFlight_;  // per source
+  std::uint64_t nextRequestId_{1};
 
   // ENC-1695 — registered stream schemas, by buffer id.
   std::unordered_map<std::uint32_t, StreamSchema> schemas_;
