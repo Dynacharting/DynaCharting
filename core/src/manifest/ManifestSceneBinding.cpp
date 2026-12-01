@@ -12,6 +12,7 @@
 #include <rapidjson/document.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -170,6 +171,109 @@ void rangeSteps(const StreamKey& k, const StreamKey::Scalar& lo, const StreamKey
   while (m < V1 - 1 && !scalarLess(d, hi, stepValue(k, m + 1))) ++m;
   while (m >= V0 && scalarLess(d, hi, stepValue(k, m))) --m;
   n1 = m + 1;
+}
+
+// ===== ENC-1786 — discover.start@1's starting range, as discover-axis steps ===
+// One bound, as the manifest wrote it, in the units of `key` (nullptr: the
+// [x][fields] layout's bar ordinal, a number). An INT64 key takes an integer
+// literal (held exactly by the unit) or a decimal string; a number written with
+// a fraction or an exponent only when it is integral and exact (|v| < 2^53). A
+// FLOAT64 key and a bar ordinal take a number. Never converted by guessing.
+struct StartBoundIn {
+  bool isText;
+  bool isInt;
+  double num;
+  std::int64_t i;
+  const std::string& text;
+};
+bool startBound(const StreamKey* key, const StartBoundIn& b, StreamKey::Scalar& out,
+                std::string* why) {
+  const bool int64 = key && key->dtype == StreamKey::Dtype::Int64;
+  if (b.isText) {
+    if (!int64) {
+      *why = "'" + b.text + "' is a string, but " +
+             (key ? "key '" + key->name + "' is FLOAT64: write a JSON number"
+                  : std::string("a bar ordinal is a JSON number"));
+      return false;
+    }
+    std::int64_t v = 0;
+    const char* p = b.text.data();
+    const char* e = p + b.text.size();
+    const auto res = std::from_chars(p, e, v);
+    if (b.text.empty() || res.ec != std::errc() || res.ptr != e) {
+      *why = "'" + b.text + "' is not a decimal int64 for key '" + key->name + "'";
+      return false;
+    }
+    out.i = v;
+    return true;
+  }
+  if (!int64) {
+    out.f = b.num;
+    return true;
+  }
+  if (b.isInt) {  // an integer literal: exact at any int64 magnitude
+    out.i = b.i;
+    return true;
+  }
+  // Written with a fraction or an exponent: a double. Exact only below 2^53
+  // (2^53 + 1 already reads back as 2^53, so 2^53 itself is ambiguous).
+  constexpr double kExact = 9007199254740992.0;  // 2^53
+  if (b.num != std::floor(b.num)) {
+    *why = num(b.num) + " is not an integer, and key '" + key->name + "' is INT64";
+    return false;
+  }
+  if (!(std::fabs(b.num) < kExact)) {
+    *why = num(b.num) + " is not exact as a JSON number with a fraction or exponent past "
+           "2^53: write key '" + key->name + "''s value as an integer literal or a decimal string";
+    return false;
+  }
+  out.i = static_cast<std::int64_t>(b.num);
+  return true;
+}
+
+// discover.start@1's [lo, hi] (inclusive, in the axis's own units) as the
+// half-open steps [s0, s1) of the discover axis whose values lie in it — only
+// the REQUESTABLE ones: on a KEYED source rangeSteps'; on the [x][fields]
+// layout the bar ordinals an f32 x lane holds exactly, |x| <= 2^24 (beyond it
+// two bars are one f32). False, saying why, when a bound cannot be read,
+// lo > hi, or no such step lies in the range: a starting range that could ask
+// for nothing is a manifest error, never a silent no-op.
+bool startSteps(const ManifestModel::DiscoverEntry& d, const StreamKey* key, double& s0,
+                double& s1, std::string* why) {
+  StreamKey::Scalar lo, hi;
+  if (!startBound(key, {d.startLoIsText, d.startLoIsInt, d.startLoNum, d.startLoInt, d.startLoText},
+                  lo, why)) {
+    *why = "lo: " + *why;
+    return false;
+  }
+  if (!startBound(key, {d.startHiIsText, d.startHiIsInt, d.startHiNum, d.startHiInt, d.startHiText},
+                  hi, why)) {
+    *why = "hi: " + *why;
+    return false;
+  }
+  const StreamKey::Dtype dt = key ? key->dtype : StreamKey::Dtype::Float64;
+  if (scalarLess(dt, hi, lo)) {
+    *why = "lo is greater than hi";
+    return false;
+  }
+  if (!key) {
+    const double L = static_cast<double>(kStepLimit);
+    s0 = std::max(std::ceil(lo.f), -L);
+    s1 = std::min(std::floor(hi.f) + 1.0, L + 1.0);
+  } else {
+    std::int64_t n0 = 0, n1 = 0;
+    rangeSteps(*key, lo, hi, n0, n1);
+    s0 = static_cast<double>(n0);
+    s1 = static_cast<double>(n1);
+  }
+  if (!(s1 > s0)) {
+    *why = key ? "no requestable step of key '" + key->name +
+                     "' lies in [lo, hi] (a step is base + n * step, |n| <= 2^24)"
+               : std::string("no holdable bar ordinal lies in [lo, hi] (an integer x with "
+                             "|x| <= 2^24, which the f32 x lane holds exactly)");
+    return false;
+  }
+  return true;
 }
 
 // Does decoded record `row` lie inside every range?
@@ -563,6 +667,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   queue_.clear();  // ENC-1718: requests were for the previous view
   inFlight_.clear();
+  startAsked_.clear();  // ENC-1786: the new manifest's starting ranges are asked anew
   if (ManifestResult s = sync(*manifest_); !s.ok()) return s;
   return discoverStep();
 }
@@ -1608,10 +1713,65 @@ std::vector<ManifestSceneBinding::XInterval> ManifestSceneBinding::regionsInFlig
   return it == inFlight_.end() ? std::vector<XInterval>{} : it->second;
 }
 
+// Queue one region request per piece of [w0, w1) (discover-axis steps) not in
+// `known`, snapped out to whole bars, and hold each in flight. A keyed request
+// carries the discover key's range, inclusive, in its own units.
+void ManifestSceneBinding::askFor(const std::string& sourceId, const ManifestModel::Source& src,
+                                  const StreamSchema& sch, const StreamKey* key,
+                                  const std::vector<XInterval>& known, double w0, double w1) {
+  std::vector<XInterval> want{XInterval{w0, w1}};
+  for (const XInterval& e : known) subtractExtent(want, e);
+  // Whole bars: snap each piece outward, merging any two that then touch.
+  std::vector<XInterval> snapped;
+  for (const XInterval& w : want)
+    addExtent(snapped, XInterval{std::floor(w.x0), std::ceil(w.x1)});
+  for (const XInterval& w : snapped) {
+    RegionRequest q;
+    q.id = nextRequestId_++;
+    q.source = sourceId;
+    q.stream = src.stream;
+    q.x0 = w.x0;
+    q.x1 = w.x1;
+    if (key) {
+      // SPEC D-s (i): the discover key's range, inclusive, in its own units;
+      // every other key left out, so all of it is asked for.
+      KeyRange kr;
+      kr.key = sch.keyIndex(key->name);
+      kr.name = key->name;
+      kr.dtype = key->dtype;
+      kr.lo = stepValue(*key, static_cast<std::int64_t>(w.x0));
+      kr.hi = stepValue(*key, static_cast<std::int64_t>(w.x1) - 1);
+      q.ranges.push_back(std::move(kr));
+    }
+    queue_.push_back(std::move(q));
+    // Unmerged: each request is retired whole by the reply that answers it.
+    inFlight_[sourceId].push_back(w);
+  }
+}
+
 ManifestResult ManifestSceneBinding::discoverStep() {
   if (!manifest_) return {};
   const ManifestModel& model = manifest_->model();
   if (model.discover.empty()) return {};
+  // ENC-1786 (chart-fill SPEC D-s (iv)): a declared STARTING RANGE is asked
+  // once per load, as soon as the stream's schema is known — before any data,
+  // and whatever the X window is (before data it is the scale's placeholder,
+  // not a place in the stream, so it plays no part here).
+  for (const auto& d : model.discover) {
+    if (!d.started || startAsked_.count(d.sourceId)) continue;
+    const ManifestModel::Source* src = model.source(d.sourceId);
+    const StreamSchema* sch = src ? streamSchemaByName(src->stream) : nullptr;
+    if (!sch) continue;  // nothing can answer yet: asked when the schema arrives
+    const StreamKey* key = src->keyed() ? discoverKeyOf(*src, *sch) : nullptr;
+    if (src->keyed() && (!key || !key->compactOffered)) continue;  // binding refuses it
+    startAsked_.insert(d.sourceId);
+    double s0 = 0.0, s1 = 0.0;
+    std::string why;
+    if (!startSteps(d, key, s0, s1, &why)) continue;  // checkStreamBinding refuses it
+    std::vector<XInterval> known = rows_[d.sourceId].extents;
+    for (const XInterval& e : inFlight_[d.sourceId]) addExtent(known, e);
+    askFor(d.sourceId, *src, *sch, key, known, s0, s1);
+  }
   const ViewState& v = manifest_->view();
   if (v.xScaleId.empty()) return {};
   const double wx0 = std::min(v.x0, v.x1);
@@ -1658,8 +1818,12 @@ ManifestResult ManifestSceneBinding::discoverStep() {
           continue;
         }
       }
+      // ENC-1786: before the source holds anything the bound is centred on the
+      // X scale's placeholder window, which is no place in the stream; it must
+      // not clip a starting range asked before any data.
       auto fit = inFlight_.find(d.sourceId);
-      if (fit != inFlight_.end()) {
+      const Rows& held = rows_[d.sourceId];
+      if (fit != inFlight_.end() && (!held.extents.empty() || held.hasLiveEnd)) {
         std::vector<XInterval> clipped;
         for (const XInterval& e : fit->second) {
           const XInterval c2{std::max(e.x0, lo), std::min(e.x1, hi)};
@@ -1692,34 +1856,7 @@ ManifestResult ManifestSceneBinding::discoverStep() {
         w1 = std::min(w1, static_cast<double>(v1));
         if (!(w1 > w0)) continue;
       }
-      std::vector<XInterval> want{XInterval{w0, w1}};
-      for (const XInterval& e : known) subtractExtent(want, e);
-      // Whole bars: snap each piece outward, merging any two that then touch.
-      std::vector<XInterval> snapped;
-      for (const XInterval& w : want)
-        addExtent(snapped, XInterval{std::floor(w.x0), std::ceil(w.x1)});
-      for (const XInterval& w : snapped) {
-        RegionRequest q;
-        q.id = nextRequestId_++;
-        q.source = d.sourceId;
-        q.stream = src->stream;
-        q.x0 = w.x0;
-        q.x1 = w.x1;
-        if (key) {
-          // SPEC D-s (i): the discover key's range, inclusive, in its own units;
-          // every other key left out, so all of it is asked for.
-          KeyRange kr;
-          kr.key = sch->keyIndex(key->name);
-          kr.name = key->name;
-          kr.dtype = key->dtype;
-          kr.lo = stepValue(*key, static_cast<std::int64_t>(w.x0));
-          kr.hi = stepValue(*key, static_cast<std::int64_t>(w.x1) - 1);
-          q.ranges.push_back(std::move(kr));
-        }
-        queue_.push_back(std::move(q));
-        // Unmerged: each request is retired whole by the reply that answers it.
-        inFlight_[d.sourceId].push_back(w);
-      }
+      askFor(d.sourceId, *src, *sch, key, known, w0, w1);
     }
   }
   return firstError;
@@ -1837,7 +1974,7 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
     const int dki = dk && s.keyed() ? s.keyIndex(dk->key) : -1;  // -1: refused above
     if (dk && s.keyed() && dki >= 0) {
       const auto* d = dk;
-      const std::string unit = d->rediscover ? d->rediscoverPath : d->boundPath;
+      const std::string unit = d->unitPath();
       const StreamKey& k = s.keys[static_cast<std::size_t>(dki)];
       if (k.kind != StreamKey::Kind::Ordered) {
         return ManifestResult{ManifestStatus::BadParam,
@@ -1864,11 +2001,26 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
       }
     } else if (const auto* d = dk; d && !s.keyed() && !s.hasTimeBasis) {
       return ManifestResult{ManifestStatus::BadParam,
-                            label + ": " + (d->rediscover ? d->rediscoverPath : d->boundPath) +
+                            label + ": " + d->unitPath() +
                                 " discovers this source in bars, but the stream's schema "
                                 "has no timeBasis (an unbucketed stream has no bars to "
                                 "discover)",
                             src.id, "discover"};
+    }
+    // ENC-1786: discover.start@1's [lo, hi] is in the discover axis's own
+    // units, which only the schema types — so it is read here, where the two
+    // meet, and refused by name if it could ask for nothing.
+    if (dk && dk->started && (!s.keyed() || dki >= 0)) {
+      const StreamKey* k = s.keyed() ? &s.keys[static_cast<std::size_t>(dki)] : nullptr;
+      double s0 = 0.0, s1 = 0.0;
+      std::string why;
+      if (!startSteps(*dk, k, s0, s1, &why)) {
+        return ManifestResult{ManifestStatus::BadParam,
+                              label + ": " + dk->startPath + " declares a starting range " +
+                                  (k ? "over key '" + k->name + "'" : std::string("in bars")) +
+                                  " that cannot be asked for: " + why,
+                              src.id, dk->startPath};
+      }
     }
     // ENC-1748: scale.time@1 over the stream's ordinal x shows each bar at its
     // wall-clock time, t = baseMs + x * periodMs — which only the time basis
@@ -1944,6 +2096,34 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
                       std::to_string(ks->second.keys.size()) +
                       " rows merged under the old ones; re-load the manifest to start "
                       "the source over");
+    }
+  }
+  // ENC-1786 (review finding): requests in flight and a starting range already
+  // asked are held in the discover key's STEPS. If the new schema moves those
+  // steps (another dtype, base or step), they name other values now: drop that
+  // source's requests (queued and in flight) and ask its starting range anew,
+  // in the new steps. An unchanged encoding (or the [x][fields] bar ordinal)
+  // keeps them.
+  if (manifest_) {
+    const StreamSchema* old = streamSchemaByName(s.name);
+    for (const auto& src : manifest_->model().sources) {
+      if (src.stream != s.name || !src.keyed() || !old) continue;
+      const auto* d = manifest_->model().findDiscover(src.id);
+      if (!d || d->key.empty()) continue;
+      const int oi = old->keyIndex(d->key), ni = s.keyIndex(d->key);
+      bool same = oi >= 0 && ni >= 0;
+      if (same) {
+        const StreamKey& a = old->keys[static_cast<std::size_t>(oi)];
+        const StreamKey& b = s.keys[static_cast<std::size_t>(ni)];
+        same = a.dtype == b.dtype && a.compactOffered == b.compactOffered &&
+               a.compactBase == b.compactBase && a.compactStep == b.compactStep;
+      }
+      if (same) continue;
+      inFlight_.erase(src.id);
+      queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
+                                  [&](const RegionRequest& q) { return q.source == src.id; }),
+                   queue_.end());
+      startAsked_.erase(src.id);
     }
   }
   // One name <-> one buffer id: the new schema supersedes any binding of
@@ -3208,6 +3388,7 @@ void ManifestSceneBinding::clear() {
   keyed_.clear();        // ENC-1784
   queue_.clear();        // ENC-1718
   inFlight_.clear();
+  startAsked_.clear();   // ENC-1786
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();
   dropUnregFrames_ = dropUnregBytes_ = dropUnboundFrames_ = dropUnboundBytes_ = 0;

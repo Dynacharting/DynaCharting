@@ -667,11 +667,18 @@ class ManifestSceneBinding {
 
   // ENC-1718 — the discover step (see takeRegionRequests) and its state.
   ManifestResult discoverStep();
+  // ENC-1786: queue requests for [w0, w1) less `known` (shared by
+  // discover.onEnter@1 and discover.start@1).
+  void askFor(const std::string& sourceId, const ManifestModel::Source& src,
+              const StreamSchema& sch, const StreamKey* key,
+              const std::vector<XInterval>& known, double w0, double w1);
   void noteLiveEdge();
   static void subtractExtent(std::vector<XInterval>& ext, XInterval iv);
   std::vector<RegionRequest> queue_;
   std::unordered_map<std::string, std::vector<XInterval>> inFlight_;  // per source
   std::uint64_t nextRequestId_{1};
+  // ENC-1786: sources whose discover.start@1 range this load has asked for.
+  std::unordered_set<std::string> startAsked_;
 
   // ENC-1695 — registered stream schemas, by buffer id.
   std::unordered_map<std::uint32_t, StreamSchema> schemas_;

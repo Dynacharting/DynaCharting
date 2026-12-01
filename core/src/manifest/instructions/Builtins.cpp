@@ -163,6 +163,7 @@ void registerBuiltinInstructions(InstructionRegistry& r) {
   registerFollowHoldOnPanV1(r);  // ENC-1698
   registerDiscoverOnEnterV1(r);  // ENC-1718
   registerDiscoverBoundV1(r);    // ENC-1718
+  registerDiscoverStartV1(r);    // ENC-1786
   registerFontResourceV1(r);     // ENC-1796
 }
 
