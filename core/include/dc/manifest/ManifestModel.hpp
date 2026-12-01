@@ -149,6 +149,16 @@ struct ManifestModel {
     //                     row's x REWRITES that row in place; last write wins.
     enum class Consume { None, Append, LatestPerBucket };
     Consume consume{Consume::None};
+    // ENC-1784 (chart-fill SPEC D-g, D-h, D-k, D-m) — a source on a KEYED stream
+    // declares the keys it uses, by name (non-empty iff the source is keyed). Its
+    // columns are then `streamKeys` followed by `streamFields` — there is no `x`
+    // — and its rows are one per key tuple, merged by watermark (the higher
+    // wins). `keyForm` is the manifest's preference between the forms the schema
+    // declares for a key (absent: the form the records carry).
+    std::vector<std::string> streamKeys;
+    enum class KeyForm { Full, Compact };
+    std::unordered_map<std::string, KeyForm> keyForm;
+    bool keyed() const { return !streamKeys.empty(); }
   };
 
   // ENC-1709 — one transform node, recorded by its unit's apply and resolved by the

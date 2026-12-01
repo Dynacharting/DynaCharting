@@ -56,8 +56,13 @@
 //   the WHOLE payload is refused (no record of it is taken), as on the
 //   [x][fields] layout: a missing value is withheld, never sent as NaN. A
 //   watermark and an INT64 key may take any value. Decoding preserves a FLOAT64
-//   key's bits, so -0.0 and +0.0 decode differently; whether they are one key is
-//   the per-key merge's rule (ENC-1784), and a producer should not emit -0.0.
+//   key's bits, so -0.0 and +0.0 decode differently; the per-key merge (ENC-1784)
+//   folds them into ONE key, and a producer should not emit -0.0.
+//
+//   ENC-1784 — the consumer's merge rule, for the producer to rely on: per exact
+//   key tuple the record with the strictly HIGHER watermark replaces the held
+//   value; an equal or lower one changes nothing, whatever order the records
+//   arrive in, live or region. Re-emitting a key requires a higher watermark.
 //
 // There is no `x` lane in a KEYED record, so `laneOf` and `strideBytes()`'s
 // [x][fields] meaning do not apply to it: decode one with decodeKeyedRecords

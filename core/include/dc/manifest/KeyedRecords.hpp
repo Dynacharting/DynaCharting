@@ -11,11 +11,10 @@
 // many keys there are, what they are called, or whether one is time. A new data
 // type is a new schema, never new code here.
 //
-// What this does NOT do: land the decoded records in a manifest source. Keeping
-// one value per key tuple, with the higher watermark winning, is the per-key
-// merge (ENC-1784), and until it lands a source.stream@1 binding to a KEYED
-// stream is refused by name rather than read as [x][fields] (LIMITATIONS.md
-// DC-L-1783).
+// ENC-1784 adds the PER-KEY MERGE's pure half below (SPEC D-g, D-h): the exact
+// key tuple as order-preserving bits, the plan that keeps one value per tuple
+// with the higher watermark winning, and the value a key's source column holds.
+// ManifestSceneBinding applies the plan to a source's rows.
 #pragma once
 
 #include "dc/manifest/ManifestModel.hpp"  // ManifestResult
@@ -36,6 +35,9 @@ struct KeyedColumns {
     StreamKey::Dtype dtype{StreamKey::Dtype::Int64};
     std::vector<std::int64_t> i64;  // filled when dtype == Int64
     std::vector<double> f64;        // filled when dtype == Float64
+    // ENC-1784: the raw step count n, filled when the records carry the key
+    // COMPACT (the decoded value above is base + n * step).
+    std::vector<std::int32_t> count;
   };
   std::vector<Key> keys;                  // schema.keys order
   std::vector<std::vector<float>> fields;  // schema.fields order
@@ -54,5 +56,54 @@ double decodeCompactFloat64(std::int32_t n, double base, double step);
 // or a field is not finite. On failure `out` is unspecified.
 ManifestResult decodeKeyedRecords(const StreamSchema& schema, const std::uint8_t* data,
                                   std::size_t len, KeyedColumns& out);
+
+// ===========================================================================
+// ENC-1784 — the per-key merge (SPEC D-g, D-h)
+// ===========================================================================
+//
+// A KEY TUPLE is the record's exact decoded key values, one per schema key, each
+// mapped to an unsigned 64-bit value whose unsigned order is the key's numeric
+// order: an INT64 key flips its sign bit; a FLOAT64 key folds -0.0 onto +0.0 (one
+// key, not two) and then takes the usual IEEE total-order bits (NaN never gets
+// here: decoding refuses it). Tuples compare lexicographically in `keys` order, so
+// two records are the same key exactly when their decoded values are equal, and
+// rows sorted by tuple are sorted by the first key, then the second, and so on.
+using KeyTuple = std::vector<std::uint64_t>;
+KeyTuple keyTupleOf(const KeyedColumns& c, std::size_t row);
+
+// The merge of `in` (decoded records, in arrival order) into a source's held
+// rows (`held` ascending and unique, `heldWm` their watermarks). The rule, and
+// the only rule: per key tuple the record with the HIGHER watermark wins;
+// arrival order never decides. On an EQUAL watermark the value already there
+// stays (a held row is not rewritten; of two incoming records the first is kept).
+// There is no close flag and no lock: an old key accepts a later record whose
+// watermark is higher, whenever it arrives.
+struct KeyedMergePlan {
+  struct Rewrite {
+    std::size_t heldRow;  // the held row whose value is replaced
+    std::size_t record;   // the winning incoming record
+  };
+  std::vector<Rewrite> rewrites;     // ascending heldRow
+  std::vector<std::size_t> inserts;  // records of keys not held, ascending tuple
+  std::size_t superseded{0};         // incoming records that lost (lower or equal)
+  // Every insert sorts after every held tuple (a tail append keeps the order).
+  bool insertsAtTail{true};
+};
+KeyedMergePlan planKeyedMerge(const std::vector<KeyTuple>& held,
+                              const std::vector<std::int64_t>& heldWm,
+                              const std::vector<KeyTuple>& in,
+                              const std::vector<std::int64_t>& inWm);
+
+// The value key `k` of record `row` puts in a source column (all source columns
+// are f32). `compact` is the form in effect for the source (the manifest's
+// keyForm preference, else the form the records carry): the EXACT step count n
+// (value = base + n * step), like the [x][fields] layout's bar ordinal; else the
+// full value, narrowed to f32 (LIMITATIONS.md DC-L-1784: an int64 nanosecond key
+// is not exact in f32). A step count is computed from a FULL value when the
+// manifest prefers compact. Fails, naming the reason, when the value is not on
+// the declared compact grid, n is outside int32, n is not exact in f32
+// (|n| > 2^24), or a full float64 value is outside f32 range.
+ManifestResult keyColumnValue(const StreamKey& key, const KeyedColumns::Key& k,
+                              std::size_t row, bool compact, float& out);
 
 }  // namespace dc

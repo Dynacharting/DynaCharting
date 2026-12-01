@@ -731,6 +731,14 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1783_keyed_ingest PRIVATE dc)
   add_test(NAME dc_enc1783_keyed_ingest COMMAND dc_enc1783_keyed_ingest)
+
+  # ENC-1784 — the per-key merge: one value per key, the higher watermark wins
+  # (chart-fill SPEC D-g, D-h), for live frames and region replies alike.
+  add_executable(dc_enc1784_keyed_merge
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1784_keyed_merge.cpp"
+  )
+  target_link_libraries(dc_enc1784_keyed_merge PRIVATE dc)
+  add_test(NAME dc_enc1784_keyed_merge COMMAND dc_enc1784_keyed_merge)
   # ...and the no-FMA guard, tested in a build where fusing CAN happen: the
   # decoder's own TU compiled with -mfma -ffp-contract=fast, plus a control that
   # must fuse. x86-64 GCC/Clang only; SKIP (77) on a CPU with no FMA unit.

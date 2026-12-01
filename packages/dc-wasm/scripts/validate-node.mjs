@@ -707,8 +707,9 @@ console.log("\n[manifest] source.stream@1 consume rule (ENC-1721)");
 // ---------------------------------------------------------------------------
 // 3d''. The KEYED record layout — ENC-1783 (chart-fill SPEC D-m, treaty ENC-1758).
 //      The shipped module parses a KEYED schema under treaty's key rules, refuses
-//      the rejected golden, and refuses to bind a KEYED stream to a source (the
-//      per-key merge, ENC-1784, lands its records; LIMITATIONS.md DC-L-1783).
+//      the rejected golden, and refuses a source over a KEYED stream that names
+//      no `keys`. ENC-1784: with `keys`, records merge per key, higher watermark
+//      wins (below).
 // ---------------------------------------------------------------------------
 console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
 {
@@ -749,9 +750,87 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
     follow: { type: "follow.live@1" },
   };
   const l = h.loadManifest(JSON.stringify(view));
-  assert(!l.ok && /KEYED/.test(l.error), `a source over the KEYED stream is refused by name (${l.error})`);
+  assert(!l.ok && /KEYED/.test(l.error) && /`keys`/.test(l.error),
+    `a source over the KEYED stream with no \`keys\` is refused by name (${l.error})`);
   h.dispose?.();
   h.delete?.();
+
+  // ENC-1784 — the per-key merge, on the shipped module (chart-fill SPEC D-g,
+  // D-h): a keyed source binds with `keys`; per key the HIGHER watermark wins,
+  // for live frames and region replies alike, never arrival order. Host A gets
+  // the records scrambled (later, lower watermarks; a region between live keys;
+  // an equal-watermark overlap); host B only the winners, in order, in one frame.
+  // Their draw items, geometry and render-store vertex bytes must be identical.
+  console.log("\n[manifest] per-key merge, higher watermark wins (ENC-1784)");
+  const notLive = { ...keyedDepth, live: false };
+  const keyedView = {
+    version: "dc-manifest/1", id: "enc1784-merge",
+    data: { sources: [{ id: "d", type: "stream", consume: "latestPerBucket", stream: "depth",
+      keys: ["time", "price", "side"], fields: ["size"] }] },
+    scales: [
+      { id: "sx", type: "linear", domainFrom: { data: "d", field: "time" }, range: "width" },
+      { id: "sy", type: "linear", range: "height" },
+    ],
+    marks: [{ id: "m", type: "line", from: "d", pipeline: "line2d@1",
+      encoding: { x: { scale: "sx", field: "time" }, y: { scale: "sy", field: "size" } } }],
+    fit: [{ type: "fit.fixed@1", scale: "sy", min: 0, max: 100 }],
+  };
+  // [n (int32), price (f64), side (i64), size (f32), watermark (i64)] -> 32 bytes.
+  const keyed = (rows) => {
+    const out = new Uint8Array(rows.length * 32);
+    const dv = new DataView(out.buffer);
+    rows.forEach(([n, p, sd, z, wm], i) => {
+      const o = i * 32;
+      dv.setInt32(o, n, true);
+      dv.setFloat64(o + 4, p, true);
+      dv.setBigInt64(o + 12, BigInt(sd), true);
+      dv.setFloat32(o + 20, z, true);
+      dv.setBigInt64(o + 24, BigInt(wm), true);
+    });
+    return out;
+  };
+  const keyedFrame = (rows) => {
+    const body = keyed(rows);
+    const out = new Uint8Array(13 + body.length);
+    const dv = new DataView(out.buffer);
+    dv.setUint8(0, 1);
+    dv.setUint32(1, 2, true);
+    dv.setUint32(9, body.length, true);
+    out.set(body, 13);
+    return out;
+  };
+  const mk = () => {
+    const x = new Module.DcEngineHost();
+    assert(x.registerStreamSchema(JSON.stringify(notLive)).ok, "keyed schema registers");
+    const ld = x.loadManifest(JSON.stringify(keyedView));
+    assert(ld.ok, `keyed manifest (source with keys) loads${ld.ok ? "" : ` — ${ld.error}`}`);
+    return x;
+  };
+  const A = mk();
+  const B = mk();
+  let fr = A.ingestFrame(keyedFrame([[1, 100.5, 0, 10, 50], [4, 100.5, 0, 40, 50]]));
+  assert(fr.ok && fr.ingestedRecords === 2, `A: live keys 1 and 4 (${fr.error ?? "ok"})`);
+  fr = A.ingestFrame(keyedFrame([[1, 100.5, 0, 99, 49]]));
+  assert(fr.ok, "A: a later, LOWER watermark for key 1 is consumed without error");
+  fr = A.ingestFrame(keyedFrame([[4, 100.5, 0, 40, 50]]));
+  assert(fr.ok, "A: an equal-watermark overlap of key 4 is consumed without error");
+  let rg = A.ingestRegion("depth", 0, 1, keyed([[2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 77, 20]]));
+  assert(rg.ok && rg.ingestedRecords === 3 && rg.replacedRows === 0,
+    `A: a region fills keys 2, 3 between live keys; its lower-watermark key 4 replaces nothing (${JSON.stringify(rg)})`);
+  rg = A.ingestRegion("depth", 0, 1, keyed([[1, 100.5, 0, 11, 60]]));
+  assert(rg.ok && rg.replacedRows === 1, "A: a region with a HIGHER watermark replaces key 1");
+  fr = B.ingestFrame(keyedFrame([[1, 100.5, 0, 11, 60], [2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 40, 50]]));
+  assert(fr.ok, "B: the winners, in order, in one frame");
+  const vA = manifestView(A);
+  const vB = manifestView(B);
+  assert(vA.length === 1 && vA[0].g.vertexCount === 6,
+    `A draws 4 keys: 3 line2d segments, 6 vertices (got ${vA[0]?.g.vertexCount})`);
+  assert(JSON.stringify(vA) === JSON.stringify(vB),
+    "scrambled live + region ingest (lower watermarks later) === the winners in order: draw items, geometry, vertex bytes");
+  for (const x of [A, B]) {
+    x.dispose?.();
+    x.delete?.();
+  }
 }
 
 // ---------------------------------------------------------------------------

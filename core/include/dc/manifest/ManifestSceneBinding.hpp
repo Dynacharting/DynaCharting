@@ -41,6 +41,7 @@
 #pragma once
 
 #include "dc/ids/Id.hpp"
+#include "dc/manifest/KeyedRecords.hpp"
 #include "dc/manifest/Manifest.hpp"
 #include "dc/manifest/StreamSchema.hpp"
 
@@ -167,6 +168,17 @@ class ManifestSceneBinding {
   //     price of keeping no stale bar: LIMITATIONS.md DC-L-1721); one that
   //     changes nothing costs nothing extra. A new bucket stays O(Δ).
   // ingestedRecords counts every record consumed, rewrites included.
+  //
+  // ENC-1784 — a stream in the KEYED record layout (StreamSchema.hpp) is decoded
+  // by its declared key encodings and MERGED PER KEY into each bound source (one
+  // declaring `keys`): one row per exact key tuple, sorted by tuple; a record
+  // replaces a held row only when its watermark is HIGHER, never by arrival
+  // order; an equal or lower one changes nothing. No close flag, no lock: an old
+  // key takes a later, higher-watermark record whenever it arrives. New keys all
+  // after the held ones stay an O(Δ) append; a new key between held ones, or a
+  // rewrite that changes bytes, re-encodes from the first changed row. A call
+  // carrying both layouts commits the [x][fields] sources, then the keyed ones
+  // (LIMITATIONS.md DC-L-1784).
   FrameResult ingestFrame(const std::uint8_t* data, std::size_t len);
 
   // The schema bound to `bufferId` / named `name` (nullptr when none).
@@ -241,6 +253,13 @@ class ManifestSceneBinding {
   // Refused, with nothing changed: no manifest; an unregistered stream or one
   // no loaded source uses; a non-finite or empty span; a payload that is not
   // whole records; a non-finite value; a record whose x is outside [x0, x1).
+  //
+  // ENC-1784 — on a KEYED stream the records are in its KEYED layout and are
+  // merged per key exactly as a live frame is (the higher watermark wins, so a
+  // region is NOT authoritative over a held key it carries at a lower or equal
+  // watermark). [x0, x1) must still be a finite, non-empty span, but it bounds
+  // nothing and is not recorded as discovered: discovered space and requests
+  // over N keys are ENC-1785's. replacedRows counts held rows rewritten.
   RegionResult ingestRegion(const std::string& stream, double x0, double x1,
                             const std::uint8_t* records, std::size_t len);
 
@@ -426,7 +445,11 @@ class ManifestSceneBinding {
   };
   // `liveAppend`: the new rows are a live append (merged by x), so follow.live@1
   // may resume on them; a region or an eviction is not.
-  ManifestResult replaceRows(std::vector<Replacement>& repl, bool liveAppend = false);
+  // `refold` (ENC-1784): a held row's value changed, so every running fold is
+  // stale — rebuild from row 0 on a fresh load of the manifest (as appendRows
+  // does for a byte-changing ENC-1721 rewrite).
+  ManifestResult replaceRows(std::vector<Replacement>& repl, bool liveAppend = false,
+                             bool refold = false);
   // Re-load the manifest and repack from the (restored) columns after a failed
   // rebuild, keeping the user's view (shared with appendRows).
   void recoverView(const ViewInputState& viewBefore);
@@ -473,6 +496,42 @@ class ManifestSceneBinding {
   static std::uint32_t bucketKey(float x);
   std::unordered_map<std::string, BucketIndex> bucketIndex_;  // per source id
   ManifestResult checkStreamBinding(const Manifest& m, const StreamSchema& s) const;
+
+  // ENC-1784 — the per-key merge of a KEYED stream's records (SPEC D-g, D-h). A
+  // keyed source's rows are one per key tuple, sorted by it; this is each row's
+  // exact tuple and watermark, parallel to the rows. Updated only once an ingest
+  // has committed, so a refused or rolled-back call leaves it as it was.
+  struct KeyedState {
+    std::vector<KeyTuple> keys;
+    std::vector<std::int64_t> wm;
+    // The stream's keys as declared when these rows were merged: a schema that
+    // redeclares them is refused while rows are held (compared here, not against
+    // the registered schema, which another registration may have displaced).
+    std::vector<StreamKey> declared;
+  };
+  std::unordered_map<std::string, KeyedState> keyed_;  // per source id
+  // One call's decoded records for one keyed source: tuples, watermarks, and per
+  // source column the f32 bytes each record puts there (arrival order).
+  struct KeyedIn {
+    // Valid while gathering only: committing another source first may re-load
+    // the manifest (appendRows), so mergeKeyed re-resolves it by `sourceId`.
+    const ManifestModel::Source* src{nullptr};
+    std::string sourceId;
+    std::vector<StreamKey> schemaKeys;  // the schema's keys, for KeyedState::declared
+    std::vector<KeyTuple> keys;
+    std::vector<std::int64_t> wm;
+    std::vector<std::vector<std::uint8_t>> cols;
+  };
+  ManifestResult gatherKeyed(const StreamSchema& schema, const KeyedColumns& kc,
+                             KeyedIn& in) const;
+  // Merge every gathered source (higher watermark wins) and rebuild once. `live`:
+  // a live frame (an all-tail merge stays an O(Δ) append); a region always goes
+  // through replaceRows and never counts as a live append.
+  struct KeyedOutcome {
+    std::size_t rewritten{0};  // held rows replaced by a higher watermark
+    std::size_t firstChanged{static_cast<std::size_t>(-1)};
+  };
+  ManifestResult mergeKeyed(std::vector<KeyedIn>& ins, bool live, KeyedOutcome& outcome);
 
   ManifestResult rebuild();
   ManifestResult reconcile();
