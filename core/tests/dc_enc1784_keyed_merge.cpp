@@ -129,11 +129,14 @@ std::string sameAsFullBuild(const Host& h) {
 }
 
 // ---- the 1-key stream: t (int64, FULL on the wire, compact offered: 1000 + 10n)
-const char* kS1 = R"JSON({"name":"s1","fields":[{"name":"v","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
- "live":true,"bufferId":7,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
+std::string schema1(bool live) {
+  return std::string(R"JSON({"name":"s1","fields":[{"name":"v","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
+ "live":)JSON") + (live ? "true" : "false") + R"JSON(,"bufferId":7,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
  "keys":[{"name":"t","dtype":"STREAM_KEY_DTYPE_INT64","kind":"STREAM_KEY_KIND_ORDERED",
    "encoding":{"compact":{"base":{"int64Value":"1000"},"step":{"int64Value":"10"},
      "countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}}]})JSON";
+}
+const std::string kS1 = schema1(true);
 
 // Y fit: fit.lifetime@1 (a rewrite must refold it) or fit.fixed@1. Byte-for-byte
 // comparison with a full build after a region BEFORE the head is made under
@@ -142,7 +145,11 @@ const char* kS1 = R"JSON({"name":"s1","fields":[{"name":"v","dtype":"STREAM_FIEL
 // DC-L-1784 item 5), so it is not this merge's to prove.
 const char* kLifetime = R"({"type":"fit.lifetime@1","scale":"sy"})";
 const char* kFixed = R"({"type":"fit.fixed@1","scale":"sy","min":0,"max":20})";
-std::string m1(const std::string& keyForm, const char* fit = kLifetime) {
+// `follow`: the stream is live (a live stream needs a follow policy). A full
+// build has no view input, so the byte-for-byte checks use a non-live stream:
+// with follow.live@1 the [x][fields] layout differs from a full build too
+// (measured at 0ca5acb).
+std::string m1(const std::string& keyForm, const char* fit = kLifetime, bool follow = true) {
   return R"({"version":"dc-manifest/1","id":"v1",
 "data":{"sources":[{"id":"d","type":"stream","stream":"s1","keys":["t"],"fields":["v"],
   "consume":"latestPerBucket")" +
@@ -152,8 +159,8 @@ std::string m1(const std::string& keyForm, const char* fit = kLifetime) {
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
   "encoding":{"x":{"scale":"sx","field":"t"},"y":{"scale":"sy","field":"v"}}}],
-"fit":[)" + std::string(fit) + R"(],
-"follow":{"type":"follow.live@1"}})";
+"fit":[)" + std::string(fit) + "]" +
+         (follow ? R"(,"follow":{"type":"follow.live@1"})" : "") + "}";
 }
 
 struct R1 {
@@ -178,8 +185,10 @@ dc::ManifestSceneBinding::RegionResult region1(Host& h, const std::vector<R1>& r
   const auto p = recs1(rs);
   return h.mb.ingestRegion("s1", 0.0, 1.0, p.data(), p.size());
 }
-bool setup1(Host& h, const std::string& keyForm = "compact", const char* fit = kLifetime) {
-  return h.mb.registerStreamSchema(kS1).ok() && h.mb.load(m1(keyForm, fit)).ok();
+bool setup1(Host& h, const std::string& keyForm = "compact", const char* fit = kLifetime,
+            bool live = true) {
+  return h.mb.registerStreamSchema(schema1(live)).ok() &&
+         h.mb.load(m1(keyForm, fit, live)).ok();
 }
 // t column as step counts (t = 1000 + 10 n), v column.
 std::string state1(const Host& h) {
@@ -238,7 +247,7 @@ void testAcceptance() {
 void testInterleave() {
   std::printf("B. live and region interleave by key tuple\n");
   Host h;
-  check(setup1(h, "compact", kFixed), "load");
+  check(setup1(h, "compact", kFixed, /*live=*/false), "load (not live: full-build checks)");
   check(live1(h, {{1100, 1.f, 1}, {1110, 1.f, 1}, {1120, 1.f, 1}}).result.ok(), "live 10..12");
   std::string fb = sameAsFullBuild(h);
   check(fb.empty(), "after a live tail append: full-build equal " + fb);
@@ -529,9 +538,9 @@ void testBinding() {
   {
     Host h;
     h.mb.registerStreamSchema(kS1);
-    auto r = h.mb.load(R"({"version":"dc-manifest/1","id":"x",
-"data":{"sources":[{"id":"d","type":"stream","stream":"s1","keys":["zz"],"fields":["v"],
-  "consume":"latestPerBucket"}]},"scales":[],"marks":[],"follow":{"type":"follow.live@1"}})");
+    std::string m = m1("");
+    m.replace(m.find(R"("keys":["t"])"), 12, R"("keys":["t","zz"])");
+    auto r = h.mb.load(m);
     check(!r.ok() && has(r.message, "'zz'") && has(r.message, "t"),
           "a key the schema does not carry is refused, listing its keys [" + r.message + "]");
   }
@@ -548,9 +557,7 @@ void testBinding() {
     // keys on an [x][fields] stream.
     h.mb.registerStreamSchema(R"({"name":"s1","fields":[{"name":"v","dtype":
       "STREAM_FIELD_DTYPE_FLOAT32"}],"bufferId":9})");
-    auto r = h.mb.load(R"({"version":"dc-manifest/1","id":"x",
-"data":{"sources":[{"id":"d","type":"stream","stream":"s1","keys":["t"],"fields":["v"],
-  "consume":"latestPerBucket"}]},"scales":[],"marks":[]})");
+    auto r = h.mb.load(m1("", kLifetime, false));
     check(!r.ok() && has(r.message, "[x][fields]"),
           "a keyed source on an [x][fields] stream is refused [" + r.message + "]");
   }
