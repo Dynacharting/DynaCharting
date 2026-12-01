@@ -199,6 +199,8 @@ export type ManifestOp =
   | "ingestFrame"
   | "clearManifest"
   | "setViewportInput"
+  // ENC-1795 — play / scrub a play.frames@1 view, on the same queue.
+  | "setPlayInput"
   | "ingestRegion"
   | "ingestRegionRanges"
   // ENC-1812 — device px per layout px (ENC-1696), on the same queue.
@@ -252,7 +254,7 @@ export type ManifestOutcome = {
 };
 
 type PendingManifestOp =
-  | { op: "registerStreamSchema" | "loadManifest" | "setViewportInput"; json: string }
+  | { op: "registerStreamSchema" | "loadManifest" | "setViewportInput" | "setPlayInput"; json: string }
   | { op: "ingestFrame"; bytes: Uint8Array }
   | { op: "setPixelRatio"; ratio: number }
   | { op: "ingestRegion"; stream: string; x0: number; x1: number; bytes: Uint8Array }
@@ -583,6 +585,29 @@ export class EngineHost {
   }
 
   /**
+   * ENC-1795 — play the frames of a `play.frames@1` view (chart-fill SPEC D-z):
+   * `{"op":"seek","frame":n}`, `{"op":"step","by":k}` or `{"op":"live"}`. The
+   * engine reads no clock, so playing is the host stepping at its own pace
+   * (e.g. once per animation frame) and scrubbing is a seek. Queued with the
+   * other manifest calls, so it never overtakes the loadManifest it acts on. A
+   * refusal (no `play`, a frame that is not an int32 step with |n| <= 2^24, a
+   * step with no frame shown) carries the engine's message.
+   */
+  setPlayInput(json: string): ManifestOutcome {
+    return this.manifestCall({ op: "setPlayInput", json });
+  }
+
+  /**
+   * ENC-1795 — the play state as the core's JSON (`following`, `frame`,
+   * `value`, `rows`, `held`), or null when the core cannot be read right now
+   * (not ready, a render in flight, or manifest calls still queued ahead).
+   */
+  playState(): string | null {
+    if (!this.ready || !this.core || this.rendering || this.pendingManifest.length > 0) return null;
+    return this.core.playState();
+  }
+
+  /**
    * ENC-1812 — device px per layout px for the manifest view (the core's
    * ENC-1696 `setPixelRatio`): manifest gutters, axis fonts and axis line
    * widths are layout px, so pass the canvas's `devicePixelRatio` (and again
@@ -705,7 +730,8 @@ export class EngineHost {
     switch (op.op) {
       case "registerStreamSchema":
       case "loadManifest":
-      case "setViewportInput": {
+      case "setViewportInput":
+      case "setPlayInput": {
         const r = core[op.op](op.json);
         out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
         if (op.op === "loadManifest" && r.ok) this.requestManifestFont(core);
