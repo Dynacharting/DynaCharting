@@ -86,7 +86,7 @@ async function fontLoaded(r: Rig) {
   expect(r.outcomes.find((o) => o.op === "manifestFont")).toMatchObject({ ok: true });
 }
 
-type Drawn = { paneXMin: number; labels: Float32Array; lines: Float32Array; warnings: string[] };
+type Drawn = { paneXMin: number; labels: Float32Array; lines: Float32Array; warnings: string[]; scene: string };
 
 // Lay out at W x H device px, feed the view, and read what the renderer draws.
 async function drawn(r: Rig): Promise<Drawn> {
@@ -113,6 +113,13 @@ async function drawn(r: Rig): Promise<Drawn> {
     labels: bytesOf("textSDF@1"),
     lines: bytesOf("lineAA@1"),
     warnings: JSON.parse(r.core.guideWarnings()) as string[],
+    // The whole scene (panes, transforms, draw items + styles, buffer sizes)
+    // plus every render buffer's bytes — data marks included.
+    scene:
+      r.core.getSceneDocument(false) +
+      Object.values(doc.geometries ?? {})
+        .map((g) => Array.from(r.core.getRenderBufferBytes(g.vertexBufferId)).join(","))
+        .join("|"),
   };
 }
 
@@ -148,6 +155,8 @@ describe("EngineHost.setPixelRatio (ENC-1812) — real wasm", () => {
     expect(one.paneXMin).toBe(never.paneXMin);
     expect(Array.from(one.labels)).toEqual(Array.from(never.labels));
     expect(Array.from(one.lines)).toEqual(Array.from(never.lines));
+    expect(one.scene).toBe(never.scene);
+    expect(two.scene).not.toBe(never.scene);  // the comparison can tell
 
     // The y axis gutter: 64 layout px = 64 device px at 1, 128 at 2.
     const gutterPx = (d: Drawn) => ((d.paneXMin + 1) * W) / 2;
@@ -177,6 +186,28 @@ describe("EngineHost.setPixelRatio (ENC-1812) — real wasm", () => {
     const d = await drawn(r);
     expect(((d.paneXMin + 1) * W) / 2).toBeCloseTo(128, 4);
     r.host.shutdown();
+  });
+
+  it("called before the module is ready, it is buffered and applied on ready", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = new EngineHost({
+      factory: realFactory,
+      onManifestResult: (o) => outcomes.push(o),
+      resolveFont: async () => fontBytes,
+    });
+    expect(host.setPixelRatio(2)).toEqual({ op: "setPixelRatio", ok: true, error: "", deferred: true });
+    expect(host.loadManifest(MANIFEST)).toMatchObject({ op: "loadManifest", deferred: true });
+    host.init({ getContext: () => null } as unknown as HTMLCanvasElement);
+    await host.whenReady();
+    const r: Rig = { host, core: (host as unknown as { core: DcEngineHostInstance }).core, outcomes };
+    expect(outcomes.filter((o) => o.op !== "manifestFont").map((o) => [o.op, o.ok])).toEqual([
+      ["setPixelRatio", true],
+      ["loadManifest", true],
+    ]);
+    await fontLoaded(r);
+    const d = await drawn(r);
+    expect(((d.paneXMin + 1) * W) / 2).toBeCloseTo(128, 4);
+    host.shutdown();
   });
 
   it("a ratio outside (0, 16] is refused by name and changes nothing", async () => {

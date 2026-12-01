@@ -580,12 +580,15 @@ export class EngineHost {
 
   /**
    * ENC-1812 — device px per layout px for the manifest view (the core's
-   * ENC-1696 `setPixelRatio`): manifest gutters, axis fonts and line widths are
-   * layout px, so pass the canvas's `devicePixelRatio` (and again whenever it
-   * changes) or a ratio-2 screen draws 13 px labels at 6.5 px. Queued with the
-   * other manifest calls, so it never overtakes a loadManifest made before it;
-   * it holds across manifests. The engine refuses a ratio outside (0, 16] by
-   * name. Ratio 1 is the default and changes nothing.
+   * ENC-1696 `setPixelRatio`): manifest gutters, axis fonts and axis line
+   * widths are layout px, so pass the canvas's `devicePixelRatio` (and again
+   * whenever it changes) or a ratio-2 screen draws 13 px labels at 6.5 px.
+   * Data-mark line widths are NOT scaled by it (the engine sets none on a
+   * manifest mark). Queued with the other manifest calls, so it never overtakes
+   * a loadManifest made before it; it holds across manifests. The engine
+   * refuses a ratio outside (0, 16] by name — synchronously when the call runs
+   * now, through onManifestResult when it was queued. Ratio 1 is the default
+   * and changes nothing.
    */
   setPixelRatio(ratio: number): ManifestOutcome {
     return this.manifestCall({ op: "setPixelRatio", ratio });
