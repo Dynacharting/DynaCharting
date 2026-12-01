@@ -2052,7 +2052,7 @@ fallback to bar numbers. What it does not do:
 4. **Only a stream source's own `x`.** A transform's output over a stream source is a derived
    source with no stream, so `scale.time@1` on its `x` is refused (`DTypeMismatch`) even though
    the bars still carry the stream's basis. Transforms do not draw yet anyway (DC-L-1709).
-5. **Size: +21,964 B of `.wasm`** (6,888,850 → 6,910,814). No new Embind method (40) and no new
+5. **Size: +23,324 B of `.wasm`** (6,888,850 → 6,912,174). No new Embind method (40) and no new
    translation unit: `ScaleTime`, `AxisV1` and the binding were already linked.
 
 **Re-check.**
@@ -2060,7 +2060,7 @@ fallback to bar numbers. What it does not do:
 cmake --build build --target dc_enc1748_stream_time && ./build/core/dc_enc1748_stream_time | tail -1   # -> OK (0 failures)
 ./build/core/dc_enc1748_stream_time | grep "bar 72"           # the 01:15 tick pinned at (01:15 - 00:03) / 1 min
 node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/(ENC-1748)/,/\[surface\]/p' | grep -c FAIL   # -> 0
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm          # 6910814 at ENC-1748
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm          # 6912174 at ENC-1748
 ```
 
 **Working around it.** (1) Convert at the edge: `t = baseMs + x * periodMs` (or read
