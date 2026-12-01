@@ -121,7 +121,8 @@ type EngineErrorCode =
   | "UNKNOWN_PIPELINE"
   | "VALIDATION_NO_GEOMETRY"
   | "WASM_NOT_READY"
-  | "CONTROL_REJECTED";
+  | "CONTROL_REJECTED"
+  | "FONT_UNRESOLVED";
 
 type EngineError = { code: EngineErrorCode; message: string; details?: unknown };
 
@@ -161,7 +162,29 @@ export type EngineHostOptions = {
    * `console.warn`'d and recorded on `getLastErrors()`.
    */
   onManifestResult?: (outcome: ManifestOutcome) => void;
+  /**
+   * ENC-1796 — resolve a manifest's declared font (`"font":{"type":"resource",
+   * "src":…}`, font.resource@1) to TTF/OTF bytes. Called once per newly
+   * declared `src` after a `loadManifest` is accepted; the bytes go to the
+   * engine's own glyph atlas through `loadFont`. Default: fetch `src` as a URL,
+   * absolute or relative to the page (`document.baseURI`). The outcome — loaded,
+   * or why not — arrives on `onManifestResult` as op `"manifestFont"`.
+   */
+  resolveFont?: (src: string) => Promise<Uint8Array | ArrayBuffer>;
 };
+
+/**
+ * ENC-1796 — the default `resolveFont`: `src` is a URL, absolute or relative to
+ * the page.
+ */
+export async function fetchFont(src: string): Promise<Uint8Array> {
+  const g = globalThis as { document?: { baseURI?: string }; location?: { href?: string } };
+  const base = g.document?.baseURI ?? g.location?.href;
+  const url = base ? new URL(src, base) : new URL(src);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText} for ${url.href}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
 
 /**
  * ENC-1743 — the manifest-path calls (manifest-view-plan SPEC D1, D9, D12).
@@ -176,7 +199,10 @@ export type ManifestOp =
   | "ingestFrame"
   | "clearManifest"
   | "setViewportInput"
-  | "ingestRegion";
+  | "ingestRegion"
+  // ENC-1796 — the declared font was resolved and loaded (or why not). Always
+  // asynchronous, so it is only ever reported through onManifestResult.
+  | "manifestFont";
 
 /** ENC-1718 — one region request the engine queued (SPEC D10). x in bar ordinals, [x0, x1). */
 export type RegionRequest = { id: number; source: string; stream: string; x0: number; x1: number };
@@ -194,6 +220,8 @@ export type ManifestOutcome = {
   droppedFrames?: number;
   /** ingestRegion only: held rows the region superseded. */
   replacedRows?: number;
+  /** manifestFont only: the `src` it concerns. */
+  font?: string;
 };
 
 type PendingManifestOp =
@@ -240,6 +268,12 @@ export class EngineHost {
   // render is in flight, applied in arrival order (schema → manifest → frames,
   // SPEC D12). Only ingestFrame ops count against MAX_QUEUE; a schema, a
   // manifest or a clear is never dropped (the R2 rule, client side).
+  // ENC-1796 — the manifest's declared font: the `src` the loaded manifest
+  // wants, the one being resolved, and the one whose bytes this host loaded.
+  private resolveFont: (src: string) => Promise<Uint8Array | ArrayBuffer> = fetchFont;
+  private manifestFontWanted = "";
+  private manifestFontInFlight = "";
+  private manifestFontLoaded = "";
   private pendingManifest: PendingManifestOp[] = [];
   private pendingManifestFrames = 0;
   // True while drainManifest runs: a call made from inside onManifestResult
@@ -292,6 +326,7 @@ export class EngineHost {
       this.moduleOverrides = o.moduleOverrides;
       this.onControlRejected = o.onControlRejected;
       this.onManifestResult = o.onManifestResult;
+      if (o.resolveFont) this.resolveFont = o.resolveFont;
     }
   }
 
@@ -422,6 +457,9 @@ export class EngineHost {
     this.pendingFont = null;
     this.pendingManifest = [];
     this.pendingManifestFrames = 0;
+    this.manifestFontWanted = "";
+    this.manifestFontInFlight = "";
+    this.manifestFontLoaded = "";
     this.lastErrors = [];
   }
 
@@ -603,6 +641,7 @@ export class EngineHost {
       case "setViewportInput": {
         const r = core[op.op](op.json);
         out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
+        if (op.op === "loadManifest" && r.ok) this.requestManifestFont(core);
         break;
       }
       case "ingestFrame": {
@@ -632,6 +671,7 @@ export class EngineHost {
       case "clearManifest": {
         const r = core.clearManifest();
         out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
+        if (r.ok) this.manifestFontWanted = "";
         break;
       }
     }
