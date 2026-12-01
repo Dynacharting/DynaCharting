@@ -184,6 +184,17 @@ git diff --stat -- packages/dc-wasm/wasm/            # expect: no change
 rebuild, and commit the artifact churn on its own rather than folded into a
 source change.
 
+**The module is compiled and linked at `-O3` (ENC-1756, LIMITATIONS.md DC-L-1756).**
+Until ENC-1756 `build-wasm.sh` passed no `-O` flag, so every committed module was **-O0**
+(6.93 MB; `loadManifest` and `ingestColumns` an order of magnitude slower). The level is
+one constant, `OPT_LEVEL` in `build-wasm.sh`, applied to both the compile and the link
+flags. It is passed explicitly, **not** as `CMAKE_BUILD_TYPE=Release`, because Release
+also defines `NDEBUG` and switches RapidJSON's asserts off. It adds no wasm feature:
+the -O3 module validates under exactly the 8 features the -O0 one declared (DC-L-1756's
+re-check). Two consequences of an optimised link to know about: it strips the
+`target_features` custom section and it minifies import names. Also, any size delta
+quoted below from before ENC-1756 is an **-O0** figure, roughly 4× what it costs now.
+
 **Size budget: 70 MB (ENC-1725, LIMITATIONS.md DC-L-1725).** `pnpm test` runs
 `scripts/check-wasm-size.sh` (via `scripts/wasm-size.test.ts`), which measures the
 **committed** `dc_engine_host.wasm`, prints its size and headroom on every run, and fails
@@ -194,7 +205,7 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 5483691 B (5.48 MB) of budget 70000000 B … headroom …
+bash scripts/check-wasm-size.sh   # ok   wasm size 1754495 B (1.75 MB) of budget 70000000 B … headroom …  (ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
@@ -221,9 +232,13 @@ bash packages/dc-wasm/scripts/wasm-census.sh dc::EncodePass dc::LinearScale   # 
 bash packages/dc-wasm/scripts/wasm-census.sh                                  # the whole census
 ```
 
-`wasm-census.sh` relinks the real link with `--profiling-funcs` and **proves
-that is all it did** — it strips the added `name` section and refuses to report
-unless the bytes equal the committed artifact. Run it **before** doing any
+`wasm-census.sh` relinks the real link with only wasm-ld's `--Map` and
+`--why-extract` side outputs and **proves that changed nothing** — it refuses to
+report unless the probe module equals the committed artifact byte for byte — then
+reads function names from the link map. (It used `--profiling-funcs` until
+ENC-1756; at `-O3` any name-bearing relink perturbs wasm-opt's output, so that
+probe could never match again.) A PRESENT therefore means *emitted by wasm-ld*:
+wasm-opt may since have inlined it into its callers. Run it **before** doing any
 binding work: the thing you intend to export may not be reachable, which is a
 different problem with a different fix.
 
@@ -246,9 +261,11 @@ different problem with a different fix.
 > `.wasm` has no `name` section, so `strings` sees only string literals — it is
 > an *Embind-name* test, not a code-presence test, and it is wrong both ways:
 > `strings … | grep -c serializeSceneDocument` is **0** for a function that is
-> in the module, and `grep -ci encode` is **25** with no encode-pass code
-> present (they are all `wgpu*CommandEncoder*` import names). Use
-> `wasm-census.sh`, then call the export from `scripts/validate-node.mjs`.
+> in the module, and `grep -ci encode` was **25** with no encode-pass code
+> present (they were all `wgpu*CommandEncoder*` import names — at `-O3` import
+> names are minified, so that false positive is gone and the false negatives
+> remain). Use `wasm-census.sh`, then call the export from
+> `scripts/validate-node.mjs`.
 
 **Scene export (ENC-984).** `getSceneDocument(compact)` returns the live scene as
 `SceneDocument` JSON — a **copied string**, not a `typed_memory_view` like
