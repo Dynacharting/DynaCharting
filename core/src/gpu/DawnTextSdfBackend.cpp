@@ -7,9 +7,9 @@
 // instance-step vertex buffer (CPU-gathering the visible subset for the D26
 // indexed path), builds the per-draw bind group (mat3 transform + vec4 color +
 // the atlas texture+sampler), and issues the instanced 6-verts-per-quad draw
-// through GpuDevice::drawInstanced. The fragment reconstructs the SDF alpha
-// (smoothstep around 0.5) so the text edges are crisp + anti-aliased, composited
-// by the default Normal alpha blend.
+// through GpuDevice::drawInstanced. The fragment turns the SDF sample into
+// coverage with a one-screen-pixel ramp derived from screen-space derivatives
+// (ENC-1810, dc/text/SdfCoverage.hpp), composited by the default Normal blend.
 #include "dc/gpu/DawnTextSdfBackend.hpp"
 
 #include "dc/render/CpuBufferStore.hpp"
@@ -17,6 +17,7 @@
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Types.hpp"
 #include "dc/text/GlyphAtlas.hpp"
+#include "dc/text/SdfCoverage.hpp"
 
 #include <cstring>
 #include <vector>
@@ -47,10 +48,12 @@ constexpr std::uint32_t kGlyphStride = 32;
 //     VertexStepMode::Instance. The quad corner is mix()'d between the rect
 //     min/max by the unit uv; the atlas UV is mix()'d the same way -> v_uv (GL
 //     parity). The position is transformed by the mat3 then y-flipped to NDC.
-//   * The fragment samples the R8 atlas at v_uv, reconstructs the SDF coverage
-//     alpha = smoothstep(0.45, 0.55, dist) (verbatim from the GL useSdf branch),
-//     and outputs vec4(u_color.rgb, u_color.a * alpha). The default Normal alpha
-//     blend (DawnDevice) then composites the crisp, anti-aliased SDF edges.
+//   * The fragment samples the R8 atlas at v_uv and turns it into coverage with
+//     DC_TEXTSDF_COVERAGE_WGSL (dc/text/SdfCoverage.hpp, ENC-1810): a linear ramp
+//     one SCREEN pixel wide, its width taken from dpdx/dpdy of the sample. It
+//     replaced the GL-era smoothstep(0.45, 0.55, dist), a fixed band in field
+//     units that was ~0.65 px wide at 13 px text — effectively aliased. Output is
+//     vec4(u_color.rgb, u_color.a * a) under the default Normal alpha blend.
 //   * Uniform packing matches DawnDevice::createBindGroup's 64-byte base block
 //     (three mat3 columns padded to vec4 + a color vec4). The atlas texture
 //     (binding 1) and sampler (binding 2) are added by the sampledTexture
@@ -105,9 +108,8 @@ fn vs_main(@builtin(vertex_index) vid : u32,
 @fragment
 fn fs_main(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
   let val = textureSample(u_atlas, u_sampler, uv).r;
-  // SDF reconstruction: crisp, anti-aliased coverage around the 0.5 isoline
-  // (matches the GL kTextSdfFrag smoothstep(0.45, 0.55, val) SDF branch).
-  let a = smoothstep(0.45, 0.55, val);
+  // ENC-1810: one-screen-pixel AA ramp around the 0.5 isoline.
+)WGSL" DC_TEXTSDF_COVERAGE_WGSL R"WGSL(
   return vec4<f32>(u.color.rgb, u.color.a * a);
 }
 )WGSL";
