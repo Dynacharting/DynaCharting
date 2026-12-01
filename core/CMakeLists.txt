@@ -2615,6 +2615,19 @@ if (DC_BUILD_TESTS)
     target_link_libraries(dc_d_enc569_vertex_grow PRIVATE dc_gpu)
     add_test(NAME dc_d_enc569_vertex_grow COMMAND dc_d_enc569_vertex_grow)
 
+    # ENC-1830 — points@1 gets ENC-569's rule: a manifest mark.point whose rows
+    # are rewritten in place (a keyed per-key merge here; a latestPerBucket
+    # rewrite or a play.frames@1 frame change are the same bytes-changed case)
+    # must redraw. Renders through ManifestSceneBinding + DawnSceneRenderer and
+    # requires the warm renderer's redraw to equal a cold renderer's draw, with
+    # a control that the two frames differ. No adapter / Null backend is exit 3
+    # ("CANNOT RUN", a failure to ctest), never a pass. LIMITATIONS.md DC-L-1830.
+    add_executable(dc_enc1830_points_redraw
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1830_points_redraw.cpp"
+    )
+    target_link_libraries(dc_enc1830_points_redraw PRIVATE dc_gpu)
+    add_test(NAME dc_enc1830_points_redraw COMMAND dc_enc1830_points_redraw)
+
     # ENC-490 (P2.7) — lineAA@1 (anti-aliased thick lines) + dash patterns
     # (D28.1) on Dawn. Quad-expands each segment into a thick AA quad in the
     # vertex shader and does AA coverage falloff + dash on/off in the fragment

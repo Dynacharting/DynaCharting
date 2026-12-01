@@ -26,26 +26,28 @@ and corrected them.
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
 **Claim.** `cmake -B build && ctest --test-dir build` runs **227** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **53 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
 **Why it bites.** "227/227 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 53 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 279  — all tests that exist
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 280  — all tests that exist
 grep -c '^add_test('  build/core/CTestTestfile.cmake     # 227  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2294-2944` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 227 outside, 279 total — restamped by ENC-1795 on 2026-12-01 at `057b26c`+ENC-1795. (It was `2285-2935`, 226/278, at ENC-1786's stamp; `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
+All **53** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2294-2957` — verified by counting, not assumed: 53 `add_test(` inside that
+one block, 227 outside, 280 total — restamped by ENC-1830 on 2026-12-01 at `13be3dc`+ENC-1830, which
+added the Dawn-only `dc_enc1830_points_redraw` and so moved the **gap** from 52 to 53 with the
+registered half unchanged. (It was `2294-2944`, 227/279, at ENC-1795's stamp; `2285-2935`, 226/278, at ENC-1786's stamp; `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
 374, 391 and 2294, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
@@ -118,7 +120,7 @@ number changed nothing about what the default build proves.
 **And ENC-1249 is the case that shows why the gap matters rather than merely being untidy.** The
 tier-0 check (`scripts/tier0.sh` -> `dc_enc1249_tier0_truthful`) is the one that asserts a chart
 depicts its data — that a rising series rises. It is a claim about pixels, so it needs the
-renderer, so it is inside the 52. A green default `ctest` therefore proves nothing about tier 0
+renderer, so it is inside the 53. A green default `ctest` therefore proves nothing about tier 0
 either. The check exits **3** (never 0) when no adapter comes up, and `scripts/tier0.sh` turns
 that into exit 2 "CANNOT RUN", precisely so it cannot join the class of things this entry is
 about.
@@ -2796,7 +2798,8 @@ What it does **not** do, each measured by `dc_enc1795_play_frames` (A–D) and v
    to 1–3 f32 ulp (the transform is now computed in double, not read back from f32).
 10. **The proof page draws a line, not points**: `points@1`'s Dawn backend never re-uploads a
    changed vertex buffer, so a played `mark.point` shows its first frame forever — ENC-1830
-   (not this ticket's; DC-L-1830 below).
+   (not this ticket's; DC-L-1830 below). *(Fixed by ENC-1830: a played `mark.point` redraws;
+   the page draws dots with `?mark=point`.)*
 
 **Re-check.**
 ```bash
@@ -2817,26 +2820,58 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ---
 
-## DC-L-1830 — A manifest `mark.point` draws its first bytes forever on the Dawn renderer 🟠
+## DC-L-1830 — A `points@1` point is 1 px on the Dawn renderer: `pointSize` and a `mark.point`'s `size` are ignored *(item 1 — a changed buffer drew its first bytes forever — RETIRED by ENC-1830)* 🟡
 
-**Claim.** `DawnPointsBackend::ensureGeoBuffers` (`core/src/gpu/DawnPointsBackend.cpp`) uploads a
-geometry's vertex buffer once and caches it by geometry id; unlike the line2d, lineAA and
-instanced backends it never compares `CpuBufferStore::getCpuDataVersion`. A `points@1` draw item
-whose bytes change (a `latestPerBucket` rewrite, a keyed merge, a `play.frames@1` frame) keeps
-drawing what it first uploaded. It also ignores `pointSize` (1 px; ENC-490). Found by ENC-1795 in
-Chrome on nvidia/ampere: the render store's bytes and version changed between frames 20 and 80, the
-canvas did not.
+> **ENC-1830 (2026-12-01):** item (1) is **RETIRED**. `DawnPointsBackend` now has
+> `DawnLine2dBackend`'s ENC-569 rule verbatim: each geometry's GPU buffers are stamped with the
+> `CpuBufferStore` versions they were built from, rebuilt on a bump, and drawn with the count the
+> current bytes hold (bytes / stride), not the geometry's declared `vertexCount`. Proved by
+> `dc_enc1830_points_redraw` (a keyed per-key merge rewrites one `mark.point` row in place; the
+> warm renderer's redraw must equal a cold renderer's, and the moved dot must land on the row its
+> new value maps to) — red against the old backend (3 failures, both acceptance checks among
+> them), green with the fix, on Vulkan / RTX 3070 Ti. And in Chrome on nvidia/ampere with the
+> rebuilt wasm: `apps/showcase/manifest-play.html?mark=point&region=0` seeked to frames 120 and
+> 220 drew identical dots before the fix and the right frame after it (all 20 dots on the
+> frame-120 line view, 0 of 20 before); `?mark=point&play=0&rewrite=8000` (a keyed rewrite, no
+> play) kept the old heights before the fix — and slid every dot 55 px sideways, the new view
+> transform applied to stale bytes — and draws the new values after it.
+
+1. ~~**A `points@1` draw item whose bytes change draws what it first uploaded.**~~ RETIRED (above).
+   It was: `ensureGeoBuffers` uploaded once and cached by geometry id; unlike the line2d, lineAA
+   and instanced backends it never compared `CpuBufferStore::getCpuDataVersion`, so a
+   `latestPerBucket` rewrite, a keyed merge or a `play.frames@1` frame kept its first bytes. Found
+   by ENC-1795 in Chrome: the render store's bytes and version changed between frames 20 and 80,
+   the canvas did not.
+2. **Points are 1 px.** WebGPU's `PointList` has no point size, and the backend ignores
+   `DrawItem::pointSize` (TODO(ENC-490) in the `.cpp`), so `mark.point@1`'s `size` (alias
+   `width`) — which its catalogue doc says "sets the point size" — draws nothing different on the
+   Dawn renderer or in the browser. On a 1200 px canvas the dots are single pixels (the ENC-1830
+   proof shots are dilated for viewing).
+3. **Picking still sees the first bytes.** `DawnPickBackend::ensureGeoBuffers`
+   (`core/src/gpu/DawnPickBackend.cpp`) has the same cache-forever shape item (1) had, and the pick
+   pass handles `points@1`, `line2d@1` and `triSolid@1`: a rewritten mark draws its new rows and
+   hit-tests its old ones. Found by ENC-1830's review; ENC-1846.
 
 **Re-check.**
 ```bash
-grep -c getCpuDataVersion core/src/gpu/DawnPointsBackend.cpp     # 0 (DawnLine2dBackend.cpp: >0)
+grep -c getCpuDataVersion core/src/gpu/DawnPointsBackend.cpp     # 4 (0 before ENC-1830)
+ctest --test-dir build-dawn -R dc_enc1830_points_redraw --output-on-failure   # passes
+grep -n 'pointSize' core/src/gpu/DawnPointsBackend.cpp            # 3 lines, every one a comment
+grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 0 (item 3)
 ```
+Falsification, run once by hand: restoring `origin/main`'s `DawnPointsBackend.{hpp,cpp}` (at
+`13be3dc`) turns `dc_enc1830_points_redraw` red — the warm redraw equals frame 1, the cold one does
+not.
 
-**Working around it.** Draw changing data with `mark.line` (lineAA@1) or an instanced mark.
+**Working around it.** (2) In a manifest, draw sized dots as small `mark.rect` boxes
+(`instancedRect@1`); `instancedPointColor@1` has per-point size but no manifest mark unit reaches
+it. (3) None short of re-creating the renderer.
 
-**Ticket.** ENC-1830.
+**Ticket.** ENC-490 for (2); ENC-1846 for (3).
 
-**Verified at** the ENC-1795 branch (base `057b26c`), 2026-12-01.
+**Verified at** `13be3dc` + the ENC-1830 branch, 2026-12-01 — the re-checks above as shown; the
+render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
+(`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
 
 ---
 
