@@ -1472,13 +1472,14 @@ console.log("\n[manifest] scale.time@1 over a keyed event-time key (ENC-1805)");
     const fr = h.ingestFrame(kFrame("full", 0, 114, stepNs));
     assert(fr.ok && fr.ingestedRecords === 114, `full: 114 keyed bars ingest (${JSON.stringify(fr)})`);
     assert(h.guideWarnings() === "[]", `full: no guide warnings (${h.guideWarnings()})`);
-    const { out: v } = tickValues(h);
-    const tMs = v.map((x) => x * 1e-6);
+    const { vs, ms: tMs } = tickValues(h);
+    assert(vs.time && Math.abs(vs.time.t0 - baseMs) <= 68720,
+      `full: viewportState's time window starts at the first bar to f32 precision (t0 ${vs.time?.t0}, first bar ${baseMs}; DC-L-1784 (1))`);
     const step = tMs.length >= 2 ? Math.round((tMs[1] - tMs[0]) / 60000) * 60000 : 0;
     // The tick positions come back through f32 clip coordinates over a ~19 h
-    // window: ~0.5 s of placement precision, far below the grid step.
+    // window: well under a second of read-back precision, far below the step.
     const off = tMs.map((t) => Math.abs(t - Math.round(t / step) * step)).reduce((a, b) => Math.max(a, b), 0);
-    assert(tMs.length >= 3 && step >= 3600000 && off < 5000,
+    assert(tMs.length >= 3 && step >= 3600000 && off < 1000,
       `full: ${tMs.length} x ticks on the ${step / 60000}-minute CLOCK grid (worst ${off.toFixed(0)} ms off): ${tMs.map(hhmm).join(" ")}`);
     assert(tMs.every((t) => t >= baseMs - 70000 && t <= baseMs + 114 * 600000), "full: every tick is inside the bars' clock span 00:03..19:03");
   }
