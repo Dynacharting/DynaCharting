@@ -195,7 +195,10 @@ public:
     // command (CommandProcessor::cmdEnsureGlyphs) can rasterize glyphs into it,
     // mirroring JsonHost/AnnotationRenderer. The atlas size + glyph pixel height
     // are the proven defaults from the d3_3 textSDF test.
-    atlas_.setAtlasSize(512);
+    // ENC-1810: 1024, the GlyphAtlas default. Each glyph cell now carries an
+    // SDF margin of sdfRange() atlas px a side, and full ASCII of Liberation
+    // Sans already fills 83% of a 512 atlas, leaving no room past ASCII.
+    atlas_.setAtlasSize(1024);
     atlas_.setGlyphPx(48);
     cp_.setGlyphAtlas(&atlas_);
     // ENC-1696 — manifest guides (axis labels/titles) lay their text out with

@@ -15,7 +15,8 @@ int main() {
   dc::GlyphAtlas atlas;
   atlas.setAtlasSize(512);
   atlas.setGlyphPx(48);
-  atlas.setSdfRange(12);
+  // ENC-1810: the default SDF spread (8). Each cell now carries that margin a
+  // side, and 12 no longer fits all of ASCII in a 512 atlas.
 
   // Test 1: Load font file
   bool loaded = atlas.loadFontFile(FONT_PATH);
