@@ -121,7 +121,8 @@ type EngineErrorCode =
   | "UNKNOWN_PIPELINE"
   | "VALIDATION_NO_GEOMETRY"
   | "WASM_NOT_READY"
-  | "CONTROL_REJECTED";
+  | "CONTROL_REJECTED"
+  | "FONT_UNRESOLVED";
 
 type EngineError = { code: EngineErrorCode; message: string; details?: unknown };
 
@@ -161,7 +162,29 @@ export type EngineHostOptions = {
    * `console.warn`'d and recorded on `getLastErrors()`.
    */
   onManifestResult?: (outcome: ManifestOutcome) => void;
+  /**
+   * ENC-1796 — resolve a manifest's declared font (`"font":{"type":"resource",
+   * "src":…}`, font.resource@1) to TTF/OTF bytes. Called once per newly
+   * declared `src` after a `loadManifest` is accepted; the bytes go to the
+   * engine's own glyph atlas through `loadFont`. Default: fetch `src` as a URL,
+   * absolute or relative to the page (`document.baseURI`). The outcome — loaded,
+   * or why not — arrives on `onManifestResult` as op `"manifestFont"`.
+   */
+  resolveFont?: (src: string) => Promise<Uint8Array | ArrayBuffer>;
 };
+
+/**
+ * ENC-1796 — the default `resolveFont`: `src` is a URL, absolute or relative to
+ * the page.
+ */
+export async function fetchFont(src: string): Promise<Uint8Array> {
+  const g = globalThis as { document?: { baseURI?: string }; location?: { href?: string } };
+  const base = g.document?.baseURI ?? g.location?.href;
+  const url = base ? new URL(src, base) : new URL(src);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText} for ${url.href}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
 
 /**
  * ENC-1743 — the manifest-path calls (manifest-view-plan SPEC D1, D9, D12).
@@ -176,7 +199,10 @@ export type ManifestOp =
   | "ingestFrame"
   | "clearManifest"
   | "setViewportInput"
-  | "ingestRegion";
+  | "ingestRegion"
+  // ENC-1796 — the declared font was resolved and loaded (or why not). Always
+  // asynchronous, so it is only ever reported through onManifestResult.
+  | "manifestFont";
 
 /** ENC-1718 — one region request the engine queued (SPEC D10). x in bar ordinals, [x0, x1). */
 export type RegionRequest = { id: number; source: string; stream: string; x0: number; x1: number };
@@ -194,6 +220,8 @@ export type ManifestOutcome = {
   droppedFrames?: number;
   /** ingestRegion only: held rows the region superseded. */
   replacedRows?: number;
+  /** manifestFont only: the `src` it concerns. */
+  font?: string;
 };
 
 type PendingManifestOp =
@@ -236,10 +264,17 @@ export class EngineHost {
   // Font bytes for the SDF glyph atlas, buffered until ready (ENC-715). Only the
   // last loadFont before ready is kept — a font load replaces the atlas font.
   private pendingFont: Uint8Array | null = null;
+  private pendingFontReport: ((ok: boolean | null) => void) | null = null;
   // ENC-1743 — manifest-path calls buffered while the core is not ready or a
   // render is in flight, applied in arrival order (schema → manifest → frames,
   // SPEC D12). Only ingestFrame ops count against MAX_QUEUE; a schema, a
   // manifest or a clear is never dropped (the R2 rule, client side).
+  // ENC-1796 — the manifest's declared font: the `src` the loaded manifest
+  // wants, the one being resolved, and the one whose bytes this host loaded.
+  private resolveFont: (src: string) => Promise<Uint8Array | ArrayBuffer> = fetchFont;
+  private manifestFontWanted = "";
+  private manifestFontInFlight = "";
+  private manifestFontLoaded = "";
   private pendingManifest: PendingManifestOp[] = [];
   private pendingManifestFrames = 0;
   // True while drainManifest runs: a call made from inside onManifestResult
@@ -292,6 +327,7 @@ export class EngineHost {
       this.moduleOverrides = o.moduleOverrides;
       this.onControlRejected = o.onControlRejected;
       this.onManifestResult = o.onManifestResult;
+      if (o.resolveFont) this.resolveFont = o.resolveFont;
     }
   }
 
@@ -362,10 +398,7 @@ export class EngineHost {
     // ready (ENC-715). setTextGeometry itself is not buffered (it returns a glyph
     // count synchronously — see setTextGeometry()), so this only covers the
     // load-font-then-author-when-ready flow.
-    if (this.pendingFont) {
-      this.core.loadFont(this.pendingFont);
-      this.pendingFont = null;
-    }
+    this.flushPendingFont(this.core);
 
     // Flush buffered control commands + data batches in order.
     for (const json of this.pendingControl) {
@@ -420,8 +453,12 @@ export class EngineHost {
     this.dataQueue = [];
     this.pendingTextures = [];
     this.pendingFont = null;
+    this.pendingFontReport = null;
     this.pendingManifest = [];
     this.pendingManifestFrames = 0;
+    this.manifestFontWanted = "";
+    this.manifestFontInFlight = "";
+    this.manifestFontLoaded = "";
     this.lastErrors = [];
   }
 
@@ -603,6 +640,7 @@ export class EngineHost {
       case "setViewportInput": {
         const r = core[op.op](op.json);
         out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
+        if (op.op === "loadManifest" && r.ok) this.requestManifestFont(core);
         break;
       }
       case "ingestFrame": {
@@ -632,6 +670,7 @@ export class EngineHost {
       case "clearManifest": {
         const r = core.clearManifest();
         out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
+        if (r.ok) this.manifestFontWanted = "";
         break;
       }
     }
@@ -731,16 +770,123 @@ export class EngineHost {
    * @param fontBytes the raw TTF/OTF file bytes.
    */
   loadFont(fontBytes: Uint8Array): boolean {
+    // The atlas no longer holds the manifest's font (ENC-1796): a manifest that
+    // declares it again resolves it again.
+    this.manifestFontLoaded = "";
+    return this.loadFontThen(fontBytes, null);
+  }
+
+  // loadFont, plus `report` called with the core's REAL load result — at once
+  // when the core takes it now, or when a buffered font is finally applied (the
+  // optimistic `true` a buffered loadFont returns says nothing about the bytes).
+  // A later loadFont supersedes a still-buffered one: that one is never applied
+  // (it would land on top of the newer font), and its report gets `null`.
+  private loadFontThen(fontBytes: Uint8Array, report: ((ok: boolean | null) => void) | null): boolean {
     this.frameDirty = true;
+    const superseded = this.pendingFontReport;
+    this.pendingFontReport = null;
     // Apply immediately only when ready AND no render is in flight (the WASM core
     // is single-async-op; touching it mid-render aborts the runtime — the same
     // guard as setTexturePixels/enqueueData).
     if (this.ready && this.core && !this.rendering) {
-      return this.core.loadFont(fontBytes);
+      this.pendingFont = null;
+      superseded?.(null);
+      const ok = this.core.loadFont(fontBytes);
+      report?.(ok);
+      return ok;
     }
     // Copy so a caller-reused buffer can't mutate the buffered font.
     this.pendingFont = fontBytes.slice();
+    this.pendingFontReport = report;
+    superseded?.(null);
     return true;
+  }
+
+  private flushPendingFont(core: DcEngineHostInstance): void {
+    if (!this.pendingFont) return;
+    const ok = core.loadFont(this.pendingFont);
+    this.pendingFont = null;
+    const report = this.pendingFontReport;
+    this.pendingFontReport = null;
+    report?.(ok);
+  }
+
+  // ENC-1796 — after an accepted loadManifest: resolve the font it declares
+  // (once per new `src`) and load it into the core's atlas. The engine redraws
+  // its guides with text on the first render after the font arrives. Outcome →
+  // onManifestResult (op "manifestFont"), or, without one, console.warn +
+  // getLastErrors() on a failure — never silently label-less.
+  private requestManifestFont(core: DcEngineHostInstance): void {
+    const src = typeof core.manifestFont === "function" ? core.manifestFont() : "";
+    this.manifestFontWanted = src;
+    if (!src || src === this.manifestFontLoaded || src === this.manifestFontInFlight) return;
+    this.manifestFontInFlight = src;
+    const settle = (ok: boolean, error: string) => {
+      if (this.manifestFontInFlight === src) this.manifestFontInFlight = "";
+      // The atlas now holds these bytes (or kept its font) either way, so a
+      // later manifest naming `src` can skip the fetch only when `ok`.
+      if (ok) this.manifestFontLoaded = src;
+      else if (this.manifestFontLoaded === src) this.manifestFontLoaded = "";
+      // Superseded while buffered behind a render (another manifest, a clear):
+      // nobody is waiting on this outcome any more.
+      if (this.manifestFontWanted !== src) return;
+      this.reportManifestFont({ op: "manifestFont", ok, error, deferred: true, font: src });
+    };
+    // A resolver that throws synchronously is a rejection like any other.
+    Promise.resolve()
+      .then(() => this.resolveFont(src))
+      .then(
+        (bytes) => {
+          // Superseded (another manifest, a clear) or shut down: drop it.
+          if (this.manifestFontWanted !== src || !this.core) {
+            if (this.manifestFontInFlight === src) this.manifestFontInFlight = "";
+            return;
+          }
+          const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+          this.loadFontThen(u8, (ok) => {
+            if (ok === null) {
+              // A later loadFont replaced it before it was applied.
+              settle(false, `FontSuperseded: font '${src}' was replaced by a later loadFont before it was applied`);
+            } else {
+              settle(ok, ok ? "" : `FontRejected: font '${src}' is not a single TTF/OTF the glyph atlas can parse`);
+            }
+          });
+        },
+        (e: unknown) => {
+          if (this.manifestFontWanted !== src) {
+            if (this.manifestFontInFlight === src) this.manifestFontInFlight = "";
+            return;
+          }
+          settle(false, `FontUnresolved: font '${src}' could not be resolved: ${(e as Error)?.message ?? String(e)}`);
+        },
+      );
+  }
+
+  private reportManifestFont(out: ManifestOutcome): void {
+    if (this.onManifestResult) {
+      try {
+        this.onManifestResult(out);
+      } catch (e) {
+        console.warn(`[dc-wasm] onManifestResult threw: ${(e as Error)?.message ?? String(e)}`);
+      }
+    } else if (!out.ok) {
+      this.lastErrors.push({ code: "FONT_UNRESOLVED", message: out.error, details: out.font });
+      console.warn(`[dc-wasm] manifest font: ${out.error}`);
+    }
+  }
+
+  /**
+   * ENC-1796 — the loaded manifest's declared font: `src` ("" when it declares
+   * none), whether this host has loaded its bytes, and whether it is still being
+   * resolved.
+   */
+  manifestFontStatus(): { src: string; loaded: boolean; pending: boolean } {
+    const src = this.manifestFontWanted;
+    return {
+      src,
+      loaded: src !== "" && src === this.manifestFontLoaded,
+      pending: src !== "" && src === this.manifestFontInFlight,
+    };
   }
 
   /**
@@ -1232,10 +1378,7 @@ export class EngineHost {
     // rendering) is only otherwise flushed in loadModule (which runs once), so
     // it would be lost — drain it here, before any control, so a queued
     // glyph8/textSDF command finds the atlas ready (ENC-715).
-    if (this.pendingFont) {
-      this.core.loadFont(this.pendingFont);
-      this.pendingFont = null;
-    }
+    this.flushPendingFont(this.core);
     if (
       this.pendingTextures.length === 0 &&
       this.pendingControl.length === 0 &&

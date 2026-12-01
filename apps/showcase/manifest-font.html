@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Manifest font (ENC-1796)</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <!-- ENC-1796: a forum-default-shaped manifest (stream bars, scale.time x,
+       axes with titles) that DECLARES its font; EngineHost resolves it and the
+       engine draws the tick labels. No overlay: everything is engine geometry. -->
+  <canvas id="c"></canvas>
+  <script type="module" src="/src/manifestFont.ts"></script>
+</body>
+</html>
