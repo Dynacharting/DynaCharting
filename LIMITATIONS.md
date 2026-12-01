@@ -2777,15 +2777,28 @@ What it does **not** do, each measured by `dc_enc1795_play_frames` (A–C) and v
 7. **Discovery is unchanged.** A played source is discovered along the key its marks place x by
    (DC-L-1785), not along the played key; playing into undiscovered frames asks for nothing. Asking
    for frames as the playhead reaches them would be a new `discover.*` unit.
-8. **Size: +37,281 B of `.wasm`** (1,947,717 → 1,984,998, -O3): `PlayFrames.cpp`, now 87 of 199
+8. **Size: +37,593 B of `.wasm`** (1,947,717 → 1,985,310, -O3): `PlayFrames.cpp`, now 87 of 199
    `libdc.a` members extracted; 44 Embind methods (`setPlayInput`, `playState`).
+9. **Found and fixed on the way: the x axis was drawn one window-offset off the data after any
+   X re-anchor** (`core/src/manifest/Guide.cpp` `viewOf`). A guide maps a value through the X
+   scale's own domain and then applied `ViewState::transform`, which starts from the encode
+   *reference*; the two agree only while the reference is the domain. A refold on a fresh load with
+   the follow window in force re-anchors it to the window — every frame a played view draws — so in
+   Chrome the played axis sat one price step left of its line. `viewOf` now maps domain → window
+   directly (the same transform whenever the reference is the domain). Test D compares a played
+   frame with a no-play control holding only that frame: every shown x and the axis geometry
+   equal; red without the fix. In Chrome the two canvases differ by at most 8/255 on a 51x22 px AA
+   sliver. A pan past `kFitMaxRatio` re-anchors the same way and is fixed by the same change.
+10. **The proof page draws a line, not points**: `points@1`'s Dawn backend never re-uploads a
+   changed vertex buffer, so a played `mark.point` shows its first frame forever — ENC-1830
+   (not this ticket's; DC-L-1830 below).
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1795_play_frames --output-on-failure   # A–C, 140 checks
+ctest --test-dir build -R dc_enc1795_play_frames --output-on-failure   # A–D
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A25 'ENC-1795)' | grep -c FAIL   # -> 0
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh registerPlayFramesV1   # PRESENT
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                   # 1984998 at ENC-1795
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                   # 1985310 at ENC-1795
 ```
 Falsification, run once by hand: widening the frame filter in `frameReplacement` to `f` or `f + 1`
 turns 40 checks red, the acceptance among them.
@@ -2793,9 +2806,32 @@ turns 40 checks red, the acceptance among them.
 **Working around it.** (1) step from the host's own loop; (5) reload the manifest to drop held
 frames; (6) literal domains or `fit.fixed@1`.
 
-**Ticket.** None for (1)–(8).
+**Ticket.** None for (1)–(9); ENC-1830 for (10).
 
 **Verified at** the ENC-1795 branch (base `057b26c`), 2026-12-01 — every re-check above as shown.
+
+---
+
+## DC-L-1830 — A manifest `mark.point` draws its first bytes forever on the Dawn renderer 🟠
+
+**Claim.** `DawnPointsBackend::ensureGeoBuffers` (`core/src/gpu/DawnPointsBackend.cpp`) uploads a
+geometry's vertex buffer once and caches it by geometry id; unlike the line2d, lineAA and
+instanced backends it never compares `CpuBufferStore::getCpuDataVersion`. A `points@1` draw item
+whose bytes change (a `latestPerBucket` rewrite, a keyed merge, a `play.frames@1` frame) keeps
+drawing what it first uploaded. It also ignores `pointSize` (1 px; ENC-490). Found by ENC-1795 in
+Chrome on nvidia/ampere: the render store's bytes and version changed between frames 20 and 80, the
+canvas did not.
+
+**Re-check.**
+```bash
+grep -c getCpuDataVersion core/src/gpu/DawnPointsBackend.cpp     # 0 (DawnLine2dBackend.cpp: >0)
+```
+
+**Working around it.** Draw changing data with `mark.line` (lineAA@1) or an instanced mark.
+
+**Ticket.** ENC-1830.
+
+**Verified at** the ENC-1795 branch (base `057b26c`), 2026-12-01.
 
 ---
 
@@ -3222,7 +3258,7 @@ above as shown, plus `pnpm test` 520/520 and `validate-node.mjs` PASS.
 >
 > **Restamped by ENC-1795 (2026-12-01):** `setPlayInput` and `playState` bring the surface to
 > **44 methods**; the census reads **87 of 199** members extracted (`PlayFrames.cpp` added), probe
-> == committed artifact byte for byte (sha256 `e124a57a…`), the zero-code subsystem list unchanged.
+> == committed artifact byte for byte (sha256 `0a56d3e8…`), the zero-code subsystem list unchanged.
 >
 > **Restamped by ENC-1718 (2026-11-30):** `takeRegionRequests` and `ingestRegion` bring the
 > surface to **40 methods**, and the census to **83 of 195** members extracted
