@@ -8,6 +8,7 @@
 
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <limits>
@@ -19,8 +20,8 @@ namespace {
 
 constexpr const char* kWhere = "registerStreamSchema";
 
-ManifestResult bad(const std::string& msg) {
-  return ManifestResult{ManifestStatus::BadParam, std::string(kWhere) + ": " + msg};
+ManifestResult bad(const std::string& msg, const char* where = kWhere) {
+  return ManifestResult{ManifestStatus::BadParam, std::string(where) + ": " + msg};
 }
 
 // protojson accepts the lowerCamelCase json_name and the original proto name.
@@ -38,17 +39,21 @@ const rapidjson::Value* member(const rapidjson::Value& obj, const char* camel,
 // Every member must be one the message declares, under either spelling, and not
 // given under both.
 ManifestResult closedRecord(const rapidjson::Value& obj, const std::string& at,
-                            std::initializer_list<std::pair<const char*, const char*>> keys) {
+                            std::initializer_list<std::pair<const char*, const char*>> keys,
+                            const char* where = kWhere,
+                            const char* message = "StreamSchema") {
   for (auto it = obj.MemberBegin(); it != obj.MemberEnd(); ++it) {
     const std::string k = it->name.GetString();
     bool known = false;
     for (const auto& [camel, proto] : keys)
       if (k == camel || k == proto) known = true;
-    if (!known) return bad(at + "unknown field '" + k + "' (not in dataplane.v1 StreamSchema)");
+    if (!known)
+      return bad(at + "unknown field '" + k + "' (not in dataplane.v1 " + message + ")", where);
   }
   for (const auto& [camel, proto] : keys) {
     if (std::string(camel) != proto && obj.HasMember(camel) && obj.HasMember(proto))
-      return bad(at + "field '" + camel + "' given twice (as '" + camel + "' and '" + proto + "')");
+      return bad(at + "field '" + camel + "' given twice (as '" + camel + "' and '" + proto + "')",
+                 where);
   }
   return {};
 }
@@ -152,25 +157,27 @@ bool readDouble(const rapidjson::Value& v, double& out) {
 // ENC-1783 — one StreamKeyScalar ({int64Value} | {float64Value}): exactly one arm,
 // the one matching `dtype`, finite, and (when `positive`) > 0.
 ManifestResult readScalar(const rapidjson::Value& v, StreamKey::Dtype dtype, bool positive,
-                          const std::string& at, StreamKey::Scalar& out) {
-  if (!v.IsObject()) return bad(at + "must be an object { int64Value | float64Value }");
-  if (auto r = checkNoDuplicateKeys(v, kWhere, at); !r.ok()) return r;
+                          const std::string& at, StreamKey::Scalar& out,
+                          const char* where = kWhere) {
+  if (!v.IsObject()) return bad(at + "must be an object { int64Value | float64Value }", where);
+  if (auto r = checkNoDuplicateKeys(v, where, at); !r.ok()) return r;
   if (auto r = closedRecord(v, at,
-                            {{"int64Value", "int64_value"}, {"float64Value", "float64_value"}});
+                            {{"int64Value", "int64_value"}, {"float64Value", "float64_value"}},
+                            where, "StreamKeyScalar");
       !r.ok())
     return r;
   const rapidjson::Value* i = member(v, "int64Value", "int64_value");
   const rapidjson::Value* f = member(v, "float64Value", "float64_value");
-  if (i && f) return bad(at + "sets both int64Value and float64Value (a oneof)");
+  if (i && f) return bad(at + "sets both int64Value and float64Value (a oneof)", where);
   if (dtype == StreamKey::Dtype::Int64) {
-    if (!i) return bad(at + "must set int64Value (the key's dtype is INT64)");
-    if (!readInt64(*i, out.i)) return bad(at + "'int64Value' must be an int64");
-    if (positive && out.i <= 0) return bad(at + "must be > 0");
+    if (!i) return bad(at + "must set int64Value (the key's dtype is INT64)", where);
+    if (!readInt64(*i, out.i)) return bad(at + "'int64Value' must be an int64", where);
+    if (positive && out.i <= 0) return bad(at + "must be > 0", where);
   } else {
-    if (!f) return bad(at + "must set float64Value (the key's dtype is FLOAT64)");
-    if (!readDouble(*f, out.f)) return bad(at + "'float64Value' must be a double");
-    if (!std::isfinite(out.f)) return bad(at + "'float64Value' must be finite");
-    if (positive && !(out.f > 0)) return bad(at + "must be > 0");
+    if (!f) return bad(at + "must set float64Value (the key's dtype is FLOAT64)", where);
+    if (!readDouble(*f, out.f)) return bad(at + "'float64Value' must be a double", where);
+    if (!std::isfinite(out.f)) return bad(at + "'float64Value' must be finite", where);
+    if (positive && !(out.f > 0)) return bad(at + "must be > 0", where);
   }
   return {};
 }
@@ -485,6 +492,94 @@ ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out) {
                "': 'keys' is set but 'recordLayout' is not STREAM_RECORD_LAYOUT_KEYED");
   }
   return {};
+}
+
+// ENC-1785 — treaty dataplane.v1 KeyRange[] (protojson), validated against the
+// stream's keys exactly as KeyRange states a request is malformed.
+ManifestResult parseKeyRanges(const std::string& json, const StreamSchema& schema,
+                              std::vector<KeyRange>& out) {
+  constexpr const char* kAt = "ranges";
+  out.clear();
+  rapidjson::Document doc;
+  doc.Parse(json.c_str(), json.size());
+  if (doc.HasParseError()) {
+    return bad(std::string("not JSON: ") + rapidjson::GetParseError_En(doc.GetParseError()) +
+                   " at offset " + std::to_string(doc.GetErrorOffset()),
+               kAt);
+  }
+  if (!doc.IsArray()) return bad("must be an array of dataplane.v1 KeyRange", kAt);
+  if (!schema.keyed()) {
+    return bad("stream '" + schema.name +
+                   "' is in the [x][fields] layout, which has no keys to range over",
+               kAt);
+  }
+  std::vector<bool> named(schema.keys.size(), false);
+  for (rapidjson::SizeType i = 0; i < doc.Size(); ++i) {
+    const std::string at = "ranges[" + std::to_string(i) + "]: ";
+    const rapidjson::Value& v = doc[i];
+    if (!v.IsObject()) return bad(at + "must be an object {key, lo, hi}", kAt);
+    if (auto r = checkNoDuplicateKeys(v, kAt, at); !r.ok()) return r;
+    if (auto r = closedRecord(v, at, {{"key", "key"}, {"lo", "lo"}, {"hi", "hi"}}, kAt,
+                              "KeyRange");
+        !r.ok())
+      return r;
+    const rapidjson::Value* k = member(v, "key", "key");
+    if (!k || !k->IsString() || k->GetStringLength() == 0)
+      return bad(at + "'key' must be a non-empty string", kAt);
+    KeyRange kr;
+    kr.name = k->GetString();
+    const int ki = schema.keyIndex(kr.name);
+    if (ki < 0) {
+      return bad(at + "key '" + kr.name + "' is not a key of stream '" + schema.name + "'",
+                 kAt);
+    }
+    kr.key = ki;
+    const StreamKey& key = schema.keys[static_cast<std::size_t>(ki)];
+    kr.dtype = key.dtype;
+    if (key.kind != StreamKey::Kind::Ordered) {
+      return bad(at + "key '" + kr.name +
+                     "' is CATEGORICAL; only an ORDERED key is rangeable (a region always "
+                     "covers every member of a categorical key)",
+                 kAt);
+    }
+    if (named[static_cast<std::size_t>(ki)])
+      return bad(at + "key '" + kr.name + "' is named twice", kAt);
+    named[static_cast<std::size_t>(ki)] = true;
+    const rapidjson::Value* lo = member(v, "lo", "lo");
+    const rapidjson::Value* hi = member(v, "hi", "hi");
+    if (!lo || !hi) return bad(at + "'lo' and 'hi' are both required", kAt);
+    if (auto r = readScalar(*lo, key.dtype, false, at + "lo: ", kr.lo, kAt); !r.ok()) return r;
+    if (auto r = readScalar(*hi, key.dtype, false, at + "hi: ", kr.hi, kAt); !r.ok()) return r;
+    const bool inverted =
+        key.dtype == StreamKey::Dtype::Int64 ? kr.lo.i > kr.hi.i : kr.lo.f > kr.hi.f;
+    if (inverted) return bad(at + "lo > hi (a range is inclusive [lo, hi])", kAt);
+    out.push_back(std::move(kr));
+  }
+  return {};
+}
+
+std::string keyRangesJson(const std::vector<KeyRange>& ranges) {
+  auto scalar = [](StreamKey::Dtype d, const StreamKey::Scalar& v) {
+    if (d == StreamKey::Dtype::Int64)
+      return std::string(R"({"int64Value":")") + std::to_string(v.i) + "\"}";
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%.17g", v.f);  // exact: a host echoes it back
+    return std::string(R"({"float64Value":)") + buf + "}";
+  };
+  std::string out = "[";
+  for (const KeyRange& r : ranges) {
+    const StreamKey::Dtype d = r.dtype;
+    if (out.size() > 1) out += ",";
+    // Key names come from a validated schema; escape the two JSON metacharacters.
+    std::string name;
+    for (char c : r.name) {
+      if (c == '"' || c == '\\') name += '\\';
+      name += c;
+    }
+    out += R"({"key":")" + name + R"(","lo":)" + scalar(d, r.lo) + R"(,"hi":)" +
+           scalar(d, r.hi) + "}";
+  }
+  return out + "]";
 }
 
 }  // namespace dc

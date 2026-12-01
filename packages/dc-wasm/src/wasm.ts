@@ -237,6 +237,17 @@ export interface DcEngineHostInstance {
     x1: number,
     records: Uint8Array,
   ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
+  /**
+   * ENC-1785 — ingest the reply to a region of a KEYED stream: `rangesJson` is
+   * a JSON array of protojson KeyRange (treaty dataplane.v1), exactly the
+   * `ranges` the request carried; `records` whole KEYED records (no frame
+   * header). An empty array marks the region discovered-and-empty.
+   */
+  ingestRegionRanges(
+    stream: string,
+    rangesJson: string,
+    records: Uint8Array,
+  ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
   delete(): void;
 }
 

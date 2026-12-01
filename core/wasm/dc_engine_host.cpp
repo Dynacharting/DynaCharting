@@ -881,6 +881,9 @@ public:
   // string): [{"id":n,"source":"…","stream":"…","x0":a,"x1":b}, …], x in bar
   // ordinals, half-open. Queued when the view enters a source's undiscovered
   // space under discover.onEnter@1; a request in flight is not repeated.
+  // ENC-1785: a KEYED source's request adds "ranges" (protojson KeyRange over
+  // its discover key, inclusive, own units; x0/x1 are then its step counts),
+  // answered with ingestRegionRanges.
   std::string takeRegionRequests() { return manifest_.takeRegionRequestsJson(); }
 
   // Ingest region [x0, x1) of stream `stream`: `records` is a Uint8Array of
@@ -899,6 +902,33 @@ public:
         emscripten::convertJSArrayToNumberVector<std::uint8_t>(records);
     const dc::ManifestSceneBinding::RegionResult r =
         manifest_.ingestRegion(stream, x0, x1, buf.data(), buf.size());
+    out.ok = r.result.ok();
+    if (!out.ok)
+      out.error = std::string(dc::toString(r.result.status)) + ": " + r.result.message;
+    else
+      ingestedBytesAccum_ += buf.size();
+    out.ingestedRecords = static_cast<double>(r.ingestedRecords);
+    out.replacedRows = static_cast<double>(r.replacedRows);
+    return out;
+  }
+
+  // ENC-1785 — answer a region of a KEYED stream (chart-fill SPEC D-l, D-s):
+  // `rangesJson` is a JSON array of protojson KeyRange (treaty dataplane.v1),
+  // exactly the `ranges` the request carried; a key not named is unbounded.
+  // `records` is a Uint8Array of whole KEYED records (no frame header). An
+  // empty array marks the region discovered-and-empty: it is not asked again.
+  DcRegionResult ingestRegionRanges(const std::string& stream, const std::string& rangesJson,
+                                    emscripten::val records) {
+    DcRegionResult out;
+    if (!records.instanceof(emscripten::val::global("Uint8Array"))) {
+      out.ok = false;
+      out.error = "BadParam: ingestRegionRanges: pass the records as a Uint8Array";
+      return out;
+    }
+    const std::vector<std::uint8_t> buf =
+        emscripten::convertJSArrayToNumberVector<std::uint8_t>(records);
+    const dc::ManifestSceneBinding::RegionResult r =
+        manifest_.ingestRegionRanges(stream, rangesJson, buf.data(), buf.size());
     out.ok = r.result.ok();
     if (!out.ok)
       out.error = std::string(dc::toString(r.result.status)) + ": " + r.result.message;
@@ -1083,5 +1113,6 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("renderBufferVersion", &DcEngineHost::renderBufferVersion)
       // ENC-1718 — discover.*: region requests out, region records in.
       .function("takeRegionRequests", &DcEngineHost::takeRegionRequests)
-      .function("ingestRegion", &DcEngineHost::ingestRegion);
+      .function("ingestRegion", &DcEngineHost::ingestRegion)
+      .function("ingestRegionRanges", &DcEngineHost::ingestRegionRanges);
 }

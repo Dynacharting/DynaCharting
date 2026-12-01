@@ -254,14 +254,44 @@ class ManifestSceneBinding {
   // no loaded source uses; a non-finite or empty span; a payload that is not
   // whole records; a non-finite value; a record whose x is outside [x0, x1).
   //
-  // ENC-1784 — on a KEYED stream the records are in its KEYED layout and are
-  // merged per key exactly as a live frame is (the higher watermark wins, so a
-  // region is NOT authoritative over a held key it carries at a lower or equal
-  // watermark). [x0, x1) must still be a finite, non-empty span, but it bounds
-  // nothing and is not recorded as discovered: discovered space and requests
-  // over N keys are ENC-1785's. replacedRows counts held rows rewritten.
+  // A KEYED stream is refused here (ENC-1785): its region is a range over its
+  // keys, not [x0, x1) — use the KeyRange form below. One region form per
+  // layout (chart-fill SPEC D-z).
   RegionResult ingestRegion(const std::string& stream, double x0, double x1,
                             const std::uint8_t* records, std::size_t len);
+
+  // ENC-1785 — ingest the reply to a region of a KEYED stream (chart-fill SPEC
+  // D-g, D-l, D-s (i), (ii)). `ranges` bound the region, one per key at most,
+  // INCLUSIVE and in each key's own units (treaty dataplane.v1 KeyRange); a key
+  // not named is unbounded, so `{}` is the whole stream. `records` are whole
+  // records in the stream's KEYED layout, no frame header. They merge per key
+  // exactly as a live frame does (the higher watermark wins; ENC-1784), so a
+  // region is not authoritative over a held key at a lower or equal watermark.
+  //
+  // DISCOVERED SPACE. Every bound source with a discover unit is discovered
+  // along ONE key, the one its marks place x by (ManifestModel::DiscoverEntry::
+  // key), in that key's compact steps. The region discovers the steps whose
+  // values lie in its range over that key (all of them when the key is not
+  // named) — WITH OR WITHOUT RECORDS: an empty reply is discovered-and-empty and
+  // is never asked for again (SPEC D-s (ii)). It discovers nothing when it
+  // names a range over any OTHER key, since it then covers part of the space
+  // only (its records still merge). Like the [x][fields] form, the reply
+  // retires every in-flight request it overlaps along that key, accepted or
+  // refused; what it did not discover is asked for again. So answer one request
+  // with ONE call: covered records and never-ingested sub-ranges together, as
+  // one reply over the request's ranges.
+  //
+  // Refused, with nothing merged or discovered: no manifest; an unknown or
+  // [x][fields] stream, or one no loaded source uses; a malformed range (as
+  // parseKeyRanges); records that are not whole KEYED records or are not finite;
+  // a record whose key lies outside a range.
+  RegionResult ingestRegion(const std::string& stream, const std::vector<KeyRange>& ranges,
+                            const std::uint8_t* records, std::size_t len);
+  // The same, with `rangesJson` a JSON array of protojson KeyRange — exactly
+  // the `ranges` a request carried, or a reply's RegionHeader.ranges (the wasm
+  // form).
+  RegionResult ingestRegionRanges(const std::string& stream, const std::string& rangesJson,
+                                  const std::uint8_t* records, std::size_t len);
 
   struct EvictResult {
     ManifestResult result;
@@ -273,6 +303,9 @@ class ManifestSceneBinding {
   // by a repack of that source's marks (a shrink); the view, fits and
   // auto-domains forget them. Refused (nothing changed) with no manifest, an
   // unknown source or one with no x lane, or a non-finite / empty bound.
+  // ENC-1785: a KEYED source's "x" is its discover key's step column (so only
+  // a keyed source with a discover unit has one); its per-key merge state drops
+  // the same rows.
   EvictResult evictOutside(const std::string& sourceId, double x0, double x1);
 
   // ===== ENC-1718 — the discover.* policy (SPEC D10, §2.3) ===================
@@ -299,16 +332,28 @@ class ManifestSceneBinding {
   // without records: an empty reply is discovered-and-empty), when the bound
   // evicts it, or on load / clear. Nothing here knows a transport: the host
   // polls takeRegionRequests() and answers with ingestRegion().
+  //
+  // ENC-1785 — on a KEYED source the bars are the compact steps of the key the
+  // source is discovered along (DiscoverEntry::key), so x0/x1 are step counts,
+  // and the request also carries `ranges`: ONE KeyRange, over that key,
+  // inclusive, in its own units — the steps [x0, x1) as values base + n * step.
+  // Every other key is left out, which asks for all of it (SPEC D-s (i)): a
+  // time x price view asks for a time range with the full price range. Steps
+  // are clamped to |n| <= 2^24, the steps a key column can hold exactly
+  // (keyColumnValue): space outside that could never be held, so it is never
+  // asked for.
   struct RegionRequest {
     std::uint64_t id{0};  // increasing per binding, never reused
     std::string source;   // the manifest source id
     std::string stream;   // its stream (what ingestRegion takes)
-    double x0{0.0};       // bar ordinals, half-open [x0, x1)
+    double x0{0.0};       // bar ordinals (keyed: steps), half-open [x0, x1)
     double x1{0.0};
+    std::vector<KeyRange> ranges;  // KEYED stream only (else empty)
   };
   // Take (and clear) the queued requests, oldest first.
   std::vector<RegionRequest> takeRegionRequests();
-  // The same, as a JSON array [{id, source, stream, x0, x1}, …] (the wasm form).
+  // The same, as a JSON array [{id, source, stream, x0, x1}, …] (the wasm form);
+  // a KEYED request adds "ranges": [<protojson KeyRange>] (keyRangesJson).
   std::string takeRegionRequestsJson();
   // Requests queued and not yet taken (diagnostics, tests).
   std::size_t queuedRegionRequests() const { return queue_.size(); }
@@ -432,6 +477,14 @@ class ManifestSceneBinding {
   // ENC-1717 helpers.
   // The x column's buffer id of a source with an x lane (0 when it has none).
   Id xColumnOf(const ManifestModel::Source& src) const;
+  // ENC-1785 — the column discovered space is measured in: xColumnOf for a
+  // [x][fields] source; for a KEYED source with a discover unit, its discover
+  // key's (step) column. 0 when the source has none.
+  Id laneColumnOf(const ManifestModel::Source& src) const;
+  // The discover key of a KEYED source under `schema` (nullptr when the source
+  // is not keyed, has no discover unit, or the schema lacks the key).
+  const StreamKey* discoverKeyOf(const ManifestModel::Source& src,
+                                 const StreamSchema& schema) const;
   static void addExtent(std::vector<XInterval>& ext, XInterval iv);
   // Record a live append of `n` rows whose x values are `xs` (after it is in).
   void noteLiveAppend(Rows& rows, const float* xs, std::size_t n);
