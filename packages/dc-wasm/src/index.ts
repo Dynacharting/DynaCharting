@@ -7,7 +7,7 @@
  * do not conflict with the engine-host surface.
  */
 
-export { EngineHost, TextureFormat } from "./EngineHost";
+export { EngineHost, TextureFormat, fetchFont } from "./EngineHost";
 export type {
   EngineHostHudSink,
   EngineStats,
