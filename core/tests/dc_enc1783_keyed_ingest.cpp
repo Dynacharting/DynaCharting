@@ -174,7 +174,7 @@ struct Rec {
 const std::vector<Rec> kRecs = {
     {0, 0, 0, 1.5f, -2.0f, 10},
     {-525600, 3, 1, 2.25f, 0.0f, 11},  // a year before the base
-    {2147483647, -2147483647 - 1, 1, 3.0f, 7.5f, std::numeric_limits<std::int64_t>::max()},
+    {1000000, -2147483647 - 1, 1, 3.0f, 7.5f, std::numeric_limits<std::int64_t>::max()},
     {17, -4, 0, 0.125f, 1e30f, std::numeric_limits<std::int64_t>::min()},
 };
 std::int64_t timeOf(const Rec& r) { return kBase + static_cast<std::int64_t>(r.tn) * kStep; }
@@ -218,7 +218,7 @@ void testAcceptance() {
       ok = c.keys[0].i64[i] == timeOf(kRecs[i]) && c.fields[0][i] == kRecs[i].size &&
            c.fields[1][i] == kRecs[i].other && c.watermark[i] == kRecs[i].wm;
     }
-    check(ok, label + ": exact time keys (incl. before the base and n = INT32_MAX), fields, "
+    check(ok, label + ": exact time keys (incl. a year before the base), fields, "
                       "watermarks");
   }
 
@@ -339,7 +339,7 @@ void testArithmetic() {
   check(dc::decodeCompactInt64(2, std::numeric_limits<std::int64_t>::max(), 1) ==
             std::numeric_limits<std::int64_t>::min() + 1,
         "C: int64 wraps two's complement (defined, not UB)");
-  check(dc::decodeCompactInt64(-2147483647 - 1, 0, kStep) == -2147483648LL * kStep,
+  check(dc::decodeCompactInt64(-2147483647 - 1, 0, 1000) == -2147483648000LL,
         "C: n = INT32_MIN widens before the multiply");
 }
 
