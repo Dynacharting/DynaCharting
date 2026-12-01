@@ -141,11 +141,11 @@ std::string m1(const std::string& keyForm) {
   "consume":"latestPerBucket")" +
          (keyForm.empty() ? std::string() : R"(,"keyForm":{"t":")" + keyForm + R"("})") +
          R"(}]},
-"scales":[{"id":"sx","type":"linear","domainFrom":{"data":"d","field":"t"},"range":"width"},
+"scales":[{"id":"sx","type":"linear","domain":[0,100],"range":"width"},
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
   "encoding":{"x":{"scale":"sx","field":"t"},"y":{"scale":"sy","field":"v"}}}],
-"fit":[{"type":"fit.lifetime@1","scale":"sy"}]})";
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":20}]})";
 }
 
 struct R1 {
