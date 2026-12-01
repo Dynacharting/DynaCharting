@@ -1,6 +1,8 @@
 // ENC-1691 — `scale.time@1` (category scale): the v0 time scale.
 // ENC-1748 — it also maps a stream source's ordinal `x` lane, through the stream
 // schema's time basis (t = baseMs + x * periodMs).
+// ENC-1805 — or a KEYED stream's event-time key column, through the key's
+// declared encoding (streamColumnClock, StreamSchema.hpp).
 #include "ScaleV0.hpp"
 
 namespace dc {
