@@ -280,14 +280,16 @@ public:
   // cross the boundary the SAME way applyDataBatch/setTexturePixels marshal
   // binary (convertJSArrayToNumberVector — NOT std::string, which UTF-8-mangles
   // raw bytes). Must be called once before setTextGeometry. Returns true on a
-  // successful font load (stbtt parse happens lazily on first ensureGlyphs).
+  // successful font load; false (ENC-1796) for bytes the atlas refuses, in which
+  // case the font already loaded, if any, stays loaded and usable.
   bool loadFont(emscripten::val fontBytes) {
     std::vector<std::uint8_t> bytes =
         emscripten::convertJSArrayToNumberVector<std::uint8_t>(fontBytes);
     if (bytes.empty()) return false;
-    fontLoaded_ =
+    const bool ok =
         atlas_.loadFont(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
-    return fontLoaded_;
+    if (ok) fontLoaded_ = true;
+    return ok;
   }
 
   // Lay out `text` at clip-space (clipX, clipY) baseline and write the resulting
@@ -778,6 +780,11 @@ public:
     return out + "]";
   }
 
+  // ENC-1796 — the font the loaded manifest declares (`font.resource@1`'s
+  // `src`), "" when none. The engine never fetches it: EngineHost resolves it
+  // after an accepted loadManifest and loads the bytes with loadFont.
+  std::string manifestFont() const { return manifest_.fontRequest(); }
+
   // ENC-1698 — move the manifest view's X window locally (SPEC D5, D10; §5 Q5):
   // {"op":"pan","dx":f} | {"op":"zoom","factor":k,"anchor":a} | {"op":"reset"},
   // fractions of the current window (a drag of p px over a w px plot box is
@@ -1062,6 +1069,8 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       // ENC-1696 — manifest axes: high-DPI sizing, and what they could not draw.
       .function("setPixelRatio", &DcEngineHost::setPixelRatio)
       .function("guideWarnings", &DcEngineHost::guideWarnings)
+      // ENC-1796 — the font the manifest declares, for the host to resolve.
+      .function("manifestFont", &DcEngineHost::manifestFont)
       // ENC-1695 — streams bound by bufferId.
       .function("registerStreamSchema", &DcEngineHost::registerStreamSchema)
       .function("ingestFrame", &DcEngineHost::ingestFrame)

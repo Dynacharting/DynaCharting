@@ -100,7 +100,9 @@ ValidationReport ManifestValidator::validate(const std::string& jsonText) const 
   const ManifestResult r = dispatchManifest(d, *registry_, model);
 
   for (const auto& n : model.notes) {
-    report.issues.push_back({Severity::Warning, ValidationCheck::DagCoherence,
+    report.issues.push_back({Severity::Warning,
+                             n.status == ManifestStatus::Ok ? ValidationCheck::DagCoherence
+                                                            : checkOf(n.status),
                              n.nodeId, n.path, n.message});
   }
   if (!r.ok()) {

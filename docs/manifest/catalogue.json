@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:e36f27723aff1abe",
+  "fingerprint": "fnv1a64:8a203e3ad1850aad",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -137,6 +137,19 @@
       "order": 60,
       "unknownStatus": "UnknownInstruction",
       "doc": "Discover (optional): per stream source, what the view does about undiscovered space. Without it the view stays inside the rows held. Needs the stream's schema to carry a time basis (x is a bar ordinal)."
+    },
+    {
+      "key": "font",
+      "path": "font",
+      "shape": "single",
+      "category": "resource",
+      "prefix": "font",
+      "typeKey": "type",
+      "required": false,
+      "nonEmpty": false,
+      "order": 65,
+      "unknownStatus": "UnknownInstruction",
+      "doc": "The font (optional): the one font the manifest's text — axis tick labels and titles — is drawn with. The host resolves it and loads it into the engine's glyph atlas. A manifest with axes and no font loads, draws no text, and is warned (NoFont)."
     }
   ],
   "instructions": [
@@ -1278,6 +1291,105 @@
         "follow": {
           "type": "follow.live@1"
         }
+      }
+    },
+    {
+      "key": "font.resource@1",
+      "name": "font.resource",
+      "major": 1,
+      "category": "resource",
+      "modifier": false,
+      "doc": "The font the manifest's text is drawn with: axis tick labels and titles. The engine records the reference and never fetches it; the host resolves `src` to font bytes and loads them through the engine's own text system (stb_truetype glyph atlas, SDF text). Until the font arrives, axes draw their spines and ticks and guideWarnings() says the text is waiting on this font. One font per manifest, in the host's one glyph atlas: a single TTF/OTF face (not a collection), and glyphs the atlas already rasterised from an earlier, different font are not redrawn (LIMITATIONS.md DC-L-1796). Serve fonts you trust: the text system is not a hardened font parser.",
+      "params": [
+        {
+          "name": "src",
+          "types": [
+            "string"
+          ],
+          "required": true,
+          "nonEmpty": true,
+          "doc": "The font, as a reference the host resolves to TTF/OTF bytes. @repo/dc-wasm's EngineHost fetches it as a URL (absolute, or relative to the page) unless the host supplies resolveFont. Printable ASCII, at most 2048 bytes."
+        }
+      ],
+      "references": [],
+      "example": {
+        "version": "dc-manifest/1",
+        "id": "ex-font-resource",
+        "data": {
+          "sources": [
+            {
+              "id": "d",
+              "columns": {
+                "x": {
+                  "dtype": "f32"
+                },
+                "y": {
+                  "dtype": "f32"
+                }
+              }
+            }
+          ]
+        },
+        "layout": {
+          "type": "pane"
+        },
+        "font": {
+          "type": "resource",
+          "src": "fonts/FiraSans-Regular.ttf"
+        },
+        "scales": [
+          {
+            "id": "sx",
+            "type": "linear",
+            "domain": [
+              0,
+              10
+            ],
+            "range": [
+              -1,
+              1
+            ]
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": [
+              -1,
+              1
+            ]
+          }
+        ],
+        "marks": [
+          {
+            "id": "p",
+            "type": "point",
+            "from": "d",
+            "encoding": {
+              "x": {
+                "scale": "sx",
+                "field": "x"
+              },
+              "y": {
+                "scale": "sy",
+                "field": "y"
+              }
+            }
+          }
+        ],
+        "fit": [
+          {
+            "type": "fixed",
+            "scale": "sy",
+            "min": 0,
+            "max": 1
+          }
+        ],
+        "axes": [
+          {
+            "type": "axis.x@1",
+            "scale": "sx"
+          }
+        ]
       }
     },
     {

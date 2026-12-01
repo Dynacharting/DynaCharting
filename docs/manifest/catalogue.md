@@ -6,8 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:e36f27723aff1abe`
-- 33 instructions in 10 sections
+- Fingerprint: `fnv1a64:8a203e3ad1850aad`
+- 34 instructions in 11 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -31,6 +31,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | `follow` | single | follow | `follow` | `type` |  |  | Follow (required when a source is live): how the view's X window tracks a growing stream. One policy; no default. |
 | `axes` | list | guide | `axis` | `type` |  |  | Axes (optional, D6): each reserves a gutter band in the pane's layout box and draws a spine, ticks, labels and an optional title there. No axes: zero gutters, and the plot box is the pane. |
 | `discover` | list | discover | `discover` | `type` |  |  | Discover (optional): per stream source, what the view does about undiscovered space. Without it the view stays inside the rows held. Needs the stream's schema to carry a time basis (x is a bar ordinal). |
+| `font` | single | resource | `font` | `type` |  |  | The font (optional): the one font the manifest's text — axis tick labels and titles — is drawn with. The host resolves it and loads it into the engine's glyph atlas. A manifest with axes and no font loads, draws no text, and is warned (NoFont). |
 
 ## Instructions
 
@@ -47,6 +48,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | [`fit.visibleX@1`](#fit.visibleX@1) | fit |
 | [`follow.holdOnPan@1`](#follow.holdOnPan@1) | follow |
 | [`follow.live@1`](#follow.live@1) | follow |
+| [`font.resource@1`](#font.resource@1) | resource |
 | [`layout.pane@1`](#layout.pane@1) | layout |
 | [`mark.candle@1`](#mark.candle@1) | mark |
 | [`mark.line@1`](#mark.line@1) | mark |
@@ -868,6 +870,81 @@ Example:
   "follow": {
     "type": "follow.live@1"
   }
+}
+```
+
+<a id="font.resource@1"></a>
+### `font.resource@1`
+
+Category: **resource**
+
+The font the manifest's text is drawn with: axis tick labels and titles. The engine records the reference and never fetches it; the host resolves `src` to font bytes and loads them through the engine's own text system (stb_truetype glyph atlas, SDF text). Until the font arrives, axes draw their spines and ticks and guideWarnings() says the text is waiting on this font. One font per manifest, in the host's one glyph atlas: a single TTF/OTF face (not a collection), and glyphs the atlas already rasterised from an earlier, different font are not redrawn (LIMITATIONS.md DC-L-1796). Serve fonts you trust: the text system is not a hardened font parser.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `src` | string | yes | non-empty | The font, as a reference the host resolves to TTF/OTF bytes. @repo/dc-wasm's EngineHost fetches it as a URL (absolute, or relative to the page) unless the host supplies resolveFont. Printable ASCII, at most 2048 bytes. |
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-font-resource",
+  "data": {
+    "sources": [{
+        "id": "d",
+        "columns": {
+          "x": {
+            "dtype": "f32"
+          },
+          "y": {
+            "dtype": "f32"
+          }
+        }
+      }]
+  },
+  "layout": {
+    "type": "pane"
+  },
+  "font": {
+    "type": "resource",
+    "src": "fonts/FiraSans-Regular.ttf"
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [0, 10],
+      "range": [-1, 1]
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": [-1, 1]
+    }],
+  "marks": [{
+      "id": "p",
+      "type": "point",
+      "from": "d",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "y": {
+          "scale": "sy",
+          "field": "y"
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fixed",
+      "scale": "sy",
+      "min": 0,
+      "max": 1
+    }],
+  "axes": [{
+      "type": "axis.x@1",
+      "scale": "sx"
+    }]
 }
 ```
 
