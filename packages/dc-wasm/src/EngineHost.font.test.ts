@@ -86,6 +86,11 @@ async function rig(resolveFont?: (src: string) => Promise<Uint8Array | ArrayBuff
   return { host, core, outcomes, calls };
 }
 
+/** Simulate an async render in flight (the guard renderOnce sets). */
+function setRendering(host: EngineHost, on: boolean) {
+  (host as unknown as { rendering: boolean }).rendering = on;
+}
+
 async function settle(r: Rig, n = 1) {
   for (let i = 0; i < 50 && r.outcomes.filter((o) => o.op === "manifestFont").length < n; i++) {
     await new Promise((res) => setTimeout(res, 0));
@@ -181,6 +186,47 @@ describe("EngineHost manifest font (ENC-1796) — real wasm", () => {
     expect(guides).not.toContain("textSDF@1");
     expect(warnings).toHaveLength(2);
     for (const w of warnings) expect(w).toMatch(/NoFont/);
+    r.host.shutdown();
+  });
+
+  it("a manifest font buffered behind a render and superseded by a manual loadFont is reported, not stranded", async () => {
+    let release!: (b: Uint8Array) => void;
+    const r = await rig(
+      () =>
+        new Promise<Uint8Array>((res) => {
+          release = res;
+        }),
+    );
+    r.host.loadManifest(manifestWith({ type: "resource", src: FONT_SRC }));
+    await new Promise((res) => setTimeout(res, 0));
+    setRendering(r.host, true);
+    release(fontBytes);  // resolves mid-render: buffered
+    await new Promise((res) => setTimeout(res, 0));
+    r.host.loadFont(fontBytes);  // the app's own font, before the flush
+    await settle(r);
+    const f = r.outcomes.filter((o) => o.op === "manifestFont");
+    expect(f).toHaveLength(1);
+    expect(f[0]).toMatchObject({ ok: false, font: FONT_SRC });
+    expect(f[0].error).toMatch(/^FontSuperseded/);
+    setRendering(r.host, false);
+    expect(r.host.manifestFontStatus()).toEqual({ src: FONT_SRC, loaded: false, pending: false });
+    // Not stranded: the same manifest again resolves its font again.
+    r.host.loadManifest(manifestWith({ type: "resource", src: FONT_SRC }));
+    await settle(r, 2);
+    expect(r.calls).toEqual([FONT_SRC, FONT_SRC]);
+    expect(r.host.manifestFontStatus()).toEqual({ src: FONT_SRC, loaded: true, pending: false });
+    r.host.shutdown();
+  });
+
+  it("a rejected manifest font leaves the host's own text path working", async () => {
+    const r = await rig(async () => new Uint8Array([1, 2, 3, 4]));
+    expect(r.host.loadFont(fontBytes)).toBe(true);
+    const before = r.core.measureText("10:30", 0.05, 1);
+    expect(before.glyphCount).toBe(5);
+    r.host.loadManifest(manifestWith({ type: "resource", src: "junk.ttf" }));
+    await settle(r);
+    expect(r.outcomes.find((o) => o.op === "manifestFont")?.error).toMatch(/^FontRejected/);
+    expect(r.core.measureText("10:30", 0.05, 1).glyphCount).toBe(5);
     r.host.shutdown();
   });
 
