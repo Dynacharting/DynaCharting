@@ -9,7 +9,8 @@
 // plays by stepping once per 100 ms of animation frames and scrubs by seeking.
 //
 // Served by the showcase dev server at /manifest-play.html. `?region=0` skips
-// the region reply; `?play=1` starts playing. State for a driver:
+// the region reply; `?play=1` starts playing; `?mark=point` draws dots
+// (ENC-1830); `?play=0&rewrite=1` rewrites the one frame held, with no play. State for a driver:
 // window.__manifestPlay; the host is window.__engine.
 import { EngineHost, type ManifestOutcome } from '@repo/dc-wasm';
 import type { DcEngineHostInstance } from '@repo/dc-wasm';
@@ -54,6 +55,8 @@ const schema = {
 // `?play=0` is the CONTROL: the same view with no `play`, fed only the newest
 // frame — it must draw exactly what the played view shows at that frame.
 const control = params.get('play') === '0';
+// `?mark=point` (ENC-1830): a dot chart instead of a line.
+const dots = params.get('mark') === 'point';
 const manifest: Record<string, unknown> = {
   version: 'dc-manifest/1',
   id: 'enc1795-manifest-play',
@@ -68,9 +71,10 @@ const manifest: Record<string, unknown> = {
     { id: 'sy', type: 'linear', range: [-1, 1] },
   ],
   marks: [
-    // A line, not mark.point: the points@1 GPU backend never re-uploads a
-    // changed vertex buffer (ENC-1830, outside ENC-1795); lineAA@1 does.
-    { id: 'depth', type: 'line', from: 'book',
+    // A line by default. `?mark=point` draws the same rows as a dot chart
+    // (points@1), which until ENC-1830 never re-uploaded a changed vertex
+    // buffer and so showed its first frame forever.
+    { id: 'depth', type: dots ? 'point' : 'line', from: 'book',
       encoding: { x: { scale: 'sx', field: 'price' }, y: { scale: 'sy', field: 'size' },
         color: { value: '#4fc3f7' } } },
   ],
@@ -88,7 +92,8 @@ const manifest: Record<string, unknown> = {
 const sizeAt = (n: number, p: number, l: number) =>
   2 + 0.9 * l + 2.5 * (1 + Math.sin(0.12 * n + 0.7 * p)) * (0.6 + 0.4 * Math.cos(0.05 * n + l));
 // KEYED records: [time n int32][price f64][level i64][size f32][watermark i64] = 32 B.
-function records(from: number, to: number, wm: number): Uint8Array {
+// `phase` shifts the wave, so a rewrite of the same keys carries new sizes.
+function records(from: number, to: number, wm: number, phase = 0): Uint8Array {
   const out = new Uint8Array((to - from) * PRICES * 32);
   const dv = new DataView(out.buffer);
   let o = 0;
@@ -98,7 +103,7 @@ function records(from: number, to: number, wm: number): Uint8Array {
       dv.setInt32(o, n, true);
       dv.setFloat64(o + 4, priceOf(p), true);
       dv.setBigInt64(o + 12, BigInt(l), true);
-      dv.setFloat32(o + 20, sizeAt(n, p, l), true);
+      dv.setFloat32(o + 20, sizeAt(n + phase, p, l), true);
       dv.setBigInt64(o + 24, BigInt(wm), true);
       o += 32;
     }
@@ -150,6 +155,17 @@ note(host.registerStreamSchema(JSON.stringify(schema)));
 note(host.loadManifest(JSON.stringify(manifest)));
 note(host.ingestFrame(liveFrame(records(control ? LIVE_TO - 1 : LIVE_FROM, LIVE_TO, 1))));
 host.markDirty();
+
+// `?play=0&rewrite=1` (ENC-1830): with no play, rewrite the one frame held in
+// place — the same keys, a higher watermark, new sizes — 1.5 s after load. The
+// per-key merge (higher watermark wins) replaces every row; nothing is appended.
+if (control && params.get('rewrite') === '1') {
+  setTimeout(() => {
+    note(host.ingestFrame(liveFrame(records(LIVE_TO - 1, LIVE_TO, 2, 40))));
+    state.regionIn = true;
+    host.markDirty();
+  }, 1500);
+}
 
 if (params.get('region') !== '0' && !control) {
   setTimeout(() => {
