@@ -663,6 +663,8 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
   keyed_.clear();        // ENC-1784
+  playFollowing_ = true;  // ENC-1795: a new view follows its newest frame
+  playFrame_ = 0;
   hasXWindow_ = false;
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   queue_.clear();  // ENC-1718: requests were for the previous view
@@ -1577,6 +1579,13 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
   if (!src)
     return refuse(ManifestStatus::DanglingRef,
                   "'" + sourceId + "' is not a data source of the loaded manifest");
+  if (played(sourceId)) {  // ENC-1795 (LIMITATIONS.md DC-L-1795)
+    return refuse(ManifestStatus::BadParam,
+                  "source '" + sourceId + "' is played (" +
+                      manifest_->model().play.instruction +
+                      "): it keeps every frame it has merged, and eviction is not "
+                      "defined over that state");
+  }
   const Id xb = laneColumnOf(*src);  // ENC-1785: a keyed source's discover key
   if (!xb) {
     return refuse(ManifestStatus::BadParam,
@@ -2724,6 +2733,214 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
 }
 
 // ===========================================================================
+// ENC-1795 — play frames along a declared key (chart-fill SPEC D-z)
+// ===========================================================================
+bool ManifestSceneBinding::played(const std::string& sourceId) const {
+  return manifest_ && manifest_->model().play.declared &&
+         manifest_->model().play.sourceId == sourceId;
+}
+
+bool ManifestSceneBinding::shownFrame(const KeyedState& st, std::int32_t& f) const {
+  if (!playFollowing_) {
+    f = playFrame_;
+    return true;
+  }
+  if (st.frame.empty()) return false;  // following, and nothing held
+  f = *std::max_element(st.frame.begin(), st.frame.end());
+  return true;
+}
+
+ManifestSceneBinding::Replacement ManifestSceneBinding::frameReplacement(
+    const ManifestModel::Source& src, const KeyedState& st) const {
+  std::vector<std::size_t> sel;  // rows of `st` in the frame shown, tuple order
+  std::int32_t f = 0;
+  if (shownFrame(st, f))
+    for (std::size_t i = 0; i < st.frame.size(); ++i)
+      if (st.frame[i] == f) sel.push_back(i);
+  Replacement rp;
+  rp.src = &src;
+  rp.rows = sel.size();
+  rp.cols.resize(src.columns.size());
+  const std::size_t drawn = rowCount(src.id);
+  std::size_t from = std::min(sel.size(), drawn);
+  for (std::size_t c = 0; c < src.columns.size(); ++c) {
+    auto& dst = rp.cols[c];
+    dst.resize(4 * sel.size());
+    for (std::size_t k = 0; k < sel.size(); ++k)
+      std::memcpy(dst.data() + 4 * k, st.full[c].data() + 4 * sel[k], 4);
+    const auto hit = columns_.find(src.columns[c].bufferId);
+    if (hit == columns_.end()) {
+      from = 0;
+      continue;
+    }
+    for (std::size_t k = 0; k < from; ++k)
+      if (std::memcmp(dst.data() + 4 * k, hit->second.data() + 4 * k, 4)) {
+        from = k;
+        break;
+      }
+  }
+  rp.fromRow = from;
+  return rp;
+}
+
+ManifestResult ManifestSceneBinding::setPlayInput(const PlayInput& in) {
+  if (auto f = refuseInFrame("setPlayInput"); !f.ok()) return f;
+  if (!manifest_) {
+    return fail(ManifestStatus::MissingSection,
+                "setPlayInput: no manifest is loaded (call loadManifest first)");
+  }
+  const ManifestModel::PlayEntry& play = manifest_->model().play;
+  if (!play.declared) {
+    return fail(ManifestStatus::MissingSection,
+                "setPlayInput: the loaded manifest plays nothing (add "
+                "\"play\":{\"type\":\"play.frames@1\",\"source\":…,\"key\":…})");
+  }
+  const ManifestModel::Source* src = manifest_->model().source(play.sourceId);
+  if (!src) {  // unreachable: play.frames@1 resolved it at load
+    return fail(ManifestStatus::DanglingRef,
+                "setPlayInput: played source '" + play.sourceId + "' is not declared");
+  }
+  static const KeyedState kNone;
+  auto ks = keyed_.find(src->id);
+  const KeyedState& st = ks == keyed_.end() ? kNone : ks->second;
+  // A frame is a step count a key column holds exactly: an integer, |n| <= 2^24.
+  constexpr double kMaxFrame = 16777216.0;
+  auto frameOk = [&](double v) {
+    return std::isfinite(v) && v == std::floor(v) && std::fabs(v) <= kMaxFrame;
+  };
+  const bool wasFollowing = playFollowing_;
+  const std::int32_t wasFrame = playFrame_;
+  switch (in.op) {
+    case PlayInput::Op::Live:
+      playFollowing_ = true;
+      break;
+    case PlayInput::Op::Seek:
+      if (!frameOk(in.frame)) {
+        return fail(ManifestStatus::BadParam,
+                    "setPlayInput: seek frame " + num(in.frame) +
+                        " is not an integer step count with |n| <= 2^24");
+      }
+      playFollowing_ = false;
+      playFrame_ = static_cast<std::int32_t>(in.frame);
+      break;
+    case PlayInput::Op::Step: {
+      std::int32_t at = 0;
+      if (!shownFrame(st, at)) {
+        return fail(ManifestStatus::BadParam,
+                    "setPlayInput: step needs a frame to step from, and none is shown "
+                    "(nothing is held yet; seek to a frame first)");
+      }
+      const double to = static_cast<double>(at) + in.by;
+      if (!std::isfinite(in.by) || in.by != std::floor(in.by) || !frameOk(to)) {
+        return fail(ManifestStatus::BadParam,
+                    "setPlayInput: step by " + num(in.by) + " from frame " +
+                        std::to_string(at) +
+                        " does not land on an integer step count with |n| <= 2^24");
+      }
+      playFollowing_ = false;
+      playFrame_ = static_cast<std::int32_t>(to);
+      break;
+    }
+  }
+  std::vector<Replacement> repl;
+  repl.push_back(frameReplacement(*src, st));
+  const Replacement& fr = repl.front();
+  if (fr.fromRow == fr.rows && fr.rows == rowCount(src->id)) return {};  // same rows
+  ManifestResult r = replaceRows(repl, /*liveAppend=*/false, /*refold=*/true);
+  if (!r.ok()) {
+    playFollowing_ = wasFollowing;
+    playFrame_ = wasFrame;
+    r.message = "setPlayInput: " + r.message;
+    return r;
+  }
+  return discoverStep();  // like any change of what the view holds
+}
+
+ManifestResult ManifestSceneBinding::setPlayInput(const std::string& json) {
+  rapidjson::Document d;
+  d.Parse(json.c_str());
+  if (d.HasParseError() || !d.IsObject())
+    return fail(ManifestStatus::BadJson, "setPlayInput: expected a JSON object {op, ...}");
+  if (ManifestResult r = checkNoDuplicateKeys(d, "setPlayInput"); !r.ok()) return r;
+  auto op = d.FindMember("op");
+  if (op == d.MemberEnd() || !op->value.IsString()) {
+    return fail(ManifestStatus::MissingSection,
+                "setPlayInput: missing 'op' (\"seek\", \"step\" or \"live\")");
+  }
+  const std::string name = op->value.GetString();
+  PlayInput in;
+  std::string param;  // the op's one param ("" for live)
+  if (name == "seek") {
+    in.op = PlayInput::Op::Seek;
+    param = "frame";
+  } else if (name == "step") {
+    in.op = PlayInput::Op::Step;
+    param = "by";
+  } else if (name == "live") {
+    in.op = PlayInput::Op::Live;
+  } else {
+    return fail(ManifestStatus::UnknownInstruction,
+                "setPlayInput: unknown op '" + name +
+                    "' (expected \"seek\", \"step\" or \"live\")");
+  }
+  for (auto it = d.MemberBegin(); it != d.MemberEnd(); ++it) {
+    const std::string key = it->name.GetString();
+    if (key == "op") continue;
+    if (key != param) {
+      return fail(ManifestStatus::UnknownParam,
+                  "setPlayInput: " + name + " takes no param '" + key + "'");
+    }
+    if (!it->value.IsNumber()) {
+      return fail(ManifestStatus::BadParam,
+                  "setPlayInput: " + name + " param '" + key + "' must be a number");
+    }
+    (key == "frame" ? in.frame : in.by) = it->value.GetDouble();
+  }
+  if (!param.empty() && !d.HasMember(param.c_str())) {
+    return fail(ManifestStatus::MissingSection,
+                "setPlayInput: " + name + " needs param '" + param + "'");
+  }
+  return setPlayInput(in);
+}
+
+std::string ManifestSceneBinding::playJson() const {
+  if (!manifest_ || !manifest_->model().play.declared) return R"({"declared":false})";
+  const ManifestModel::PlayEntry& play = manifest_->model().play;
+  static const KeyedState kNone;
+  auto ks = keyed_.find(play.sourceId);
+  const KeyedState& st = ks == keyed_.end() ? kNone : ks->second;
+  std::string out = R"({"declared":true,"source":")" + play.sourceId + R"(","key":")" +
+                    play.key + R"(","following":)" + (playFollowing_ ? "true" : "false");
+  std::int32_t f = 0;
+  const bool has = shownFrame(st, f);
+  out += std::string(R"(,"hasFrame":)") + (has ? "true" : "false");
+  if (has) {
+    out += R"(,"frame":)" + std::to_string(f);
+    // The frame's key value, base + n * step, by the schema's declared form.
+    const ManifestModel::Source* src = manifest_->model().source(play.sourceId);
+    const StreamSchema* sch = src ? streamSchemaByName(src->stream) : nullptr;
+    const int ki = sch ? sch->keyIndex(play.key) : -1;
+    if (ki >= 0 && sch->keys[static_cast<std::size_t>(ki)].compactOffered) {
+      const StreamKey& k = sch->keys[static_cast<std::size_t>(ki)];
+      if (k.dtype == StreamKey::Dtype::Int64) {
+        out += R"(,"value":")" +
+               std::to_string(decodeCompactInt64(f, k.compactBase.i, k.compactStep.i)) + "\"";
+      } else {
+        char buf[40];
+        std::snprintf(buf, sizeof buf, "%.17g",
+                      decodeCompactFloat64(f, k.compactBase.f, k.compactStep.f));
+        out += R"(,"value":)" + std::string(buf);
+      }
+    }
+  }
+  out += R"(,"rows":)" + std::to_string(rowCount(play.sourceId)) + R"(,"heldRows":)" +
+         std::to_string(st.frame.size()) + R"(,"held":)";
+  if (st.frame.empty()) return out + "null}";
+  const auto mm = std::minmax_element(st.frame.begin(), st.frame.end());
+  return out + "[" + std::to_string(*mm.first) + "," + std::to_string(*mm.second) + "]}";
+}
+
+// ===========================================================================
 // rebuild + sync
 // ===========================================================================
 BufferByteSource ManifestSceneBinding::columnSource() const {
@@ -3437,6 +3654,8 @@ void ManifestSceneBinding::clear() {
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
   keyed_.clear();        // ENC-1784
+  playFollowing_ = true;  // ENC-1795: a new view follows its newest frame
+  playFrame_ = 0;
   queue_.clear();        // ENC-1718
   inFlight_.clear();
   startAsked_.clear();   // ENC-1786
