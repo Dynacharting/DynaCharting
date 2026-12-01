@@ -2621,7 +2621,7 @@ if (DC_BUILD_TESTS)
     # must redraw. Renders through ManifestSceneBinding + DawnSceneRenderer and
     # requires the warm renderer's redraw to equal a cold renderer's draw, with
     # a control that the two frames differ. No adapter / Null backend is exit 3
-    # (SKIP_RETURN_CODE), never a pass. LIMITATIONS.md DC-L-1830.
+    # ("CANNOT RUN", a failure to ctest), never a pass. LIMITATIONS.md DC-L-1830.
     add_executable(dc_enc1830_points_redraw
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1830_points_redraw.cpp"
     )
