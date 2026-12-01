@@ -57,6 +57,84 @@ void appendRaw(std::vector<std::uint8_t>& out, T v) {
   std::memcpy(out.data() + at, &v, sizeof(T));
 }
 
+// ===== ENC-1785 — a keyed source's discovered space, in compact steps =======
+// The steps a key column can hold exactly: keyColumnValue refuses |n| > 2^24.
+// Discovered space and requests are clamped to [-kStepLimit, kStepLimit + 1).
+constexpr std::int64_t kStepLimit = std::int64_t{1} << 24;
+
+// The value of step n of `k` (its compact form): EXACTLY the record decode.
+StreamKey::Scalar stepValue(const StreamKey& k, std::int64_t n) {
+  StreamKey::Scalar s;
+  const auto n32 = static_cast<std::int32_t>(n);  // |n| <= 2^24 + 2 here
+  if (k.dtype == StreamKey::Dtype::Int64)
+    s.i = decodeCompactInt64(n32, k.compactBase.i, k.compactStep.i);
+  else
+    s.f = decodeCompactFloat64(n32, k.compactBase.f, k.compactStep.f);
+  return s;
+}
+
+bool scalarLess(StreamKey::Dtype d, const StreamKey::Scalar& a, const StreamKey::Scalar& b) {
+  return d == StreamKey::Dtype::Int64 ? a.i < b.i : a.f < b.f;
+}
+
+// The steps n with lo <= value(n) <= hi, as the half-open [n0, n1), clamped to
+// [-kStepLimit, kStepLimit + 1) (empty when n1 <= n0). value(n) is
+// non-decreasing in n (an exact int64 product, or two rounded IEEE operations,
+// each monotone), so each edge is the first step on its side.
+void rangeSteps(const StreamKey& k, const StreamKey::Scalar& lo, const StreamKey::Scalar& hi,
+                std::int64_t& n0, std::int64_t& n1) {
+  const std::int64_t L = kStepLimit;
+  auto clamp = [&](double a) {
+    if (!(a > static_cast<double>(-L - 2))) return -L - 2;  // also NaN
+    if (a > static_cast<double>(L + 2)) return L + 2;
+    return static_cast<std::int64_t>(a);
+  };
+  double a, b;
+  if (k.dtype == StreamKey::Dtype::Int64) {
+    // A first guess in double; the walks below make it exact.
+    a = std::ceil((static_cast<double>(lo.i) - static_cast<double>(k.compactBase.i)) /
+                  static_cast<double>(k.compactStep.i));
+    b = std::floor((static_cast<double>(hi.i) - static_cast<double>(k.compactBase.i)) /
+                   static_cast<double>(k.compactStep.i));
+  } else {
+    a = std::ceil((lo.f - k.compactBase.f) / k.compactStep.f);
+    b = std::floor((hi.f - k.compactBase.f) / k.compactStep.f);
+  }
+  const StreamKey::Dtype d = k.dtype;
+  // n0: the first n with value(n) >= lo.
+  std::int64_t n = clamp(a);
+  while (n > -L - 1 && !scalarLess(d, stepValue(k, n - 1), lo)) --n;
+  while (n <= L && scalarLess(d, stepValue(k, n), lo)) ++n;
+  n0 = std::max(n, -L);
+  // n1 - 1: the last n with value(n) <= hi.
+  std::int64_t m = clamp(b);
+  while (m < L + 1 && !scalarLess(d, hi, stepValue(k, m + 1))) ++m;
+  while (m >= -L && scalarLess(d, hi, stepValue(k, m))) --m;
+  n1 = std::min(m + 1, L + 1);
+}
+
+// Does decoded record `row` lie inside every range?
+bool insideRanges(const KeyedColumns& kc, std::size_t row, const std::vector<KeyRange>& ranges,
+                  std::string* why) {
+  for (const KeyRange& r : ranges) {
+    const auto& col = kc.keys[static_cast<std::size_t>(r.key)];
+    bool in;
+    std::string v;
+    if (col.dtype == StreamKey::Dtype::Int64) {
+      in = col.i64[row] >= r.lo.i && col.i64[row] <= r.hi.i;
+      if (!in) v = std::to_string(col.i64[row]);
+    } else {
+      in = col.f64[row] >= r.lo.f && col.f64[row] <= r.hi.f;
+      if (!in) v = num(col.f64[row]);
+    }
+    if (!in) {
+      *why = "key '" + r.name + "' = " + v + " is outside the region's range over it";
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace
 
 ManifestSceneBinding::ManifestSceneBinding(CommandProcessor& cp, Scene& scene,
@@ -758,6 +836,23 @@ Id ManifestSceneBinding::xColumnOf(const ManifestModel::Source& src) const {
   return src.columns[it->second].bufferId;
 }
 
+Id ManifestSceneBinding::laneColumnOf(const ManifestModel::Source& src) const {
+  if (!src.keyed()) return xColumnOf(src);
+  const auto* d = manifest_ ? manifest_->model().findDiscover(src.id) : nullptr;
+  if (!d || d->key.empty()) return 0;
+  auto it = src.columnByName.find(d->key);
+  return it == src.columnByName.end() ? 0 : src.columns[it->second].bufferId;
+}
+
+const StreamKey* ManifestSceneBinding::discoverKeyOf(const ManifestModel::Source& src,
+                                                     const StreamSchema& schema) const {
+  if (!src.keyed() || !schema.keyed() || !manifest_) return nullptr;
+  const auto* d = manifest_->model().findDiscover(src.id);
+  if (!d || d->key.empty()) return nullptr;
+  const int ki = schema.keyIndex(d->key);
+  return ki < 0 ? nullptr : &schema.keys[static_cast<std::size_t>(ki)];
+}
+
 // Insert `iv` into an ascending list of disjoint intervals, merging every
 // interval it overlaps or touches (so [a,b) + [b,c) is one [a,c)).
 void ManifestSceneBinding::addExtent(std::vector<XInterval>& ext, XInterval iv) {
@@ -920,34 +1015,12 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
                   "no source of the loaded manifest uses stream '" + stream + "'");
   }
   if (schema->keyed()) {
-    // ENC-1784 (SPEC D-g): a region is just more data. Its records merge per key
-    // exactly as live ones do — the higher watermark wins. [x0, x1) bounds
-    // nothing here; discovered space over N keys is ENC-1785's.
-    if (!records && len != 0) return refuse(ManifestStatus::BadParam, "null records");
-    KeyedColumns kc;
-    if (ManifestResult r = decodeKeyedRecords(*schema, records, len, kc); !r.ok())
-      return refuse(r.status, r.message);
-    std::vector<KeyedIn> ins;
-    for (const auto* src : bound) {
-      ins.push_back(KeyedIn{src, src->id, schema->keys, {}, {}, {}});
-      ins.back().cols.resize(src->columns.size());
-      if (ManifestResult r = gatherKeyed(*schema, kc, ins.back()); !r.ok())
-        return refuse(r.status, "source '" + src->id + "': " + r.message);
-    }
-    KeyedOutcome ko;
-    if (kc.count) {
-      ManifestResult r = mergeKeyed(ins, /*live=*/false, ko);
-      if (!r.ok()) {
-        r.message = "ingestRegion: " + r.message;
-        out.result = r;
-        return out;
-      }
-    }
-    out.ingestedRecords = kc.count * bound.size();
-    out.replacedRows = ko.rewritten;
-    out.firstChangedRow = ko.firstChanged;
-    if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
-    return out;
+    // ENC-1785 (SPEC D-l, D-z): a keyed stream's region is a range over its
+    // keys. One region form: refuse [x0, x1) rather than guess a key for it.
+    return refuse(ManifestStatus::BadParam,
+                  "stream '" + stream + "' is in the KEYED layout: its region is a range "
+                  "over its keys, not [x0, x1) — answer it with ingestRegionRanges(stream, "
+                  "ranges, records), the ranges as the request carried them");
   }
   // ENC-1718: this reply answers every request it overlaps — accepted or
   // refused, whole or partial. A request is retired whole, so whatever the
