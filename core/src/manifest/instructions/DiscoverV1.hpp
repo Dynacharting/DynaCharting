@@ -15,6 +15,10 @@
 //   * discover.bound@1 {source, extent}   — at most about `extent` bar ordinals
 //       stay discovered around the view: rows and extents outside the bound are
 //       evicted (evictOutside) after every change that moves the view or the data.
+//   * discover.start@1 {source, lo, hi}  — ENC-1786 (chart-fill SPEC D-s (iv)):
+//       a STARTING RANGE, inclusive, in the discover axis's own units. It is
+//       requested once per load, as soon as the stream's schema is known, so
+//       a view asks before any data arrives. It needs neither other unit.
 //
 // A SLIDING WINDOW IS NOT A UNIT. follow.live@1 pins the view to the newest
 // row; discover.bound@1 evicts what falls behind it. Nothing else is involved.

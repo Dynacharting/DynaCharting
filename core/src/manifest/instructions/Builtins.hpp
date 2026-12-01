@@ -55,6 +55,7 @@ void registerFollowHoldOnPanV1(InstructionRegistry& r);  // follow.holdOnPan@1
 // ----- discover (ENC-1718) -----
 void registerDiscoverOnEnterV1(InstructionRegistry& r);  // discover.onEnter@1
 void registerDiscoverBoundV1(InstructionRegistry& r);    // discover.bound@1
+void registerDiscoverStartV1(InstructionRegistry& r);    // discover.start@1 (ENC-1786)
 
 // ----- resource (ENC-1796) -----
 void registerFontSection(InstructionRegistry& r);        // the `font` section
