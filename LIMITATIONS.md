@@ -2678,6 +2678,57 @@ real-Chrome zooms (NVIDIA ampere, DPR 1 and 2, Liberation Sans) in the ENC-1810 
 
 ---
 
+## DC-L-1838 — A full-form event-time key is held as grid steps from the first value its stream delivers 🟡
+
+**Claim.** ENC-1838 makes the FULL form of a keyed stream's **event-time key** (INT64 ns, the
+chart-fill SPEC D-m default and what krn sends) exact in its f32 source column. The column holds
+`(value - base) / unit`: `unit` is the key's declared grid (1 ns with none), `base` the first value
+the stream delivered for that key, kept for every source of the stream. The clock carries the base
+(`dc::streamColumnClock`'s `fullBaseNs`: `baseMs = base / 1e6`, `periodMs = unit / 1e6`), so the
+time axis and `viewportState().time` read wall-clock time exactly. It holds for FULL on the wire and
+for a COMPACT wire preferred `full`, through the per-key merge, region replies (a reply before the
+base lands at negative steps) and `play.frames@1`. Measured on the ENC-1836 shape (FULL, grid 60 s,
+no compact form): 120 one-minute bars at 2026 epoch ns land on **120** distinct, evenly spaced
+candle positions; before, the column was the ns narrowed to f32 (a 2^37 ns = 137 s grid) and they
+landed on **53**. What it does not do:
+
+1. **Only the key with a clock.** Which keys are held from a base is `dc::keyHeldFromBase`: the
+   event-time key, INT64. Any other INT64 key's full value is still narrowed to f32, and so is a
+   FLOAT64 key's (DC-L-1784 (1)): a `scale.linear@1` over such a key labels its column values, so
+   holding them from a hidden base would mislabel it.
+2. **Exact within 2^24 units of the base.** Whole steps are exact up to 16,777,216 grid steps either
+   side of the base: 31.9 years at a 1-minute grid, 194 days at 1 s, 16.8 ms with no grid (1 ns
+   units). Past that the step is rounded to f32, never refused. A value off the declared grid holds
+   a fractional step.
+3. **The base is data, so the column's units are steps from it.** `viewportState()`'s
+   `x0`/`x1`/`extent`, a literal scale `domain` and `setViewportInput`'s anchor are in grid steps
+   from the first value seen, not nanoseconds: a literal `domain` on a time scale over a full-form
+   key means steps from whatever arrives first. Use `domainFrom`, and read `viewportState().time`
+   for clock time. Before any data the clock's base is 0.
+4. **The base lives until the view starts over**: a manifest load or clear, or a schema registered
+   for the stream while no source holds rows of it. Evicting every row keeps it.
+5. **Size: +5,638 B of `.wasm`** (1,987,590 → 1,993,228). No new Embind method (44), no new
+   translation unit, the `.js` glue byte-identical. The catalogue's `keyForm` and ContextKit's
+   time-scale text changed with it, so its fingerprint moved (`fnv1a64:3044cf74166fe7bd`).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R 'dc_enc1838_keyed_exact|dc_enc1805_keyed_time|dc_enc1784_keyed_merge' --output-on-failure   # all pass
+./build/core/dc_enc1838_keyed_exact | grep 'A: 120 distinct key positions'   # PASS
+node packages/dc-wasm/scripts/validate-node.mjs | grep -c 'PASS: ENC-1838'   # -> 4
+```
+Falsification, run once by hand: `dc_enc1838_keyed_exact` (its G block, which names the new API,
+removed) against the `e6e4d57` sources fails 36 checks, A reading "53 distinct key positions of
+120 rows"; `validate-node.mjs` against the module committed at `e6e4d57` fails 4, "53 of 120".
+
+**Working around it.** (1) declare a compact form for the key and prefer it. (3) use `domainFrom`.
+
+**Ticket.** None.
+
+**Verified at** `e6e4d57`+ENC-1838, 2026-12-01 — every re-check above as shown.
+
+---
+
 ## DC-L-1805 — A keyed time axis reads its clock from the event-time key's declaration, which assumes that key is nanoseconds 🟡
 
 **Claim.** ENC-1805 lets `scale.time@1` map a KEYED source's **event-time key** column (chart-fill
@@ -2687,7 +2738,9 @@ key's own declaration, generically, through one pure function, `dc::streamColumn
 
 - **compact form in effect** (the source's `keyForm` preference, else the form the records carry):
   `v` is the exact step count n, `baseMs = base / 1e6`, `periodMs = step / 1e6`;
-- **full form in effect:** `v` is the nanoseconds themselves, `baseMs = 0`, `periodMs = 1e-6`;
+- **full form in effect:** `v` is the nanoseconds themselves, `baseMs = 0`, `periodMs = 1e-6`
+  (*since ENC-1838: whole grid steps from the first value seen, `baseMs = base / 1e6`,
+  `periodMs = grid / 1e6` — DC-L-1838*);
 - **the `[x][fields]` x lane:** the `timeBasis`, as ENC-1748 did — that path's numbers and refusal
   message are unchanged (`dc_enc1748_stream_time` passes unmodified apart from its lookup now
   taking the scale id).
@@ -2706,10 +2759,14 @@ or ns). What it does not do:
    event-time key, so it declares no clock"), whichever of schema and manifest arrives second;
    `scale.linear@1` over it is fine. A schema that later redeclares the key as non-event-time is
    refused the same way.
-3. **The full form draws at f32 precision.** The column is f32 (DC-L-1784 (1)): at today's epoch
+3. ~~**The full form draws at f32 precision.** The column is f32 (DC-L-1784 (1)): at today's epoch
    an ns value is held to 2^37 ns, so a bar is drawn up to **68.7 s** from its time and
    `viewportState().time.t0` measured 41.6 s early for a bar at 00:03. The **ticks are exact**
-   clock times (chosen in ms, placed in double). Prefer `keyForm: compact` for a time key.
+   clock times (chosen in ms, placed in double). Prefer `keyForm: compact` for a time key.~~
+   **RETIRED by ENC-1838** (2026-12-01): the full form is held as exact grid steps from the first
+   value seen, and the clock carries that base, so `time.t0` is the first bar's exact time
+   (DC-L-1838). The full-form clock is `baseMs = base / 1e6`, `periodMs = grid / 1e6`, no longer
+   `0` and `1e-6`.
 4. **One scale maps one column's clock.** Two columns on one time scale must agree on stream and
    key at load, and on the form **in effect** once the schema is known: no preference and
    `compact` on a compact-on-wire stream are one form and load; `compact` and `full` are refused
@@ -3042,6 +3099,10 @@ DC-L-1718 (3)) — landed, `discover.start@1`, DC-L-1786; ENC-1788 for (6); none
 
 ## DC-L-1784 — The per-key merge: what a keyed source's columns can and cannot hold, and what it leaves to ENC-1785 🟡
 
+> **ENC-1838 (2026-12-01):** item (1) is **RETIRED for the event-time key** — its full value is
+> held as exact grid steps from the first value the stream delivers (DC-L-1838). Any other key's
+> full value is still narrowed to f32, as item (1) says. Item (1) is kept below as it stood.
+>
 > **ENC-1785 (2026-12-01):** item (3) is **RETIRED** — a keyed source now has discovered space
 > along the key its marks place x by, `discover.*` on it is accepted (with that key in compact
 > form), it queues region requests over its keys, and `ingestRegion`'s `[x0, x1)` on a keyed
