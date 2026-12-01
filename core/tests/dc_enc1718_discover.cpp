@@ -390,7 +390,7 @@ void testRefusals() {
   }
   {
     Host h;  // schema with no time basis, registered first
-    check(!h.mb.registerStreamSchema(schema(false)).ok() || true, "schema registered");
+    check(h.mb.registerStreamSchema(schema(false)).ok(), "an unbucketed schema registers alone");
     const auto r = h.mb.load(manifest(kOnEnter));
     check(!r.ok() && has(r.message, "timeBasis") && has(r.message, "discover"),
           "a stream with no time basis cannot be discovered (load) [" + r.message + "]");
