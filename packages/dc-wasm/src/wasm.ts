@@ -153,6 +153,23 @@ export interface DcEngineHostInstance {
    */
   loadManifest(json: string): { ok: boolean; error: string };
   /**
+   * ENC-1796 — the font the loaded manifest declares (`font.resource@1`'s
+   * `src`), "" when it declares none or no manifest is loaded. The engine never
+   * fetches it: EngineHost resolves it and loads the bytes with `loadFont`.
+   */
+  manifestFont(): string;
+  /**
+   * ENC-1696 — device px per layout px (pass `devicePixelRatio`): manifest
+   * gutters, axis fonts and line widths are layout px. Refused outside (0, 16].
+   */
+  setPixelRatio(ratio: number): { ok: boolean; error: string };
+  /**
+   * ENC-1696 — what the last manifest guide (axis) redraw reported, as a JSON
+   * array of strings: a label that did not fit its gutter, `NoFont` (the
+   * manifest declares no font, ENC-1796), or a declared font not loaded yet.
+   */
+  guideWarnings(): string;
+  /**
    * Append rows to the loaded manifest's data source `sourceId` (ENC-1693).
    * `columns` names EVERY declared column of the source, all the same length,
    * each a numeric typed array (not BigInt) or an array of numbers; `timestamp`

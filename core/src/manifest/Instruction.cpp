@@ -20,6 +20,7 @@ const char* toString(InstructionCategory c) {
     case InstructionCategory::Fit: return "fit";
     case InstructionCategory::Follow: return "follow";
     case InstructionCategory::Discover: return "discover";
+    case InstructionCategory::Resource: return "resource";
   }
   return "unknown";
 }

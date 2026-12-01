@@ -803,6 +803,20 @@ if (DC_BUILD_TESTS)
   )
   add_test(NAME dc_enc1696_axes COMMAND dc_enc1696_axes)
 
+  # ENC-1796 — a manifest declares its font (font.resource@1): the binding
+  # publishes the reference for the host, waits on it, and draws labels once the
+  # host loads it; axes with no font are warned by name (NoFont); a manifest
+  # without text is byte-identical. Needs the committed test font (fails, never
+  # skips, without it — DC-L01).
+  add_executable(dc_enc1796_manifest_font
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1796_manifest_font.cpp"
+  )
+  target_link_libraries(dc_enc1796_manifest_font PRIVATE dc)
+  target_compile_definitions(dc_enc1796_manifest_font PRIVATE
+    FONT_PATH="${THIRD_PARTY_ROOT}/test_font.ttf"
+  )
+  add_test(NAME dc_enc1796_manifest_font COMMAND dc_enc1796_manifest_font)
+
   # ENC-1698 — follow.live@1 / follow.holdOnPan@1 + local pan/zoom/reset
   # (manifest-view-plan SPEC D5, D10, §5 Q8): follow moves the X window on an
   # append, a pan moves the view with no re-encode, holdOnPan holds until reset,

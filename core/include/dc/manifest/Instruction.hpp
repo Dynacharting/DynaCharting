@@ -71,6 +71,7 @@ enum class InstructionCategory : std::uint8_t {
   Fit,
   Follow,
   Discover,
+  Resource,  // ENC-1796 — a resource the host resolves (a font)
 };
 
 const char* toString(InstructionCategory c);

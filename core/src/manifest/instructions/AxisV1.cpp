@@ -334,9 +334,16 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
 
   if (fontMissing) {
     out.texts.clear();
-    out.warnings.push_back(s.where +
-                           ": no font is loaded, so its labels and title are not drawn "
-                           "(load one with loadFont)");
+    // ENC-1796: say which of the two states this is — the manifest declares no
+    // font (an authoring error), or it declares one the host has not loaded yet.
+    const auto& font = ctx.manifest.model().font;
+    if (font.declared) {
+      out.warnings.push_back(s.where + ": no font is loaded yet, so its labels and title are "
+                                       "not drawn (the host has not resolved the manifest's "
+                                       "font '" + font.src + "')");
+    } else {
+      out.warnings.push_back(s.where + ": " + kNoFontMessage);
+    }
   }
   if (unrenderable > 0) {
     out.warnings.push_back(s.where + ": " + std::to_string(unrenderable) +
@@ -559,6 +566,7 @@ void registerAxisUnit(InstructionRegistry& r, GuideDir dir) {
     if (idIt != v.MemberEnd()) g.id = idIt->value.GetString();
     g.instruction = node.def.key();
     g.where = node.where;
+    g.drawsText = true;  // tick labels always; a title when given
     g.generate = [s](const GuideContext& ctx, GuideOutput& out) { generateAxis(s, ctx, out); };
     m.guides.push_back(std::move(g));
     return {};
