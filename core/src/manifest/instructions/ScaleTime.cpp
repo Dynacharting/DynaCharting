@@ -46,8 +46,13 @@ void registerScaleTimeV1(InstructionRegistry& r) {
       "timeBasis gives each bar its wall-clock time, t = baseMs + x * periodMs, and "
       "axis ticks are placed and labelled in that time; the domain, a literal "
       "`domain` and the view window stay in bars (the x lane's units). A stream "
-      "whose schema has no timeBasis is refused by name. One scale maps timestamps "
-      "or one stream's bars, not both. Binds the first `domainFrom` field.";
+      "whose schema has no timeBasis is refused by name. A KEYED stream's event-time "
+      "key: its clock is the key's declared encoding (int64 nanoseconds of event "
+      "time) — in compact form the column is the step count n and t = base + n * "
+      "step; in full form it is the nanoseconds themselves; the domain and window "
+      "stay in the column's units. Any other key is refused by name. One scale maps "
+      "timestamps or one stream column's clock, not both. Binds the first "
+      "`domainFrom` field.";
   // The stream form (ENC-1748): real clock time on a streamed bar chart. The
   // timestamp-column form is axis.x@1's example.
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-scale-time",

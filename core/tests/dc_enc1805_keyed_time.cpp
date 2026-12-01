@@ -361,9 +361,15 @@ int main() {
     check(!h.mb.drawItemIds().empty() && h.mb.guideWarnings().empty(),
           "B: draw items, no guide warning");
     checkFullTicks(h, "B");
+    // viewportJson's window is the ns column / 1e6. The column is f32 (DC-L-1784
+    // (1)), so t0 is the first bar's time to within half an f32 ulp at this
+    // epoch (2^37 ns / 2 = 68.72 s) — the full form's drawing precision.
     const std::string vj = h.mb.viewportJson();
-    check(!has(vj, "\"time\":"),
-          "B: no view window without a view X input (as on the x lane) [" + vj + "]");
+    std::smatch mt0;
+    const bool got = std::regex_search(vj, mt0, std::regex(R"("t0":([-0-9.e+]+))"));
+    check(got && std::fabs(std::stod(mt0[1]) - kBaseMs) <= 68720.0,
+          "B: viewportJson time.t0 is the first bar's clock time, to f32 precision [" + vj +
+              "]");
   }
 
   // ===== C. the keyForm preference picks the clock ==========================
@@ -451,15 +457,16 @@ int main() {
     dc::StreamSchema s;
     check(dc::parseStreamSchema(schema(Wire::Compact), s).ok(), "G: schema parses");
     double b = 0, p = 0;
-    check(dc::streamColumnClock(s, "time", true, b, p) && b == kBaseMs && p == 60000.0,
+    bool ok = dc::streamColumnClock(s, "time", true, b, p);
+    check(ok && b == kBaseMs && p == 60000.0,
           "G: compact: baseMs " + str(b) + ", periodMs " + str(p));
-    check(dc::streamColumnClock(s, "time", false, b, p) && b == 0.0 && p == 1e-6,
-          "G: full: baseMs 0, periodMs 1e-6");
+    ok = dc::streamColumnClock(s, "time", false, b, p);
+    check(ok && b == 0.0 && p == 1e-6, "G: full: baseMs " + str(b) + ", periodMs " + str(p));
     std::string why;
-    check(!dc::streamColumnClock(s, "", false, b, p, &why) && has(why, "no x lane"),
-          "G: a keyed stream's x lane has no clock [" + why + "]");
-    check(!dc::streamColumnClock(s, "price", false, b, p, &why) && has(why, "no key 'price'"),
-          "G: an undeclared key has no clock [" + why + "]");
+    ok = dc::streamColumnClock(s, "", false, b, p, &why);
+    check(!ok && has(why, "no x lane"), "G: a keyed stream's x lane has no clock [" + why + "]");
+    ok = dc::streamColumnClock(s, "price", false, b, p, &why);
+    check(!ok && has(why, "no key 'price'"), "G: an undeclared key has no clock [" + why + "]");
     dc::StreamSchema x;
     check(dc::parseStreamSchema(
               R"({"name":"bars","fields":[{"name":"c","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],"timeBasis":{"baseMs":"1764460980000","periodMs":"60000"},"bufferId":3})",
@@ -472,7 +479,8 @@ int main() {
     dc::parseStreamSchema(
         R"({"name":"t","fields":[{"name":"c","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],"recordLayout":"STREAM_RECORD_LAYOUT_KEYED","keys":[{"name":"time","dtype":"STREAM_KEY_DTYPE_INT64","kind":"STREAM_KEY_KIND_ORDERED","eventTime":true,"encoding":{"compact":{"base":{"int64Value":"-1500000"},"step":{"int64Value":"250000"},"countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}}],"bufferId":4})",
         n);
-    check(dc::streamColumnClock(n, "time", true, b, p) && b == -1.5 && p == 0.25,
+    ok = dc::streamColumnClock(n, "time", true, b, p);
+    check(ok && b == -1.5 && p == 0.25,
           "G: base -1.5 ms, step 0.25 ms (negative and sub-ms) [" + str(b) + ", " + str(p) + "]");
   }
 
