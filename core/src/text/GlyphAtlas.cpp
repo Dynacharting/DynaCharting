@@ -24,7 +24,50 @@ void GlyphAtlas::setAtlasSize(std::uint32_t s) {
   dirty_ = true;
 }
 
+namespace {
+
+std::uint32_t be32(const std::uint8_t* p) {
+  return (std::uint32_t(p[0]) << 24) | (std::uint32_t(p[1]) << 16) |
+         (std::uint32_t(p[2]) << 8) | std::uint32_t(p[3]);
+}
+
+// ENC-1796 — are these bytes a font stb_truetype can open? Before this,
+// loadFont took ANY bytes and reported success, the parse failed later inside
+// ensureGlyphs, and text silently drew nothing. stbtt reads its table directory
+// without a length, so the directory and every table record are bounds-checked
+// HERE first; only then is stbtt_InitFont asked.
+bool isParseableFont(const std::uint8_t* data, std::size_t len) {
+  if (!data || len < 12) return false;
+  std::size_t off = 0;
+  if (std::memcmp(data, "ttcf", 4) == 0) {  // a collection: its first face
+    if (len < 16) return false;
+    off = be32(data + 12);
+  }
+  if (off > len || len - off < 12) return false;
+  const std::uint8_t* d = data + off;
+  const std::uint32_t tag = be32(d);
+  if (tag != 0x00010000u && std::memcmp(d, "true", 4) != 0 && std::memcmp(d, "OTTO", 4) != 0 &&
+      std::memcmp(d, "typ1", 4) != 0)
+    return false;
+  const std::size_t numTables = (std::size_t(d[4]) << 8) | d[5];
+  if (numTables == 0 || (len - off - 12) / 16 < numTables) return false;
+  for (std::size_t i = 0; i < numTables; ++i) {
+    const std::uint8_t* rec = d + 12 + 16 * i;
+    const std::uint64_t tOff = be32(rec + 8);
+    const std::uint64_t tLen = be32(rec + 12);
+    if (tOff + tLen > len) return false;
+  }
+  if (stbtt_GetFontOffsetForIndex(data, 0) < 0) return false;
+  stbtt_fontinfo info;
+  return stbtt_InitFont(&info, data, static_cast<int>(off)) != 0;
+}
+
+}  // namespace
+
 bool GlyphAtlas::loadFont(const std::uint8_t* data, std::uint32_t len) {
+  // A font that cannot be parsed is refused, and the font already held (if
+  // any) is kept — never swapped for bytes that would draw nothing.
+  if (!isParseableFont(data, len)) return false;
   fontData_.assign(data, data + len);
   fontLoaded_ = true;
   return true;
@@ -35,11 +78,11 @@ bool GlyphAtlas::loadFontFile(const std::string& path) {
   if (!f) return false;
   auto sz = f.tellg();
   if (sz <= 0) return false;
-  fontData_.resize(static_cast<std::size_t>(sz));
+  std::vector<std::uint8_t> bytes(static_cast<std::size_t>(sz));
   f.seekg(0);
-  f.read(reinterpret_cast<char*>(fontData_.data()), sz);
-  fontLoaded_ = true;
-  return true;
+  f.read(reinterpret_cast<char*>(bytes.data()), sz);
+  if (!f) return false;
+  return loadFont(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
 }
 
 bool GlyphAtlas::ensureAscii() {

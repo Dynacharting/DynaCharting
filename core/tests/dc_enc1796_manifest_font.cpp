@@ -251,6 +251,30 @@ int main() {
     }
   }
 
+  // ===== E. the atlas refuses bytes it cannot parse, and keeps its font ======
+  {
+    dc::GlyphAtlas atlas;
+    const std::uint8_t junk[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    check(!atlas.loadFont(junk, sizeof junk) && !atlas.fontLoaded(),
+          "E: junk bytes are refused (loadFont false, no font)");
+    // A truncated real font: a valid header whose tables run past the end.
+    FILE* f = std::fopen(FONT_PATH, "rb");
+    std::vector<std::uint8_t> font;
+    if (f) {
+      std::uint8_t buf[4096];
+      std::size_t n;
+      while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) font.insert(font.end(), buf, buf + n);
+      std::fclose(f);
+    }
+    check(!atlas.loadFont(font.data(), 512), "E: a truncated font is refused");
+    check(atlas.loadFont(font.data(), static_cast<std::uint32_t>(font.size())) && atlas.fontLoaded(),
+          "E: the real font loads");
+    check(!atlas.loadFont(junk, sizeof junk) && atlas.fontLoaded(),
+          "E: junk after a good font is refused and the good font is kept");
+    const std::uint32_t cps[] = {'0', '9', ':'};
+    check(atlas.ensureGlyphs(cps, 3), "E: ...which still rasterizes glyphs");
+  }
+
   std::printf("=== ENC-1796 Results: %s (%d failure(s)) ===\n", g_fail ? "FAIL" : "PASS", g_fail);
   return g_fail ? 1 : 0;
 }
