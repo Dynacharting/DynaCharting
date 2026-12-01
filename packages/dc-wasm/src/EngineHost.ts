@@ -166,9 +166,16 @@ export type EngineHostOptions = {
 /**
  * ENC-1743 — the manifest-path calls (manifest-view-plan SPEC D1, D9, D12).
  * A separate path from applyControl/enqueueData (D7): it never touches the
- * recipe path's queue or objects.
+ * recipe path's queue or objects. ENC-1746 adds `setViewportInput` (ENC-1698's
+ * local pan/zoom/reset, SPEC D5) to the same queue, so an input never overtakes
+ * the loadManifest it acts on.
  */
-export type ManifestOp = "registerStreamSchema" | "loadManifest" | "ingestFrame" | "clearManifest";
+export type ManifestOp =
+  | "registerStreamSchema"
+  | "loadManifest"
+  | "ingestFrame"
+  | "clearManifest"
+  | "setViewportInput";
 
 /** The outcome of one manifest-path call. */
 export type ManifestOutcome = {
@@ -184,7 +191,7 @@ export type ManifestOutcome = {
 };
 
 type PendingManifestOp =
-  | { op: "registerStreamSchema" | "loadManifest"; json: string }
+  | { op: "registerStreamSchema" | "loadManifest" | "setViewportInput"; json: string }
   | { op: "ingestFrame"; bytes: Uint8Array }
   | { op: "clearManifest" };
 
@@ -488,6 +495,28 @@ export class EngineHost {
   }
 
   /**
+   * ENC-1746 — one viewport input on the manifest view (ENC-1698, SPEC D5):
+   * `{"op":"pan","dx":f}` (window-widths, + = later x), `{"op":"zoom",
+   * "factor":k,"anchor":a}` or `{"op":"reset"}`. The engine refits the view
+   * transform only (no re-encode) and decides follow/hold itself; a refusal
+   * (no manifest, no X window yet, a bad param) carries the engine's message.
+   */
+  setViewportInput(json: string): ManifestOutcome {
+    return this.manifestCall({ op: "setViewportInput", json });
+  }
+
+  /**
+   * ENC-1746 — the manifest view's window as the core's JSON (`loaded`,
+   * `following`, `x0`/`x1`, `extent`, `transform`), or null when the core
+   * cannot be read right now (not ready, or a render is in flight) or would
+   * answer stale (manifest calls are still queued ahead of this read).
+   */
+  viewportState(): string | null {
+    if (!this.ready || !this.core || this.rendering || this.pendingManifest.length > 0) return null;
+    return this.core.viewportState();
+  }
+
+  /**
    * Draw items in the core's scene (recipe + manifest), or -1 when the core
    * cannot be read right now (not ready, or a render is in flight) — which is
    * not the same as "no view".
@@ -537,7 +566,8 @@ export class EngineHost {
     let out: ManifestOutcome;
     switch (op.op) {
       case "registerStreamSchema":
-      case "loadManifest": {
+      case "loadManifest":
+      case "setViewportInput": {
         const r = core[op.op](op.json);
         out = { op: op.op, ok: r.ok, error: r.ok ? "" : r.error, deferred };
         break;
