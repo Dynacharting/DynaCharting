@@ -2113,7 +2113,8 @@ does not do:
    carries). Without the unit the ENC-1698 clamp to the held rows is unchanged. Under a follow
    policy the pin is the newest LIVE bar seen, so "back to live" after the newest bars were
    evicted goes there and requests them, rather than showing stale held bars.
-3. **Nothing is asked before data; then the view asks for its backfill.** Before a source holds
+3. **Nothing is asked before data — unless the manifest declares a starting range (ENC-1786:
+   `discover.start@1`, DC-L-1786); then the view asks for its backfill.** Before a source holds
    anything, the X window is the scale's placeholder domain, so nothing is requested. The first
    live bar at `x` under `follow.live@1` then requests `[x - w, x)` — the history request D10
    wants, which nothing serves today ((1)).
@@ -2834,7 +2835,8 @@ turns F's bit-exact round trip red (4/5).
 prefer it; (3) answer each request with one call.
 
 **Ticket.** ENC-1786 (a manifest-declared starting range: still nothing is asked before data,
-DC-L-1718 (3)); ENC-1788 for (6); none for (1), (2), (4), (7). (5) follows ENC-1759.
+DC-L-1718 (3)) — landed, `discover.start@1`, DC-L-1786; ENC-1788 for (6); none for (1), (2), (4),
+(7). (5) follows ENC-1759.
 
 **Verified at** the ENC-1785 branch (base `cc9f8b2`), 2026-12-01 — every re-check above as shown.
 

@@ -133,6 +133,13 @@ all of it. Answer it with `ingestRegionRanges(stream, ranges, records)`, ONE cal
 empty reply is discovered-and-empty and never asked again. `ingestRegion`'s `[x0, x1)` refuses a
 KEYED stream.
 
+**A view asks before data only if its manifest says where to start (ENC-1786, LIMITATIONS.md
+DC-L-1786).** `discover.start@1 {source, lo, hi}` declares a starting range, inclusive, in the
+discover axis's own units (bar ordinals; on a KEYED source the discover key's values, an INT64 as a
+decimal string). It is requested once per load, as soon as the stream's schema is known, with no
+data and whatever the X window is; it needs no other discover unit and does not move the view.
+Without it, nothing is asked before data (DC-L-1718 (3)).
+
 CMake options: `DC_BUILD_TESTS` (default ON), `DC_WARNINGS_AS_ERRORS` (default OFF), `DC_FETCH_DAWN` (default OFF — see below).
 
 **Note:** Only RapidJSON is needed under `./third_party` for the default build. It is a git
@@ -222,14 +229,14 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 1916353 B (1.92 MB) of budget 70000000 B … headroom …  (ENC-1813; 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
+bash scripts/check-wasm-size.sh   # ok   wasm size 1933715 B (1.93 MB) of budget 70000000 B … headroom …  (ENC-1786; 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
 LIMITATIONS.md DC-L-1112).** The browser surface is **42 methods** on the single
 Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (ENC-1785 added `ingestRegionRanges`; it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
 `setViewportInput`, `viewportState`, `getRenderBufferBytes`, `renderBufferVersion`, and ENC-1696
-`setPixelRatio`, `guideWarnings`), and the module holds **85 of `libdc.a`'s 197 translation units** (ENC-1784, whose per-key merge brings in `KeyedRecords.cpp`; 84 of 197 at ENC-1783, which did not extract it; 84 of 196 at ENC-1796, which added `manifestFont` and `FontResource.cpp`; 83 of 195 at ENC-1718; 80 of 192 at ENC-1696, 76 of 188 at
+`setPixelRatio`, `guideWarnings`), and the module holds **86 of `libdc.a`'s 198 translation units** (ENC-1786, whose `discover.start@1` is `DiscoverStart.cpp`; 85 of 197 at ENC-1784, whose per-key merge brings in `KeyedRecords.cpp`; 84 of 197 at ENC-1783, which did not extract it; 84 of 196 at ENC-1796, which added `manifestFont` and `FontResource.cpp`; 83 of 195 at ENC-1718; 80 of 192 at ENC-1696, 76 of 188 at
 ENC-1698, 73 of 185 at ENC-1695, 71 of 183 at ENC-1697, 66 of 178 at
 ENC-1711, 64 of 176 at ENC-1693, 16 of 148 at ENC-1112). Sixteen `core/src/` subsystems that hold archive members
 still contribute **zero** functions — `recipe/` (20 TUs), `interaction/` (13),
