@@ -502,6 +502,113 @@ void testRefusals() {
   }
 }
 
+// ---- F: the independent review's findings, as regressions ------------------
+void testReview() {
+  std::printf("F. review findings\n");
+  {
+    // F1: one live frame mixing a late correction (step 10) with the new step
+    // 120 discovers step 10 and 120 — never the gap 11..99 between them.
+    Host h;
+    setupTP(h);
+    live(h, grid(100, 120));
+    check(live(h, {{10, 100.0, 0, 3.0f, 20}, {120, 100.0, 0, 3.0f, 10}}),
+          "F1: a frame with a correction behind the live end and the new step");
+    check(fmt(h.mb.discoveredExtents("d")) == "[10,11)[100,121)",
+          "F1: only the correction's own step and the live edge are discovered: " +
+              fmt(h.mb.discoveredExtents("d")));
+  }
+  auto schemaWith = [](const char* dtype, const char* base, const char* step) {
+    return std::string(R"JSON({"name":"g","fields":[{"name":"v","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
+ "live":true,"bufferId":12,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
+ "keys":[{"name":"k","dtype":")JSON") + dtype + R"JSON(","kind":"STREAM_KEY_KIND_ORDERED",
+   "encoding":{"form":"STREAM_KEY_ENCODING_FORM_COMPACT","compact":{"base":)JSON" + base +
+           R"JSON(,"step":)JSON" + step + R"JSON(,"countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}}]})JSON";
+  };
+  const std::string mg = R"({"version":"dc-manifest/1","id":"enc1785g",
+"data":{"sources":[{"id":"d","type":"stream","stream":"g","keys":["k"],"fields":["v"],
+  "consume":"latestPerBucket"}]},
+"scales":[{"id":"sx","type":"linear","domain":[0,20],"range":"width"},
+  {"id":"sy","type":"linear","range":"height"}],
+"marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
+  "encoding":{"x":{"scale":"sx","field":"k"},"y":{"scale":"sy","field":"v"}}}],
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":10}],
+"follow":{"type":"follow.live@1"},
+"discover":[{"type":"discover.onEnter@1","source":"d"}]})";
+  auto liveG = [](Host& h, int from, int to) {
+    W w;
+    for (int n = from; n < to; ++n) {
+      w.i32(n);
+      w.f32(1.0f);
+      w.i64(1);
+    }
+    const auto f = frame(12, w.b);
+    return h.mb.ingestFrame(f.data(), f.size()).result.ok();
+  };
+  // Pan forward past the grid's last real point; every request must be
+  // answerable (lo <= hi, finite JSON), and echoing it must retire it.
+  auto probe = [&](Host& h, double lastValid, bool isInt) {
+    int asked = 0, good = 0;
+    std::string json;
+    for (int i = 0; i < 4; ++i) {
+      pan(h, 0.6);
+      json = h.mb.takeRegionRequestsJson();
+      if (json.find("inf") != std::string::npos || json.find("nan") != std::string::npos) break;
+      // Echo each request's `ranges` array back, exactly as a forwarder would.
+      std::size_t at = 0;
+      while ((at = json.find("\"ranges\":", at)) != std::string::npos) {
+        at += 9;
+        int depth = 0;
+        std::size_t end = at;
+        for (; end < json.size(); ++end) {
+          if (json[end] == '[') ++depth;
+          if (json[end] == ']' && --depth == 0) break;
+        }
+        const std::string ranges = json.substr(at, end + 1 - at);
+        ++asked;
+        auto rr = h.mb.ingestRegionRanges("g", ranges, nullptr, 0);
+        if (rr.result.ok()) ++good;
+      }
+    }
+    check(json.find("inf") == std::string::npos && json.find("nan") == std::string::npos,
+          std::string(isInt ? "F2 int64" : "F2 float64") + ": no non-finite bound in a request");
+    check(asked >= 1 && good == asked, std::string(isInt ? "F2 int64" : "F2 float64") +
+                                           ": every request is answerable (" +
+                                           std::to_string(good) + "/" + std::to_string(asked) + ")");
+    check(h.mb.regionsInFlight("d").empty(),
+          std::string(isInt ? "F2 int64" : "F2 float64") + ": nothing is left in flight forever");
+    const auto e = h.mb.discoveredExtents("d");
+    check(!e.empty() && e.back().x1 <= lastValid + 1.0,
+          std::string(isInt ? "F2 int64" : "F2 float64") +
+              ": nothing past the grid's last real step is discovered: " + fmt(e));
+  };
+  {
+    // F2 int64: an ns HOURLY grid wraps int64 after step 2071919.
+    Host h;
+    check(h.mb.registerStreamSchema(schemaWith("STREAM_KEY_DTYPE_INT64",
+                                               R"({"int64Value":"1764460800000000000"})",
+                                               R"({"int64Value":"3600000000000"})"))
+                  .ok() &&
+              h.mb.load(mg).ok(),
+          "F2 int64: ns hourly grid loads");
+    check(liveG(h, 2071890, 2071900), "F2 int64: live steps 2071890..2071899");
+    drainEmpty(h, "g");
+    probe(h, 2071919.0, true);
+  }
+  {
+    // F2 float64: base -1.7e308, step 1e306 — value(n) overflows to +inf at n = 180.
+    Host h;
+    check(h.mb.registerStreamSchema(schemaWith("STREAM_KEY_DTYPE_FLOAT64",
+                                               R"({"float64Value":-1.7e308})",
+                                               R"({"float64Value":1e306})"))
+                  .ok() &&
+              h.mb.load(mg).ok(),
+          "F2 float64: overflowing grid loads");
+    check(liveG(h, 160, 170), "F2 float64: live steps 160..169");
+    drainEmpty(h, "g");
+    probe(h, 179.0, false);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -511,6 +618,7 @@ int main() {
   testFloatExact();
   testBound();
   testRefusals();
+  testReview();
   std::printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }
