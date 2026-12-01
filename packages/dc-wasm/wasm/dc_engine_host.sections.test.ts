@@ -85,8 +85,12 @@ describe("the committed dc_engine_host.wasm — what is measurable from it (ENC-
     // restamp them in the same PR.
     const custom = secs.filter((s) => s.id === 0).map((s) => s.name);
     expect(custom).not.toContain("name");
+    // ENC-1756: the -O3 link (wasm-opt) also strips `target_features`, which the
+    // -O0 module carried. So the module no longer DECLARES its features; that the
+    // optimised build uses none beyond the -O0 set is checked by DC-L-1756's
+    // re-check (validation under exactly those 8 features), not by this file.
     expect(custom, "unexpected custom sections — re-read §C7 before trusting any `strings` claim")
-      .toEqual(["target_features"]);
+      .toEqual([]);
   });
 
   it("`strings` sees EMBIND NAMES, not code — and is wrong in both directions (§C7)", () => {
@@ -97,13 +101,17 @@ describe("the committed dc_engine_host.wasm — what is measurable from it (ENC-
     // leaves no literal at all. FALSE NEGATIVE.
     expect(text).not.toMatch(/serializeSceneDocument/);
     expect(text).not.toMatch(/sceneToDocument/);
-    // And "encode" matches 20+ WebGPU command-encoder import names — which, when
-    // ENC-1112 measured it, was a FALSE POSITIVE (no encode pass in the module).
-    // Since ENC-1693 the encode pass IS in the module (wasm-census.sh: PRESENT)
-    // and still leaves no `EncodePass` literal: the same `strings` test is now a
-    // FALSE NEGATIVE. Either way it is not a code-presence test.
+    // And "encode" USED to match 20+ WebGPU command-encoder import names — which,
+    // when ENC-1112 measured it, was a FALSE POSITIVE (no encode pass in the
+    // module). Since ENC-1756 the module is linked at -O3, which minifies import
+    // names, so those `wgpu*CommandEncoder*` literals are gone and the remaining
+    // "encode" hits are error-message strings. The encode pass IS in the module
+    // (wasm-census.sh: PRESENT, since ENC-1693) and still leaves no `EncodePass`
+    // literal: a FALSE NEGATIVE. Either way it is not a code-presence test.
     const encodeHits = text.split("\n").filter((l) => /encode/i.test(l)).length;
-    expect(encodeHits).toBeGreaterThan(10);
+    expect(encodeHits).toBeGreaterThan(0);
+    expect(text, "wgpu import names are literals again — was the -O3 link (ENC-1756) dropped?")
+      .not.toMatch(/wgpuCommandEncoder/);
     expect(text).not.toMatch(/EncodePass/);
   });
 
