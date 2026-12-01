@@ -186,7 +186,7 @@ dc::ManifestSceneBinding::FrameResult live1(Host& h, const std::vector<R1>& rs) 
 }
 dc::ManifestSceneBinding::RegionResult region1(Host& h, const std::vector<R1>& rs) {
   const auto p = recs1(rs);
-  return h.mb.ingestRegion("s1", 0.0, 1.0, p.data(), p.size());
+  return h.mb.ingestRegion("s1", {}, p.data(), p.size());
 }
 bool setup1(Host& h, const std::string& keyForm = "compact", const char* fit = kLifetime,
             bool live = true) {
@@ -437,7 +437,7 @@ void testOrderIndependence() {
         const auto f = frame(2, p);
         ok = h.mb.ingestFrame(f.data(), f.size()).result.ok();
       } else {
-        ok = h.mb.ingestRegion("depth", 0.0, 1.0, p.data(), p.size()).result.ok();
+        ok = h.mb.ingestRegion("depth", {}, p.data(), p.size()).result.ok();
       }
       if (!ok) {
         check(false, "C: an ingest was refused");
@@ -463,7 +463,7 @@ void testOrderIndependence() {
     h.mb.registerStreamSchema(kKeyedDepth);
     h.mb.load(mDepth(""));
     const auto p = recsD({{0, -0.0, 0, 1.f, 5}, {0, 0.0, 0, 2.f, 6}});
-    h.mb.ingestRegion("depth", 0.0, 1.0, p.data(), p.size());
+    h.mb.ingestRegion("depth", {}, p.data(), p.size());
     check(h.mb.rowCount("d") == 1 && column(h, "d", "size") == std::vector<float>{2.f},
           "C: -0.0 and +0.0 are one key (the higher watermark's value)");
   }
@@ -502,7 +502,7 @@ void testColumns() {
           "golden: time COMPACT on the wire");
     const std::int64_t base = 1764460800000000000LL, step = 60000000000LL;
     const auto p = recsD({{5, 100.25, 1, 3.f, 1}});
-    h.mb.ingestRegion("depth", 0.0, 1.0, p.data(), p.size());
+    h.mb.ingestRegion("depth", {}, p.data(), p.size());
     check(column(h, "d", "time") == std::vector<float>{5.f} &&
               column(h, "d", "price") == std::vector<float>{100.25f} &&
               column(h, "d", "side") == std::vector<float>{1.f},
@@ -511,7 +511,7 @@ void testColumns() {
     check(g.mb.registerStreamSchema(kKeyedDepth).ok() &&
               g.mb.load(mDepth(R"(,"keyForm":{"time":"full"})")).ok(),
           "keyForm full over a COMPACT wire");
-    g.mb.ingestRegion("depth", 0.0, 1.0, p.data(), p.size());
+    g.mb.ingestRegion("depth", {}, p.data(), p.size());
     check(column(g, "d", "time") == std::vector<float>{static_cast<float>(base + 5 * step)},
           "keyForm full: the value narrowed to f32 (DC-L-1784: not exact for ns)");
   }
