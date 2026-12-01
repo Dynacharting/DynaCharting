@@ -6,8 +6,8 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:7112b9aae0ad1b89`
-- 34 instructions in 11 sections
+- Fingerprint: `fnv1a64:e618bbd1d3ede824`
+- 35 instructions in 11 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
 
@@ -42,6 +42,7 @@ Applied in this order. A top-level key that is not a section, `id` or `version` 
 | [`coords.cartesian@1`](#coords.cartesian@1) | layout |
 | [`discover.bound@1`](#discover.bound@1) | discover |
 | [`discover.onEnter@1`](#discover.onEnter@1) | discover |
+| [`discover.start@1`](#discover.start@1) | discover |
 | [`fit.fixed@1`](#fit.fixed@1) | fit |
 | [`fit.includeZero@1`](#fit.includeZero@1) | fit |
 | [`fit.lifetime@1`](#fit.lifetime@1) | fit |
@@ -461,6 +462,98 @@ Example:
     "type": "follow.live@1"
   },
   "discover": [{
+      "type": "discover.onEnter@1",
+      "source": "bars"
+    }]
+}
+```
+
+<a id="discover.start@1"></a>
+### `discover.start@1`
+
+Category: **discover**
+
+Declare where the source's space starts: as soon as the stream's schema is known — at load, before any data — the engine queues region requests {source, stream, x0, x1} for the bars (on a KEYED source, the steps of the key its marks place x by) whose values lie in [lo, hi], less any space already discovered or in flight, for the host to take (takeRegionRequests) and answer (ingestRegion; on a KEYED source each request also carries `ranges` and is answered with ingestRegionRanges). The range is asked once per manifest load: what a reply does not cover is not asked again by this unit (discover.onEnter@1 asks for what the view enters). It does not move the view: what the view shows is the X scale's, the fit's and the follow's. lo and hi are data values, never a time relative to now.
+
+| param | type | required | constraints | doc |
+|---|---|---|---|---|
+| `source` | string | yes | non-empty | The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis, or, for a KEYED stream, a compact form for the key the marks place x by. |
+| `lo` | string \| number | yes |  | The first value of the starting range, inclusive, in the units of the axis the source is discovered along: a bar ordinal on the [x][fields] layout; on a KEYED source, a value of the key its marks place x by. An INT64 key's value may be written as a decimal string, which is exact past 2^53. |
+| `hi` | string \| number | yes |  | The last value of the starting range, inclusive, in the same units as `lo`. |
+
+References:
+
+- `source` names a **data** entry
+
+Example:
+
+```json
+{
+  "version": "dc-manifest/1",
+  "id": "ex-discover-start",
+  "data": {
+    "sources": [{
+        "id": "bars",
+        "type": "stream",
+        "stream": "bars",
+        "fields": ["o", "h", "l", "c"],
+        "consume": "latestPerBucket"
+      }]
+  },
+  "scales": [{
+      "id": "sx",
+      "type": "linear",
+      "domain": [0, 100],
+      "range": "width"
+    }, {
+      "id": "sy",
+      "type": "linear",
+      "range": "height"
+    }],
+  "marks": [{
+      "id": "candles",
+      "type": "candle",
+      "from": "bars",
+      "pipeline": "instancedCandle@1",
+      "encoding": {
+        "x": {
+          "scale": "sx",
+          "field": "x"
+        },
+        "yOpen": {
+          "scale": "sy",
+          "field": "o"
+        },
+        "yClose": {
+          "scale": "sy",
+          "field": "c"
+        },
+        "yHigh": {
+          "scale": "sy",
+          "field": "h"
+        },
+        "yLow": {
+          "scale": "sy",
+          "field": "l"
+        },
+        "width": {
+          "value": 0.4
+        }
+      }
+    }],
+  "fit": [{
+      "type": "fit.visibleX@1",
+      "scale": "sy"
+    }],
+  "follow": {
+    "type": "follow.live@1"
+  },
+  "discover": [{
+      "type": "discover.start@1",
+      "source": "bars",
+      "lo": 0,
+      "hi": 99
+    }, {
       "type": "discover.onEnter@1",
       "source": "bars"
     }]
