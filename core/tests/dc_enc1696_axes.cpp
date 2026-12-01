@@ -530,6 +530,44 @@ int main() {
           "F: a ratio outside (0, 16] is refused");
   }
 
+  // ===== F2 (ENC-1813). the DATA mark's line width scales too ================
+  // The mark's lineWidth is layout px; at ratio 2 it is twice the device px. A
+  // live ratio change restyles it in place: the encoded bytes do not move. With
+  // and without a layout box (the no-layout path returns before relayout).
+  for (const std::string& layout : {std::string(kLayout), std::string()}) {
+    const std::string tag = layout.empty() ? " (no layout)" : " (layout)";
+    Host h1(true, 1.0), h2(true, 2.0);
+    const std::string m = manifestWith(layout, "");
+    check(h1.mb.load(m).ok() && h2.mb.load(m).ok(), "F2: load" + tag);
+    h1.mb.ingestColumns("s", rows(40));
+    h2.mb.ingestColumns("s", rows(40));
+    auto markLine = [](Host& h) -> const dc::DrawItem* {
+      for (dc::Id id : h.mb.drawItemIds())
+        if (const dc::DrawItem* d = h.scene.getDrawItem(id); d && d->pipeline == "lineAA@1") return d;
+      return nullptr;
+    };
+    const dc::DrawItem* d1 = markLine(h1);
+    const dc::DrawItem* d2 = markLine(h2);
+    check(d1 && d2, "F2: both hosts wired the data line" + tag);
+    if (!d1 || !d2) continue;
+    check(d1->lineWidth == 1.0f, "F2: ratio 1: the data line is the compiled 1 px" + tag);
+    check(d2->lineWidth == 2.0f * d1->lineWidth,
+          "F2: ratio 2: the data line is twice the device px (" + str(d2->lineWidth) + ")" + tag);
+    // Live change: restyled, not re-encoded.
+    const dc::Geometry* g = h1.scene.getGeometry(d1->geometryId);
+    const auto ver = g ? h1.store.getCpuDataVersion(g->vertexBufferId) : 0;
+    check(h1.mb.setPixelRatio(2.0).ok() && markLine(h1) && markLine(h1)->lineWidth == 2.0f,
+          "F2: setPixelRatio(2) on a live view restyles the data line" + tag);
+    check(g && h1.store.getCpuDataVersion(g->vertexBufferId) == ver,
+          "F2: ...without re-encoding it (render bytes untouched)" + tag);
+    // A later ingest re-applies the compiled style: still scaled, not doubled again.
+    h1.mb.ingestColumns("s", rows(41));
+    check(markLine(h1) && markLine(h1)->lineWidth == 2.0f,
+          "F2: an ingest after the change keeps 2 px (scaled once)" + tag);
+    check(h1.mb.setPixelRatio(1.0).ok() && markLine(h1) && markLine(h1)->lineWidth == 1.0f,
+          "F2: back to ratio 1 is back to 1 px" + tag);
+  }
+
   // ===== G. no font: ticks, no text, a warning; text when a font arrives ======
   {
     Host h(false);
