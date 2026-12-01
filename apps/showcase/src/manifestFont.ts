@@ -7,15 +7,22 @@
 // and the engine draws the tick labels through its own glyph atlas.
 //
 // Served by the showcase dev server at /manifest-font.html. `?font=0` drops the
-// font section (the NoFont case). State for a driver: window.__manifestFont.
+// font section (the NoFont case); `?fontSrc=<url>` declares a different font.
+// State for a driver: window.__manifestFont.
 import { EngineHost, type ManifestOutcome } from '@repo/dc-wasm';
 import type { DcEngineHostInstance } from '@repo/dc-wasm';
 
-const FONT_URL = new URL('../../../third_party/test_font.ttf', import.meta.url).href;
-const withFont = new URLSearchParams(location.search).get('font') !== '0';
+const params = new URLSearchParams(location.search);
+// `?fontSrc=<url>` declares another font (ENC-1810 shot Liberation Sans, the
+// customer-layer font, through it); the default is the repo's test font.
+const FONT_URL =
+  params.get('fontSrc') ?? new URL('../../../third_party/test_font.ttf', import.meta.url).href;
+const withFont = params.get('font') !== '0';
 
 // 2026-12-01 09:30 UTC, one bar a minute — clock-time ticks like 09:30, 10:00.
-const BASE_MS = Date.UTC(2026, 11, 1, 9, 30);
+// `?baseMs=&periodMs=` move it (ENC-1810 shot second labels like 18:58:30).
+const BASE_MS = Number(params.get('baseMs') ?? Date.UTC(2026, 11, 1, 9, 30));
+const PERIOD_MS = params.get('periodMs') ?? '60000';
 const BARS = 150;
 const BUFFER_ID = 7;
 
@@ -23,7 +30,7 @@ const schema = {
   name: 'bars',
   kind: 'ohlc-bars',
   fields: ['o', 'h', 'l', 'c'].map((name) => ({ name, dtype: 'STREAM_FIELD_DTYPE_FLOAT32' })),
-  timeBasis: { baseMs: String(BASE_MS), periodMs: '60000', epochKnown: true },
+  timeBasis: { baseMs: String(BASE_MS), periodMs: PERIOD_MS, epochKnown: true },
   retentionRecords: 1000,
   live: true,
   bufferId: BUFFER_ID,
@@ -65,6 +72,9 @@ const manifest: Record<string, unknown> = {
     { type: 'axis.y@1', scale: 'y', title: 'Price' },
   ],
 };
+// `?fontPx=<n>` sets both axes' label size (default 11; ENC-1810 shot 11 and 13).
+const FONT_PX = params.get('fontPx');
+if (FONT_PX) for (const a of manifest.axes as Record<string, unknown>[]) a.fontPx = Number(FONT_PX);
 if (withFont) manifest.font = { type: 'resource', src: FONT_URL };
 
 function barFrame(n: number): Uint8Array {

@@ -2591,6 +2591,54 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 **Ticket.** None for (2) yet; per-face atlases belong to the typography project, ENC-1797.
 
 **Verified at** the ENC-1796 branch (base `0d9e477`), 2026-12-01 — both re-checks above as shown.
+**Restamped** on the ENC-1810 branch (base `240b372`), 2026-12-01 — both re-checks above as shown:
+ENC-1810 rewrote `ensureGlyphs` (the SDF) and left `loadFont` byte-for-byte alone.
+
+---
+
+## DC-L-1810 — SDF text is one-pixel box-filtered coverage of a 48 px field: no hinting, no gamma, no subpixel, and a fixed spread 🟡
+
+**Claim.** ENC-1810 fixed axis text that was effectively aliased at 11-13 px ("Price" drew as
+"Pricc"). `textSDF@1` now turns the atlas sample into coverage with a ramp exactly **one screen
+pixel** wide, its width from the screen-space derivative of the atlas UV times the field's fixed
+slope per texel (`core/include/dc/text/SdfCoverage.hpp`, shared by the WGSL and the test), and the
+atlas holds stb_truetype's exact Euclidean SDF with an 8-texel margin around every glyph. What
+that still is not:
+
+1. **Grayscale box-filter AA, nothing more.** No hinting (stems are not snapped to pixels, so a
+   1 px stem at a half-pixel offset is two grey columns), no subpixel/LCD AA, no stem darkening,
+   and coverage is blended in sRGB space, not linear. At 11 px DPR 1 engine text therefore reads
+   softer and a touch lighter than the browser's own text in the same font. Matching a
+   platform text renderer is the typography project, ENC-1797.
+2. **The SDF spread is a constant, not a knob.** `GlyphAtlas::setSdfRange` is gone: the shader
+   derives its AA width from the field's slope per texel, so the encoding
+   (`dc::kSdfSpreadTexels` = 8, `127/255/8` per texel) is shared with it. Below about 3 layout px
+   (minification over ~16 texels/px) the clamped far field is inside the one-pixel ramp and edges
+   harden again; nothing renders text that small.
+3. **Raw-alpha mode is drawn as if it were an SDF.** `setUseSdf(false)` stores rasterised
+   coverage, and the same coverage rule reads it, which sharpens it (the old fixed band did too).
+   No browser path uses that mode (`live_server` sets it and wires no atlas into its renderer).
+4. **Ink box vs quad.** A glyph quad is the ink box grown by the margin. `TextLayoutResult`
+   carries the ink union (`inkMinX..inkMaxY`); `measureText`, the manifest guides' alignment and
+   the tooltip box read it. Code that measures text from the quad extents instead overstates it by
+   8 atlas texels a side (`dc_enc1696_axes` measures ink through the UV rect for this reason).
+5. **Atlas capacity.** Each cell now carries 16 texels of margin, so full ASCII of Liberation
+   Sans fills 83% of a 512 atlas; the wasm host's atlas is 1024 (4x the room). A full atlas
+   still drops a glyph with only a stderr line (pre-existing).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1810 --output-on-failure   # every glyph of "Price" / "18:58:30" vs stb's area raster at 11/13 px, DPR 1/2; legacy band FAILS
+grep -c 'DC_TEXTSDF_COVERAGE_WGSL R"WGSL' core/src/gpu/DawnTextSdfBackend.cpp   # 1: the fragment is built from the shared rule
+```
+
+**Working around it.** For text that must match the page's own typography, draw it in the DOM
+over the canvas; the engine's text is for labels that move with the geometry.
+
+**Ticket.** ENC-1797 for typography (hinting, gamma, multiple faces). None for the rest.
+
+**Verified at** the ENC-1810 branch (base `240b372`), 2026-12-01 — both re-checks above as shown;
+real-Chrome zooms (NVIDIA ampere, DPR 1 and 2, Liberation Sans) in the ENC-1810 ticket.
 
 ---
 

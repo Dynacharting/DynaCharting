@@ -93,19 +93,10 @@ TooltipRecipe::TooltipData TooltipRecipe::computeTooltip(
 
   if (layout.glyphCount == 0) return data;
 
-  // Compute text bounding box
-  float textMinX = 1e30f, textMinY = 1e30f;
-  float textMaxX = -1e30f, textMaxY = -1e30f;
-  for (int i = 0; i < layout.glyphCount; i++) {
-    float x0 = layout.glyphInstances[i * 8 + 0];
-    float y0 = layout.glyphInstances[i * 8 + 1];
-    float x1 = layout.glyphInstances[i * 8 + 2];
-    float y1 = layout.glyphInstances[i * 8 + 3];
-    textMinX = std::min(textMinX, x0);
-    textMinY = std::min(textMinY, y0);
-    textMaxX = std::max(textMaxX, x1);
-    textMaxY = std::max(textMaxY, y1);
-  }
+  // Text bounding box: the ink box (ENC-1810 — the glyph quads are wider by
+  // each glyph's SDF margin).
+  float textMinX = layout.inkMinX, textMinY = layout.inkMinY;
+  float textMaxX = layout.inkMaxX, textMaxY = layout.inkMaxY;
 
   // Clamp to pane bounds
   float pad = config_.padding;

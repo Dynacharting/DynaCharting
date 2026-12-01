@@ -195,7 +195,10 @@ public:
     // command (CommandProcessor::cmdEnsureGlyphs) can rasterize glyphs into it,
     // mirroring JsonHost/AnnotationRenderer. The atlas size + glyph pixel height
     // are the proven defaults from the d3_3 textSDF test.
-    atlas_.setAtlasSize(512);
+    // ENC-1810: 1024, the GlyphAtlas default. Each glyph cell now carries an
+    // SDF margin of kSdfSpreadTexels (8) atlas px a side, and full ASCII of Liberation
+    // Sans already fills 83% of a 512 atlas, leaving no room past ASCII.
+    atlas_.setAtlasSize(1024);
     atlas_.setGlyphPx(48);
     cp_.setGlyphAtlas(&atlas_);
     // ENC-1696 — manifest guides (axis labels/titles) lay their text out with
@@ -379,7 +382,7 @@ public:
   // baselineY = 0 — deliberately not an approximation of it — so
   // `measureText(s, f).advanceWidth` is exactly the cursor advance
   // `setTextGeometry(_, _, s, x, y, f)` would apply, and `inkMinX..inkMaxY` are
-  // exactly the union of the glyph quads it would emit, relative to (x, y).
+  // exactly the union of the glyphs' ink boxes, relative to (x, y) (the quads are wider by the SDF margin, ENC-1810).
   //
   // UNITS. `fontSize` is the text's ascent-to-descent height in CLIP units
   // (the atlas rasterizes at `glyphPx`, so the em box is exactly `glyphPx`
@@ -415,15 +418,13 @@ public:
         atlas_, text.c_str(), 0.0f, 0.0f, static_cast<float>(fontSize),
         static_cast<float>(atlas_.glyphPx()), static_cast<float>(xScale));
 
+    // ENC-1810 — the union of the glyphs' INK boxes. The quads it would emit
+    // are wider by each glyph's SDF margin (room for the AA ramp), which is
+    // not text extent.
     float minX = 0.0f, maxX = 0.0f, minY = 0.0f, maxY = 0.0f;
-    // glyphInstances is 8 floats per glyph: x0,y0,x1,y1,u0,v0,u1,v1.
-    for (std::uint32_t i = 0; i < layout.glyphCount; ++i) {
-      const float* g = layout.glyphInstances.data() + static_cast<std::size_t>(i) * 8;
-      if (i == 0) { minX = g[0]; maxX = g[2]; minY = g[1]; maxY = g[3]; continue; }
-      minX = std::min(minX, g[0]);
-      minY = std::min(minY, g[1]);
-      maxX = std::max(maxX, g[2]);
-      maxY = std::max(maxY, g[3]);
+    if (layout.glyphCount > 0) {
+      minX = layout.inkMinX; maxX = layout.inkMaxX;
+      minY = layout.inkMinY; maxY = layout.inkMaxY;
     }
 
     out.set("glyphCount", static_cast<int>(layout.glyphCount));
