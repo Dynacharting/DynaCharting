@@ -130,7 +130,7 @@ std::string sameAsFullBuild(const Host& h) {
 
 // ---- the 1-key stream: t (int64, FULL on the wire, compact offered: 1000 + 10n)
 const char* kS1 = R"JSON({"name":"s1","fields":[{"name":"v","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
- "live":false,"bufferId":7,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
+ "live":true,"bufferId":7,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
  "keys":[{"name":"t","dtype":"STREAM_KEY_DTYPE_INT64","kind":"STREAM_KEY_KIND_ORDERED",
    "encoding":{"compact":{"base":{"int64Value":"1000"},"step":{"int64Value":"10"},
      "countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}}]})JSON";
@@ -141,11 +141,12 @@ std::string m1(const std::string& keyForm) {
   "consume":"latestPerBucket")" +
          (keyForm.empty() ? std::string() : R"(,"keyForm":{"t":")" + keyForm + R"("})") +
          R"(}]},
-"scales":[{"id":"sx","type":"linear","domain":[0,100],"range":"width"},
+"scales":[{"id":"sx","type":"linear","domainFrom":{"data":"d","field":"t"},"range":"width"},
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
   "encoding":{"x":{"scale":"sx","field":"t"},"y":{"scale":"sy","field":"v"}}}],
-"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":20}]})";
+"fit":[{"type":"fit.lifetime@1","scale":"sy"}],
+"follow":{"type":"follow.live@1"}})";
 }
 
 struct R1 {
@@ -185,42 +186,53 @@ std::string state1(const Host& h) {
   return s;
 }
 
+Host* g_h = nullptr;
+void fbProbe(const char* w) { if (g_h) std::printf("    [fb %s] %s\n", w, sameAsFullBuild(*g_h).c_str()); }
 void testAcceptance() {
   std::printf("A. the higher watermark wins; arrival order never does\n");
-  Host h;
+  Host h; g_h = &h;
   check(setup1(h), "1-key schema + keyed manifest load");
   auto f = live1(h, {{1010, 1.f, 10}});
+  fbProbe("4");
   check(f.result.ok() && f.ingestedRecords == 1 && state1(h) == "1:1",
         "a first record lands [" + f.result.message + "] " + state1(h));
   f = live1(h, {{1010, 2.f, 7}});
+  fbProbe("7");
   check(f.result.ok() && state1(h) == "1:1",
         "ACCEPTANCE: a lower watermark arriving later does not replace the higher one: " +
             state1(h));
   f = live1(h, {{1010, 1.f, 10}});
+  fbProbe("11");
   check(f.result.ok() && state1(h) == "1:1" && h.mb.rowCount("d") == 1,
         "ACCEPTANCE: an equal-watermark overlap of the same value is harmless (one row): " +
             state1(h));
   f = live1(h, {{1010, 9.f, 10}});
+  fbProbe("15");
   check(f.result.ok() && state1(h) == "1:1",
         "an equal watermark with another value keeps the held value: " + state1(h));
   f = live1(h, {{1010, 3.f, 11}});
+  fbProbe("18");
   check(f.result.ok() && state1(h) == "1:3",
         "a higher watermark replaces (no lock on an old key): " + state1(h));
   // In ONE call: the later, lower record loses; the later, higher one wins.
   f = live1(h, {{1020, 4.f, 20}, {1020, 5.f, 15}, {1030, 1.f, 1}, {1030, 2.f, 2}});
+  fbProbe("22");
   check(f.result.ok() && f.ingestedRecords == 4 && state1(h) == "1:3 2:4 3:2",
         "within one call: per key the higher watermark, whatever the order: " + state1(h));
   // A region is just more data: below the held watermark it changes nothing.
   auto r = region1(h, {{1020, 8.f, 19}, {1030, 8.f, 2}});
+  fbProbe("26");
   check(r.result.ok() && r.replacedRows == 0 && state1(h) == "1:3 2:4 3:2",
         "ACCEPTANCE: a region with a lower / equal watermark replaces nothing [" +
             r.result.message + "] " + state1(h));
   r = region1(h, {{1020, 6.f, 21}});
+  fbProbe("30");
   check(r.result.ok() && r.replacedRows == 1 && r.firstChangedRow == 1 &&
             state1(h) == "1:3 2:6 3:2",
         "a region with a higher watermark replaces that key: " + state1(h));
   // And live after the region is judged the same way.
   f = live1(h, {{1020, 7.f, 20}});
+  fbProbe("35");
   check(f.result.ok() && state1(h) == "1:3 2:6 3:2",
         "live below the region's watermark does not undo the region: " + state1(h));
   const std::string fb = sameAsFullBuild(h);
