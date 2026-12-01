@@ -100,7 +100,9 @@ std::vector<ParamSpec> params() {
                     "Optional. Per listed key, the form its column holds, among those "
                     "the stream schema declares: `compact` is the exact step count n "
                     "(value = base + n * step, like a bar number), `full` the value "
-                    "narrowed to f32. Absent: the form the records carry.")
+                    "(the event-time key's as exact grid steps from the first value "
+                    "the stream delivers; any other key's narrowed to f32). Absent: "
+                    "the form the records carry.")
           .map(ParamSpec::of("form", kParamString, "`full` or `compact`.")
                    .oneOf({"full", "compact"})),
   };
