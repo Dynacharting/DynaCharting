@@ -284,6 +284,9 @@ export class EngineHost {
   // serializes renders — a frame that arrives mid-render just leaves frameDirty
   // set so the next tick redraws.
   private rendering = false;
+  // Frames rendered at a size the canvas no longer had when they resolved, and
+  // so never painted (ENC-1814). A count, for tests and diagnosis.
+  private staleFramesDiscarded = 0;
 
   // Commands/batches buffered until the WASM module is ready (init is async).
   private pendingControl: string[] = [];
@@ -1407,8 +1410,13 @@ export class EngineHost {
     }
     this.rendering = true;
 
-    const w = Math.max(1, canvas.width || canvas.clientWidth || 1);
-    const h = Math.max(1, canvas.height || canvas.clientHeight || 1);
+    // The canvas's backing size as the caller left it when this frame started.
+    // The render is async, so the caller may resize the canvas before it
+    // resolves; see the stale-frame check below (ENC-1814).
+    const startW = canvas.width;
+    const startH = canvas.height;
+    const w = Math.max(1, startW || canvas.clientWidth || 1);
+    const h = Math.max(1, startH || canvas.clientHeight || 1);
 
     let status: number;
     try {
@@ -1423,6 +1431,18 @@ export class EngineHost {
         code: "VALIDATION_NO_GEOMETRY",
         message: `render failed: ${core.renderMessage()}`,
       });
+      return;
+    }
+
+    // A stale frame (ENC-1814). If the canvas was resized while this frame was
+    // in flight, the framebuffer is the OLD size, and blitting it would set the
+    // canvas back to that size — undoing the resize until the box changed
+    // again. Discard it instead and leave the frame dirty, so the next tick
+    // redraws at the size the canvas has now. Data-driven: the only input is
+    // the canvas's own size, compared at the start and at present time.
+    if (canvas.width !== startW || canvas.height !== startH) {
+      this.staleFramesDiscarded++;
+      this.frameDirty = true;
       return;
     }
 
