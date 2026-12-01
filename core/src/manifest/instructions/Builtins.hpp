@@ -52,6 +52,9 @@ void registerAxisYV1(InstructionRegistry& r);           // axis.y@1
 // ----- follow (ENC-1698) -----
 void registerFollowLiveV1(InstructionRegistry& r);       // follow.live@1
 void registerFollowHoldOnPanV1(InstructionRegistry& r);  // follow.holdOnPan@1
+// ----- discover (ENC-1718) -----
+void registerDiscoverOnEnterV1(InstructionRegistry& r);  // discover.onEnter@1
+void registerDiscoverBoundV1(InstructionRegistry& r);    // discover.bound@1
 
 // Register a built-in unit; a failure is a programming error and aborts.
 void mustAdd(InstructionRegistry& r, InstructionDef def);
