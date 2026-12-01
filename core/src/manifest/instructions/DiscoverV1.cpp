@@ -2,6 +2,7 @@
 // DiscoverV1.hpp.
 #include "DiscoverV1.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -25,7 +26,7 @@ ManifestResult finalizeDiscover(ManifestModel& m) {
     return r;
   }
   m.viewXScale = xs;
-  for (const auto& d : m.discover) {
+  for (auto& d : m.discover) {
     // A bound evicts space the view may come back to; without rediscovery it
     // could never be had again (and the ENC-1698 clamp would then hold the
     // view to what is left). Evicted space must be rediscoverable.
@@ -37,6 +38,13 @@ ManifestResult finalizeDiscover(ManifestModel& m) {
                   "\"} so evicted space is rediscovered",
               d.sourceId, "discover"};
     }
+    // ENC-1785: a [x][fields] source is discovered along its x lane; a KEYED
+    // source along the ONE key its marks place x by (chart-fill SPEC D-s (i):
+    // its other keys are requested whole). Discovering along another axis is a
+    // new discover.* unit, never this one widened.
+    const ManifestModel::Source* src = m.source(d.sourceId);
+    const bool keyed = src && src->keyed();
+    d.key = keyed ? std::string() : std::string("x");
     bool drawn = false;
     for (const auto& md : m.marks) {
       if (md.from != d.sourceId) continue;
@@ -44,14 +52,38 @@ ManifestResult finalizeDiscover(ManifestModel& m) {
       for (const auto& cd : md.channels) {
         if ((cd.channel != Channel::X && cd.channel != Channel::X2) || cd.isConstant)
           continue;
-        if (cd.field != "x") {
+        if (!keyed) {
+          if (cd.field != "x") {
+            return {ManifestStatus::BadParam,
+                    "discover: source '" + d.sourceId + "' is discovered along its x lane, "
+                    "but mark '" + md.id + "' places x by field '" + cd.field +
+                        "'; a discovered source's marks place x by the column 'x'",
+                    md.id, "discover"};
+          }
+          continue;
+        }
+        if (std::find(src->streamKeys.begin(), src->streamKeys.end(), cd.field) ==
+            src->streamKeys.end()) {
           return {ManifestStatus::BadParam,
-                  "discover: source '" + d.sourceId + "' is discovered along its x lane, "
-                  "but mark '" + md.id + "' places x by field '" + cd.field +
-                      "'; a discovered source's marks place x by the column 'x'",
+                  "discover: source '" + d.sourceId + "' is keyed and is discovered along "
+                  "the key its marks place x by, but mark '" + md.id + "' places x by '" +
+                      cd.field + "', which is not one of its `keys`",
                   md.id, "discover"};
         }
+        if (!d.key.empty() && d.key != cd.field) {
+          return {ManifestStatus::BadParam,
+                  "discover: source '" + d.sourceId + "' is discovered along ONE key, but "
+                  "its marks place x by both '" + d.key + "' and '" + cd.field + "'",
+                  md.id, "discover"};
+        }
+        d.key = cd.field;
       }
+    }
+    if (drawn && d.key.empty()) {
+      return {ManifestStatus::BadParam,
+              "discover: no mark places x of keyed source '" + d.sourceId +
+                  "' by one of its keys, so there is no key to discover it along",
+              d.sourceId, "discover"};
     }
     if (!drawn) {
       return {ManifestStatus::DanglingRef,
@@ -77,7 +109,9 @@ void registerDiscoverSection(InstructionRegistry& r) {
   s.doc =
       "Discover (optional): per stream source, what the view does about "
       "undiscovered space. Without it the view stays inside the rows held. "
-      "Needs the stream's schema to carry a time basis (x is a bar ordinal).";
+      "Needs the stream's schema to carry a time basis (x is a bar ordinal); a "
+      "KEYED source is discovered along the key its marks place x by, which must "
+      "be ordered and held as its compact step count.";
   s.finalize = finalizeDiscover;
   std::string err;
   if (!r.addSection(std::move(s), &err)) {
@@ -90,7 +124,8 @@ std::vector<ParamSpec> discoverParams(std::vector<ParamSpec> extra) {
   std::vector<ParamSpec> p = {
       ParamSpec::of("source", kParamString,
                     "The source.stream@1 source whose X space this governs (its "
-                    "`id`). Its stream's schema must carry a time basis.")
+                    "`id`). Its stream's schema must carry a time basis, or, for a "
+                    "KEYED stream, a compact form for the key the marks place x by.")
           .reqId(),
   };
   for (auto& e : extra) p.push_back(std::move(e));
