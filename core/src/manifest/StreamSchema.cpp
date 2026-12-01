@@ -7,6 +7,8 @@
 #include <rapidjson/error/en.h>
 
 #include <cerrno>
+#include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <limits>
 #include <unordered_set>
@@ -86,11 +88,229 @@ bool readUint32(const rapidjson::Value& v, std::uint32_t& out) {
   return false;
 }
 
+// A protojson enum: its name, or its number. Returns the number when it is one of
+// `known` (name, number) — an unknown name or number is -1, never guessed.
+int readEnum(const rapidjson::Value& v,
+             std::initializer_list<std::pair<const char*, int>> known) {
+  for (const auto& [n, num] : known) {
+    if (v.IsString() && std::string(v.GetString()) == n) return num;
+    if (v.IsInt() && v.GetInt() == num) return num;
+  }
+  return -1;
+}
+
+// RFC 8259 number: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+bool jsonNumber(const std::string& s) {
+  std::size_t i = 0, n = s.size();
+  auto digits = [&] {
+    const std::size_t from = i;
+    while (i < n && s[i] >= '0' && s[i] <= '9') ++i;
+    return i > from;
+  };
+  if (i < n && s[i] == '-') ++i;
+  if (i < n && s[i] == '0') ++i;
+  else if (!digits()) return false;
+  if (i < n && s[i] == '.') {
+    ++i;
+    if (!digits()) return false;
+  }
+  if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+    ++i;
+    if (i < n && (s[i] == '+' || s[i] == '-')) ++i;
+    if (!digits()) return false;
+  }
+  return i == n;
+}
+
+// A protojson double: a JSON number, or a string (a decimal, "NaN", "Infinity",
+// "-Infinity"). Non-finite values are read here and refused by the caller.
+bool readDouble(const rapidjson::Value& v, double& out) {
+  if (v.IsNumber()) {
+    out = v.GetDouble();
+    return true;
+  }
+  if (!v.IsString()) return false;
+  const std::string s = v.GetString();
+  if (s == "NaN") out = std::numeric_limits<double>::quiet_NaN();
+  else if (s == "Infinity") out = std::numeric_limits<double>::infinity();
+  else if (s == "-Infinity") out = -std::numeric_limits<double>::infinity();
+  else {
+    // The JSON number grammar only (what protojson accepts in a string): strtod
+    // alone would also take ".5", "1.", hex and "inf".
+    if (!jsonNumber(s)) return false;
+    errno = 0;
+    char* end = nullptr;
+    out = std::strtod(s.c_str(), &end);
+    if (end != s.c_str() + s.size()) return false;
+    // ERANGE on overflow (±HUGE_VAL, refused as non-finite by the caller) is an
+    // error; on underflow strtod still returns the correctly rounded subnormal.
+    if (errno == ERANGE && std::isinf(out)) return false;
+  }
+  return true;
+}
+
+// ENC-1783 — one StreamKeyScalar ({int64Value} | {float64Value}): exactly one arm,
+// the one matching `dtype`, finite, and (when `positive`) > 0.
+ManifestResult readScalar(const rapidjson::Value& v, StreamKey::Dtype dtype, bool positive,
+                          const std::string& at, StreamKey::Scalar& out) {
+  if (!v.IsObject()) return bad(at + "must be an object { int64Value | float64Value }");
+  if (auto r = checkNoDuplicateKeys(v, kWhere, at); !r.ok()) return r;
+  if (auto r = closedRecord(v, at,
+                            {{"int64Value", "int64_value"}, {"float64Value", "float64_value"}});
+      !r.ok())
+    return r;
+  const rapidjson::Value* i = member(v, "int64Value", "int64_value");
+  const rapidjson::Value* f = member(v, "float64Value", "float64_value");
+  if (i && f) return bad(at + "sets both int64Value and float64Value (a oneof)");
+  if (dtype == StreamKey::Dtype::Int64) {
+    if (!i) return bad(at + "must set int64Value (the key's dtype is INT64)");
+    if (!readInt64(*i, out.i)) return bad(at + "'int64Value' must be an int64");
+    if (positive && out.i <= 0) return bad(at + "must be > 0");
+  } else {
+    if (!f) return bad(at + "must set float64Value (the key's dtype is FLOAT64)");
+    if (!readDouble(*f, out.f)) return bad(at + "'float64Value' must be a double");
+    if (!std::isfinite(out.f)) return bad(at + "'float64Value' must be finite");
+    if (positive && !(out.f > 0)) return bad(at + "must be > 0");
+  }
+  return {};
+}
+
+// ENC-1783 — one StreamKey, validated per treaty dataplane.v1 StreamSchema.keys
+// (ENC-1758). Name uniqueness against keys and fields is the caller's.
+ManifestResult readKey(const rapidjson::Value& v, const std::string& at, StreamKey& out) {
+  if (!v.IsObject()) return bad(at + "must be an object");
+  if (auto r = checkNoDuplicateKeys(v, kWhere, at); !r.ok()) return r;
+  if (auto r = closedRecord(v, at,
+                            {{"name", "name"},
+                             {"dtype", "dtype"},
+                             {"kind", "kind"},
+                             {"grid", "grid"},
+                             {"eventTime", "event_time"},
+                             {"encoding", "encoding"},
+                             {"labels", "labels"}});
+      !r.ok())
+    return r;
+  const rapidjson::Value* m = member(v, "name", "name");
+  if (!m || !m->IsString() || m->GetStringLength() == 0)
+    return bad(at + "'name' must be a non-empty string");
+  out.name = m->GetString();
+  const std::string k = at + "key '" + out.name + "': ";
+  if (out.name == "x")
+    return bad(k + "'x' is reserved (it names the [x][fields] layout's x lane)");
+
+  m = member(v, "dtype", "dtype");
+  const int dt = m ? readEnum(*m, {{"STREAM_KEY_DTYPE_INT64", 1}, {"STREAM_KEY_DTYPE_FLOAT64", 2}})
+                   : -1;
+  if (dt < 0) return bad(k + "'dtype' must be STREAM_KEY_DTYPE_INT64 or _FLOAT64 (unset or unknown is invalid)");
+  out.dtype = dt == 1 ? StreamKey::Dtype::Int64 : StreamKey::Dtype::Float64;
+
+  m = member(v, "kind", "kind");
+  const int kd = m ? readEnum(*m, {{"STREAM_KEY_KIND_ORDERED", 1},
+                                   {"STREAM_KEY_KIND_CATEGORICAL", 2}})
+                   : -1;
+  if (kd < 0) return bad(k + "'kind' must be STREAM_KEY_KIND_ORDERED or _CATEGORICAL (unset or unknown is invalid)");
+  out.kind = kd == 1 ? StreamKey::Kind::Ordered : StreamKey::Kind::Categorical;
+
+  if ((m = member(v, "eventTime", "event_time"))) {
+    if (!m->IsBool()) return bad(k + "'eventTime' must be a bool");
+    out.eventTime = m->GetBool();
+  }
+  if (out.eventTime &&
+      (out.kind != StreamKey::Kind::Ordered || out.dtype != StreamKey::Dtype::Int64))
+    return bad(k + "an eventTime key must be ORDERED and INT64");
+
+  const bool categorical = out.kind == StreamKey::Kind::Categorical;
+  if (categorical && out.dtype != StreamKey::Dtype::Int64)
+    return bad(k + "a CATEGORICAL key is INT64 (its member id)");
+
+  if ((m = member(v, "grid", "grid"))) {
+    if (categorical) return bad(k + "a CATEGORICAL key has no grid");
+    if (auto r = readScalar(*m, out.dtype, true, k + "grid: ", out.grid); !r.ok()) return r;
+    out.hasGrid = true;
+  }
+
+  if ((m = member(v, "labels", "labels"))) {
+    if (!m->IsArray()) return bad(k + "'labels' must be an array of strings");
+    if (!categorical && m->Size() != 0) return bad(k + "only a CATEGORICAL key lists labels");
+    for (const auto& l : m->GetArray()) {
+      if (!l.IsString()) return bad(k + "'labels' must be an array of strings");
+      out.labels.push_back(l.GetString());
+    }
+  }
+
+  // encoding — required (an empty object is FULL).
+  m = member(v, "encoding", "encoding");
+  if (!m) return bad(k + "'encoding' is absent (it is required; {} means FULL)");
+  if (!m->IsObject()) return bad(k + "'encoding' must be an object");
+  const std::string e = k + "encoding: ";
+  if (auto r = checkNoDuplicateKeys(*m, kWhere, e); !r.ok()) return r;
+  if (auto r = closedRecord(*m, e, {{"form", "form"}, {"compact", "compact"}}); !r.ok())
+    return r;
+  int form = 0;
+  if (const rapidjson::Value* f = member(*m, "form", "form")) {
+    form = readEnum(*f, {{"STREAM_KEY_ENCODING_FORM_UNSPECIFIED", 0},
+                         {"STREAM_KEY_ENCODING_FORM_FULL", 1},
+                         {"STREAM_KEY_ENCODING_FORM_COMPACT", 2}});
+    if (form < 0) return bad(e + "'form' is not a known StreamKeyEncodingForm");
+  }
+  if (const rapidjson::Value* c = member(*m, "compact", "compact")) {
+    const std::string ca = e + "compact: ";
+    if (!c->IsObject()) return bad(ca + "must be an object");
+    if (auto r = checkNoDuplicateKeys(*c, kWhere, ca); !r.ok()) return r;
+    if (auto r = closedRecord(*c, ca,
+                              {{"base", "base"}, {"step", "step"}, {"countDtype", "count_dtype"}});
+        !r.ok())
+      return r;
+    const rapidjson::Value* b = member(*c, "base", "base");
+    if (!b) return bad(ca + "'base' is absent (required)");
+    if (auto r = readScalar(*b, out.dtype, false, ca + "base: ", out.compactBase); !r.ok())
+      return r;
+    const rapidjson::Value* s = member(*c, "step", "step");
+    if (!s) return bad(ca + "'step' is absent (required)");
+    if (auto r = readScalar(*s, out.dtype, true, ca + "step: ", out.compactStep); !r.ok())
+      return r;
+    const rapidjson::Value* cd = member(*c, "countDtype", "count_dtype");
+    if (!cd || readEnum(*cd, {{"STREAM_KEY_COUNT_DTYPE_INT32", 1}}) != 1)
+      return bad(ca + "'countDtype' must be STREAM_KEY_COUNT_DTYPE_INT32 (unset or unknown is invalid)");
+    out.compactOffered = true;
+  }
+  if (form == 2) {
+    if (!out.compactOffered) return bad(e + "form COMPACT without a compact form");
+    out.compactOnWire = true;
+  }
+  return {};
+}
+
 }  // namespace
 
+bool StreamKey::Scalar::operator==(const Scalar& o) const {
+  return i == o.i && std::memcmp(&f, &o.f, sizeof f) == 0;
+}
+
+bool StreamKey::operator==(const StreamKey& o) const {
+  return name == o.name && dtype == o.dtype && kind == o.kind && hasGrid == o.hasGrid &&
+         grid == o.grid && eventTime == o.eventTime && compactOffered == o.compactOffered &&
+         compactBase == o.compactBase && compactStep == o.compactStep &&
+         compactOnWire == o.compactOnWire && labels == o.labels;
+}
+
+std::size_t StreamSchema::strideBytes() const {
+  if (!keyed()) return (1 + fields.size()) * 4;
+  std::size_t s = fields.size() * 4 + 8;  // fields, then the watermark
+  for (const auto& k : keys) s += k.wireBytes();
+  return s;
+}
+
 int StreamSchema::laneOf(const std::string& field) const {
+  if (keyed()) return -1;
   for (std::size_t i = 0; i < fields.size(); ++i)
     if (fields[i] == field) return static_cast<int>(i) + 1;
+  return -1;
+}
+
+int StreamSchema::keyIndex(const std::string& n) const {
+  for (std::size_t i = 0; i < keys.size(); ++i)
+    if (keys[i].name == n) return static_cast<int>(i);
   return -1;
 }
 
@@ -98,13 +318,18 @@ bool StreamSchema::operator==(const StreamSchema& o) const {
   return name == o.name && kind == o.kind && fields == o.fields &&
          hasTimeBasis == o.hasTimeBasis && baseMs == o.baseMs && periodMs == o.periodMs &&
          epochKnown == o.epochKnown && hasRetention == o.hasRetention &&
-         retentionRecords == o.retentionRecords && live == o.live && bufferId == o.bufferId;
+         retentionRecords == o.retentionRecords && live == o.live && bufferId == o.bufferId &&
+         layout == o.layout && keys == o.keys;
 }
 
 ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out) {
   out = StreamSchema{};
   rapidjson::Document doc;
-  doc.Parse(json.c_str(), json.size());
+  // Full precision: a key's float64 grid / compact base / step must parse to the
+  // exact double the producer marshalled, or a COMPACT key decodes to a different
+  // value here than everywhere else (treaty: "THE DECODE IS EXACT"). rapidjson's
+  // default path is off by a few ULP for long significands (ENC-1783 review).
+  doc.Parse<rapidjson::kParseFullPrecisionFlag>(json.c_str(), json.size());
   if (doc.HasParseError()) {
     return ManifestResult{ManifestStatus::BadJson,
                           std::string(kWhere) + ": not JSON: " +
@@ -127,7 +352,9 @@ ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out) {
                              {"timeBasis", "time_basis"},
                              {"retentionRecords", "retention_records"},
                              {"live", "live"},
-                             {"bufferId", "buffer_id"}});
+                             {"bufferId", "buffer_id"},
+                             {"keys", "keys"},
+                             {"recordLayout", "record_layout"}});
       !r.ok())
     return r;
 
@@ -217,6 +444,45 @@ ManifestResult parseStreamSchema(const std::string& json, StreamSchema& out) {
   if ((v = member(doc, "live", "live"))) {
     if (!v->IsBool()) return bad("stream '" + out.name + "': 'live' must be a bool");
     out.live = v->GetBool();
+  }
+
+  // ENC-1783 — record layout + keys (treaty ENC-1758). A layout this consumer
+  // does not know is refused rather than guessed at.
+  if ((v = member(doc, "recordLayout", "record_layout"))) {
+    const int l = readEnum(*v, {{"STREAM_RECORD_LAYOUT_UNSPECIFIED", 0},
+                                {"STREAM_RECORD_LAYOUT_KEYED", 1}});
+    if (l < 0)
+      return bad("stream '" + out.name + "': 'recordLayout' is not a known StreamRecordLayout");
+    out.layout = l == 1 ? StreamRecordLayout::Keyed : StreamRecordLayout::XFields;
+  }
+  if ((v = member(doc, "keys", "keys"))) {
+    if (!v->IsArray()) return bad("stream '" + out.name + "': 'keys' must be an array");
+    std::unordered_set<std::string> taken(out.fields.begin(), out.fields.end());
+    int eventTime = 0;
+    for (rapidjson::SizeType i = 0; i < v->Size(); ++i) {
+      const std::string at = "stream '" + out.name + "' keys[" + std::to_string(i) + "]: ";
+      StreamKey key;
+      if (auto r = readKey((*v)[i], at, key); !r.ok()) return r;
+      if (!taken.insert(key.name).second)
+        return bad(at + "key '" + key.name + "' repeats a key or field name");
+      if (key.eventTime) ++eventTime;
+      out.keys.push_back(std::move(key));
+    }
+    if (eventTime > 1) {
+      return bad("stream '" + out.name + "': " + std::to_string(eventTime) +
+                 " keys set eventTime; at most one may (a region selects history by ONE "
+                 "event-time range)");
+    }
+  }
+  if (out.keyed()) {
+    if (out.keys.empty())
+      return bad("stream '" + out.name + "': the KEYED layout needs a non-empty 'keys'");
+    if (out.hasTimeBasis)
+      return bad("stream '" + out.name +
+                 "': the KEYED layout has no x lane, so 'timeBasis' does not apply (omit it)");
+  } else if (!out.keys.empty()) {
+    return bad("stream '" + out.name +
+               "': 'keys' is set but 'recordLayout' is not STREAM_RECORD_LAYOUT_KEYED");
   }
   return {};
 }

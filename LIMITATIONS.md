@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **217** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **219** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "217/217 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "219/219 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,15 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 269  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 217  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 271  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 219  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2194-2844` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 217 outside, 269 total — restamped by ENC-1796 on 2026-12-01 at `0d9e477`+ENC-1796 (it read 200/252 and `2021-2671`, stale since before ENC-1693). (It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
+`core/CMakeLists.txt:2218-2868` — verified by counting, not assumed: 52 `add_test(` inside that
+one block, 219 outside, 271 total — restamped by ENC-1783 on 2026-12-01 at `5aa4ec1`+ENC-1783. (It was `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
-374, 391 and 2194, and the first three contain **no** `add_test` at all, so the "fourth hit"
+374, 391 and 2218, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
 
 **Target-level gap: 51 executables**, and the breakdown matters because two of the things people
@@ -2514,7 +2514,8 @@ a target: this is heavy software and its current size is acceptable. Three thing
 ```bash
 bash scripts/check-wasm-size.sh
 #  -> ok   wasm size 5483691 B (5.48 MB) of budget 70000000 B (70.00 MB) — 7.8% used, headroom 64516309 B (64.52 MB)
-#     (since ENC-1756: ok   wasm size 1754495 B (1.75 MB) … 2.5% used …)
+#     (since ENC-1756: ok   wasm size 1754495 B (1.75 MB) … 2.5% used …;
+#      since ENC-1783, KEYED schema parsing: 1784986 B (1.78 MB))
 bash scripts/check-wasm-size.sh --budget 5483690; echo $?
 #  -> FAIL … EXCEEDS budget 5483690 B … by 1 B … / 1   (the negative control; wasm-size.test.ts runs it too)
 ```
@@ -2575,6 +2576,52 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 **Ticket.** None for (2) yet; per-face atlases belong to the typography project, ENC-1797.
 
 **Verified at** the ENC-1796 branch (base `0d9e477`), 2026-12-01 — both re-checks above as shown.
+
+---
+
+## DC-L-1783 — KEYED records decode, but nothing lands them in a view yet, and the decoder is not in the shipped wasm 🟡
+
+**Claim.** ENC-1783 adds the versioned KEYED record layout (treaty ENC-1758
+`StreamSchema.record_layout = KEYED`; chart-fill SPEC D-m): `registerStreamSchema` accepts a
+KEYED schema under every treaty key rule, and `dc::decodeKeyedRecords` (`KeyedRecords.hpp`)
+decodes its records by applying each key's DECLARED encoding — one lane plan, one loop, for any
+number of keys. Three things it does not do yet:
+
+1. **Decoded records reach no source.** Keeping one value per key tuple with the higher
+   watermark winning is the per-key merge (ENC-1784). Until then `checkStreamBinding` refuses a
+   `source.stream@1` bound to a KEYED stream by name — when the schema arrives under a loaded
+   manifest, and when a manifest loads over a registered KEYED schema — so a KEYED frame is
+   never misread as `[x][fields]`. With no binding it is counted and dropped: as *unregistered*
+   when the schema was refused, as *unbound* when it registered but no source uses it.
+2. **So the decoder is not in the browser module.** Nothing in `dc_engine_host.cpp` names it, so
+   wasm-ld never extracts `KeyedRecords.cpp.o` (DC-L-1112's mechanism). The wasm DOES carry the
+   KEYED schema parsing, because `registerStreamSchema` is bound. Landing records (ENC-1784)
+   brings the decoder in.
+3. **A COMPACT INT64 key wraps instead of failing** when `base + n * step` leaves int64: treaty
+   pins two's-complement arithmetic and makes such a value unrepresentable rather than an
+   error, so the producer must not emit it. Categorical `labels` are parsed and held, unused.
+
+**The bytes are pinned here, for ENC-1781 (embassy) to pack**, in `StreamSchema.hpp`'s header
+comment: per record, packed little-endian with no padding — each key in `keys` order (FULL
+INT64 → int64, FULL FLOAT64 → binary64, COMPACT → int32 step count), each field in `fields`
+order (binary32), then a **watermark as int64**. The watermark's width, position and
+"opaque, compare-only, higher wins" reading are this ticket's choice (treaty left the bytes
+to ENC-1781/1783; the krn producer, ENC-1762, owns its unit), recorded for Nick's review.
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1783_keyed_ingest --output-on-failure   # A–F, incl. F's refusal
+ctest --test-dir build -R dc_enc1783_compact_fma --output-on-failure    # no FMA, in an -mfma build (its control must fuse)
+grep -n 'KEYED layout' core/src/manifest/ManifestSceneBinding.cpp        # the binding refusal
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh dc::decodeKeyedRecords   # ABSENT
+```
+
+**Working around it.** None needed before ENC-1781 packs KEYED records; nothing sends them.
+
+**Ticket.** ENC-1784 (land them: the per-key merge), which retires (1) and (2).
+
+**Verified at** the ENC-1783 branch (base `5aa4ec1`), 2026-12-01 — the ctest and grep re-checks
+as shown; the census line after the wasm rebuild.
 
 ---
 

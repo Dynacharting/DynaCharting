@@ -722,6 +722,30 @@ if (DC_BUILD_TESTS)
   target_link_libraries(dc_enc1695_source_stream PRIVATE dc)
   add_test(NAME dc_enc1695_source_stream COMMAND dc_enc1695_source_stream)
 
+  # ENC-1783 — the KEYED record layout (chart-fill SPEC D-m; treaty ENC-1758):
+  # one generic decoder applies each key's declared encoding (FULL or base +
+  # step) for a 1-key and a 3-key schema alike; every treaty key rule; a KEYED
+  # stream is never bound as [x][fields].
+  add_executable(dc_enc1783_keyed_ingest
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1783_keyed_ingest.cpp"
+  )
+  target_link_libraries(dc_enc1783_keyed_ingest PRIVATE dc)
+  add_test(NAME dc_enc1783_keyed_ingest COMMAND dc_enc1783_keyed_ingest)
+  # ...and the no-FMA guard, tested in a build where fusing CAN happen: the
+  # decoder's own TU compiled with -mfma -ffp-contract=fast, plus a control that
+  # must fuse. x86-64 GCC/Clang only; SKIP (77) on a CPU with no FMA unit.
+  if (CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND
+      CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_executable(dc_enc1783_compact_fma
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1783_compact_fma.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/manifest/KeyedRecords.cpp"
+    )
+    target_compile_options(dc_enc1783_compact_fma PRIVATE -O2 -mfma -ffp-contract=fast)
+    target_link_libraries(dc_enc1783_compact_fma PRIVATE dc)
+    add_test(NAME dc_enc1783_compact_fma COMMAND dc_enc1783_compact_fma)
+    set_tests_properties(dc_enc1783_compact_fma PROPERTIES SKIP_RETURN_CODE 77)
+  endif()
+
   # ENC-1717 — discovered space (manifest-view-plan SPEC D10, §2.3): per-source
   # discovered extents, out-of-order region ingest (re-encoding only the rows from
   # the insertion point) and bounded eviction, in ManifestSceneBinding. Proves a

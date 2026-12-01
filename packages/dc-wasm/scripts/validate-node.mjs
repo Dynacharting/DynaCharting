@@ -705,6 +705,56 @@ console.log("\n[manifest] source.stream@1 consume rule (ENC-1721)");
 }
 
 // ---------------------------------------------------------------------------
+// 3d''. The KEYED record layout — ENC-1783 (chart-fill SPEC D-m, treaty ENC-1758).
+//      The shipped module parses a KEYED schema under treaty's key rules, refuses
+//      the rejected golden, and refuses to bind a KEYED stream to a source (the
+//      per-key merge, ENC-1784, lands its records; LIMITATIONS.md DC-L-1783).
+// ---------------------------------------------------------------------------
+console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
+{
+  // treaty fixtures/dataplane/v1/stream_schema_keyed_depth.json (ENC-1758), verbatim.
+  const keyedDepth = {
+    name: "depth", kind: "depth-heatmap",
+    fields: [{ name: "size", dtype: "STREAM_FIELD_DTYPE_FLOAT32" }],
+    live: true, bufferId: 2,
+    keys: [
+      { name: "time", dtype: "STREAM_KEY_DTYPE_INT64", kind: "STREAM_KEY_KIND_ORDERED",
+        grid: { int64Value: "60000000000" }, eventTime: true,
+        encoding: { form: "STREAM_KEY_ENCODING_FORM_COMPACT",
+          compact: { base: { int64Value: "1764460800000000000" }, step: { int64Value: "60000000000" },
+            countDtype: "STREAM_KEY_COUNT_DTYPE_INT32" } } },
+      { name: "price", dtype: "STREAM_KEY_DTYPE_FLOAT64", kind: "STREAM_KEY_KIND_ORDERED",
+        grid: { float64Value: 0.01 }, encoding: {} },
+      { name: "side", dtype: "STREAM_KEY_DTYPE_INT64", kind: "STREAM_KEY_KIND_CATEGORICAL",
+        encoding: { form: "STREAM_KEY_ENCODING_FORM_FULL" }, labels: ["bid", "ask"] },
+    ],
+    recordLayout: "STREAM_RECORD_LAYOUT_KEYED",
+  };
+  const h = new Module.DcEngineHost();
+  const r = h.registerStreamSchema(JSON.stringify(keyedDepth));
+  assert(r.ok, `registerStreamSchema(treaty keyed-depth golden) ok${r.ok ? "" : ` — ${r.error}`}`);
+  const twoEt = { ...keyedDepth, bufferId: 3, keys: [keyedDepth.keys[0], { ...keyedDepth.keys[0], name: "t2" }] };
+  const r2 = h.registerStreamSchema(JSON.stringify(twoEt));
+  assert(!r2.ok && /at most one/.test(r2.error), `two event-time keys refused (${r2.error})`);
+  const view = {
+    version: "dc-manifest/1", id: "enc1783-keyed",
+    data: { sources: [{ id: "d", type: "stream", consume: "append", stream: "depth", fields: ["size"] }] },
+    scales: [
+      { id: "sx", type: "linear", domainFrom: { data: "d", field: "x" }, range: "width" },
+      { id: "sy", type: "linear", range: "height" },
+    ],
+    marks: [{ id: "m", type: "line", from: "d", pipeline: "line2d@1",
+      encoding: { x: { scale: "sx", field: "x" }, y: { scale: "sy", field: "size" } } }],
+    fit: [{ type: "fit.lifetime@1", scale: "sy" }],
+    follow: { type: "follow.live@1" },
+  };
+  const l = h.loadManifest(JSON.stringify(view));
+  assert(!l.ok && /KEYED/.test(l.error), `a source over the KEYED stream is refused by name (${l.error})`);
+  h.dispose?.();
+  h.delete?.();
+}
+
+// ---------------------------------------------------------------------------
 // 3e. follow.live@1 / follow.holdOnPan@1 + setViewportInput — ENC-1698
 //     (manifest-view-plan SPEC D5, D10, §5 Q8). The ticket's acceptance, run
 //     against the shipped module: a live-stream manifest without follow.* fails
