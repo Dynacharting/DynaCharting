@@ -108,6 +108,15 @@ struct GuideContext {
   double pxY(double px) const { return px * box.clipPerPxY(); }
 };
 
+// ENC-1796 — the named warning for a text-drawing guide in a manifest that
+// declares no font. Issued at load (a ManifestValidator Warning / a model Note)
+// and at every guide redraw (guideWarnings()), following the guide's label.
+// `NoFont` is the stable name to match on; the rest is for the author.
+inline constexpr const char* kNoFontMessage =
+    "NoFont: draws labels, but the manifest declares no font, so its labels and "
+    "title are not drawn (declare one: \"font\":{\"type\":\"resource\",\"src\":"
+    "\"<ref>\"}, font.resource@1)";
+
 // What a guide unit records in ManifestModel::guides.
 struct GuideEntry {
   std::string id;           // the node's id ("" when it has none)
