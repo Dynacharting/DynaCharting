@@ -284,9 +284,9 @@ export class EngineHost {
   // serializes renders — a frame that arrives mid-render just leaves frameDirty
   // set so the next tick redraws.
   private rendering = false;
-  // Frames rendered at a size the canvas no longer had when they resolved, and
-  // so never painted (ENC-1814). A count, for tests and diagnosis.
-  private staleFramesDiscarded = 0;
+  // Frames rendered at a size the canvas no longer had when they resolved, so
+  // painted scaled and redrawn (ENC-1814). A count, for tests and diagnosis.
+  private staleFrames = 0;
 
   // Commands/batches buffered until the WASM module is ready (init is async).
   private pendingControl: string[] = [];
@@ -1435,14 +1435,18 @@ export class EngineHost {
     }
 
     // A stale frame (ENC-1814). If the canvas was resized while this frame was
-    // in flight, the framebuffer is the OLD size, and blitting it would set the
-    // canvas back to that size — undoing the resize until the box changed
-    // again. Discard it instead and leave the frame dirty, so the next tick
-    // redraws at the size the canvas has now. Data-driven: the only input is
-    // the canvas's own size, compared at the start and at present time.
+    // in flight, the framebuffer is the OLD size, and the plain blit would set
+    // the canvas back to that size — undoing the resize until the box changed
+    // again. Never resize here: paint the stale frame scaled into the canvas
+    // as it is now (setting canvas.width cleared it, and in a browser the rAF
+    // tick runs BEFORE ResizeObserver, so during a drag every frame is stale —
+    // dropping them would leave the chart blank for the whole drag), and leave
+    // the frame dirty so the next tick redraws at the present size. Data-driven:
+    // the only input is the canvas's own size, at frame start and at present.
     if (canvas.width !== startW || canvas.height !== startH) {
-      this.staleFramesDiscarded++;
+      this.staleFrames++;
       this.frameDirty = true;
+      this.blitFramebuffer(false);
       return;
     }
 
@@ -1511,8 +1515,16 @@ export class EngineHost {
     this.frameDirty = true;
   }
 
-  /** Blit the WASM framebuffer bytes onto the caller's canvas 2D context. */
-  private blitFramebuffer(): void {
+  /**
+   * Blit the WASM framebuffer bytes onto the caller's canvas 2D context.
+   *
+   * `sizeCanvas` (the normal path) makes the canvas the framebuffer's size.
+   * With `false` — a stale frame whose canvas was resized while it rendered
+   * (ENC-1814) — the canvas keeps its present size and the frame is drawn
+   * scaled to fill it, as a stand-in until the redraw at that size lands. If
+   * the sizes already agree, both paths are the same plain putImageData.
+   */
+  private blitFramebuffer(sizeCanvas = true): void {
     const core = this.core;
     const ctx = this.ctx2d;
     const canvas = this.canvas;
@@ -1547,9 +1559,43 @@ export class EngineHost {
       bytes.set(src.subarray(srcStart, srcStart + rowBytes), y * rowBytes);
     }
     const img = new ImageData(bytes, fbW, fbH);
-    if (canvas.width !== fbW) canvas.width = fbW;
-    if (canvas.height !== fbH) canvas.height = fbH;
-    ctx.putImageData(img, 0, 0);
+    if (sizeCanvas || (canvas.width === fbW && canvas.height === fbH)) {
+      if (canvas.width !== fbW) canvas.width = fbW;
+      if (canvas.height !== fbH) canvas.height = fbH;
+      ctx.putImageData(img, 0, 0);
+      return;
+    }
+    // Stale frame: putImageData cannot scale, so stage it on a scratch canvas
+    // and drawImage it over the whole present canvas. No scratch canvas (a
+    // non-DOM environment) means nothing is painted; the redraw still comes.
+    const scratch = this.staleScratch(fbW, fbH);
+    if (!scratch) return;
+    scratch.ctx.putImageData(img, 0, 0);
+    ctx.drawImage(scratch.canvas, 0, 0, fbW, fbH, 0, 0, canvas.width, canvas.height);
+  }
+
+  private scratch: {
+    canvas: HTMLCanvasElement | OffscreenCanvas;
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+  } | null = null;
+
+  /** A 2D scratch canvas of exactly w x h, reused across stale frames. */
+  private staleScratch(w: number, h: number): typeof this.scratch {
+    if (!this.scratch) {
+      let c: HTMLCanvasElement | OffscreenCanvas | null = null;
+      if (typeof OffscreenCanvas === "function") c = new OffscreenCanvas(w, h);
+      else if (typeof document !== "undefined") c = document.createElement("canvas");
+      const ctx = c?.getContext("2d") as
+        | CanvasRenderingContext2D
+        | OffscreenCanvasRenderingContext2D
+        | null
+        | undefined;
+      if (!c || !ctx) return null;
+      this.scratch = { canvas: c, ctx };
+    }
+    if (this.scratch.canvas.width !== w) this.scratch.canvas.width = w;
+    if (this.scratch.canvas.height !== h) this.scratch.canvas.height = h;
+    return this.scratch;
   }
 
   private updateHud(t: number): void {
