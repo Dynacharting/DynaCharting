@@ -12,10 +12,17 @@ struct GlyphInfo {
   std::uint32_t codepoint{0};
   // UV in atlas [0..1]
   float u0{0}, v0{0}, u1{0}, v1{0};
-  // Metrics in pixels (for layout at font size)
+  // Metrics in pixels (for layout at font size). w/h/bearing are the INK box
+  // (the glyph's rasterized bitmap box), and u0..v1 is that ink box's rect.
   float advance{0};
   float bearingX{0}, bearingY{0};
   float w{0}, h{0};
+  // ENC-1810 — SDF margin, in atlas px, held in the atlas cell on every side of
+  // the ink rect. The distance field keeps falling off out there, and the AA
+  // ramp of an edge lies half outside the ink, so a quad that stops at the ink
+  // box cuts that half off (a hard edge). layoutText draws ink + pad; 0 for
+  // whitespace and in raw-alpha mode.
+  float pad{0};
 };
 
 class GlyphAtlas {
@@ -64,8 +71,16 @@ public:
 private:
   std::uint32_t atlasSize_{1024};
   std::uint32_t glyphPx_{48};
-  std::uint32_t sdfRange_{12};
-  std::uint32_t pad_{2};
+  // ENC-1810 — the SDF spread in atlas px: the field is exact Euclidean
+  // distance to the outline (stbtt_GetGlyphSDF) out to this far either side of
+  // the edge, and each glyph's cell carries this much margin (GlyphInfo::pad).
+  // 8 atlas px is 1.8 screen px at 11 px text with the default glyphPx (48):
+  // room for the one-pixel AA ramp plus the 2x2-quad derivative neighbourhood
+  // the textSDF@1 fragment takes its width from.
+  std::uint32_t sdfRange_{8};
+  // Empty (fully outside) texels between atlas cells, so bilinear filtering
+  // never reads a neighbour's field.
+  std::uint32_t pad_{1};
   bool useSdf_{true};
 
   std::vector<std::uint8_t> atlas_;    // R8 atlas (atlasSize_ x atlasSize_)
@@ -84,10 +99,6 @@ private:
   bool packGlyph(std::uint32_t w, std::uint32_t h,
                  std::uint32_t& outX, std::uint32_t& outY);
 
-  // SDF helpers
-  static void distanceTransform(float* field, std::uint32_t w, std::uint32_t h);
-  static void buildSdfR8(const std::uint8_t* alpha, std::uint32_t w, std::uint32_t h,
-                         std::uint32_t sdfRange, std::uint8_t* out);
 };
 
 } // namespace dc
