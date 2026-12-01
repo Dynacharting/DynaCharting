@@ -69,7 +69,7 @@ const manifest: Record<string, unknown> = {
   ],
   marks: [
     // A line, not mark.point: the points@1 GPU backend never re-uploads a
-    // changed vertex buffer (a renderer defect outside ENC-1795), lineAA@1 does.
+    // changed vertex buffer (ENC-1830, outside ENC-1795); lineAA@1 does.
     { id: 'depth', type: 'line', from: 'book',
       encoding: { x: { scale: 'sx', field: 'price' }, y: { scale: 'sy', field: 'size' },
         color: { value: '#4fc3f7' } } },
