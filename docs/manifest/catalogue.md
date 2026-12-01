@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:e618bbd1d3ede824`
+- Fingerprint: `fnv1a64:cfb6955e6450a64a`
 - 35 instructions in 11 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -478,7 +478,7 @@ Declare where the source's space starts: as soon as the stream's schema is known
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
 | `source` | string | yes | non-empty | The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis, or, for a KEYED stream, a compact form for the key the marks place x by. |
-| `lo` | string \| number | yes |  | The first value of the starting range, inclusive, in the units of the axis the source is discovered along: a bar ordinal on the [x][fields] layout; on a KEYED source, a value of the key its marks place x by. An INT64 key's value may be written as a decimal string, which is exact past 2^53. |
+| `lo` | string \| number | yes |  | The first value of the starting range, inclusive, in the units of the axis the source is discovered along: a bar ordinal on the [x][fields] layout; on a KEYED source, a value of the key its marks place x by. An INT64 key's value is an integer literal or a decimal string, both exact. |
 | `hi` | string \| number | yes |  | The last value of the starting range, inclusive, in the same units as `lo`. |
 
 References:
