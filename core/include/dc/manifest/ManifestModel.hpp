@@ -301,6 +301,43 @@ struct ManifestModel {
   // window is in this scale's data units.
   std::string viewXScale;
 
+  // -------------------------------------------------------------------------
+  // ENC-1718 — DISCOVER (SPEC D10, §2.3). The `discover` section's units say,
+  // per stream source, what the view does about undiscovered space. They set
+  // behaviour as data, so neither Manifest nor the host binding knows a unit
+  // name:
+  //   rediscover — the view may enter undiscovered space of this source, and
+  //                entering it queues a region request (discover.onEnter@1).
+  //   bounded    — at most about `extent` x units (bar ordinals) around the
+  //                view stay discovered; the rest is evicted (discover.bound@1).
+  // There is no window, no "sliding window" flag: follow + bound + rediscovery
+  // is one (SPEC §2.3).
+  // -------------------------------------------------------------------------
+  struct DiscoverEntry {
+    std::string sourceId;
+    bool rediscover{false};
+    std::string rediscoverPath;  // e.g. "discover[0]" ("" when not declared)
+    bool bounded{false};
+    double extent{0.0};
+    std::string boundPath;
+  };
+  std::vector<DiscoverEntry> discover;
+  // The view may leave held rows (a discover unit declared rediscovery): the
+  // window is not clamped to them. Unloaded space is discovered-and-empty.
+  bool viewOpenCanvas{false};
+  DiscoverEntry& discoverEntry(const std::string& sourceId) {
+    for (auto& d : discover)
+      if (d.sourceId == sourceId) return d;
+    discover.push_back(DiscoverEntry{});
+    discover.back().sourceId = sourceId;
+    return discover.back();
+  }
+  const DiscoverEntry* findDiscover(const std::string& sourceId) const {
+    for (const auto& d : discover)
+      if (d.sourceId == sourceId) return &d;
+    return nullptr;
+  }
+
   // The registry the dispatcher is walking (set by dispatchManifest), so a
   // section's finalize can name a category's units without hard-coding them.
   const InstructionRegistry* registry{nullptr};
