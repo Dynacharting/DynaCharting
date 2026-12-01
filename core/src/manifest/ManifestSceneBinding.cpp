@@ -2944,14 +2944,12 @@ namespace {
 
 // The box of a laid-out run's glyph quads (what lands on screen).
 void quadBox(const TextLayoutResult& r, double& x0, double& y0, double& x1, double& y1) {
-  x0 = y0 = std::numeric_limits<double>::infinity();
-  x1 = y1 = -std::numeric_limits<double>::infinity();
-  for (std::size_t i = 0; i + 7 < r.glyphInstances.size(); i += 8) {
-    x0 = std::min(x0, static_cast<double>(r.glyphInstances[i]));
-    y0 = std::min(y0, static_cast<double>(r.glyphInstances[i + 1]));
-    x1 = std::max(x1, static_cast<double>(r.glyphInstances[i + 2]));
-    y1 = std::max(y1, static_cast<double>(r.glyphInstances[i + 3]));
-  }
+  // ENC-1810 — the INK box. The quads carry each glyph's SDF margin besides,
+  // which is room for the edge's AA ramp, not part of the text's extent.
+  x0 = r.inkMinX;
+  y0 = r.inkMinY;
+  x1 = r.inkMaxX;
+  y1 = r.inkMaxY;
 }
 
 std::string styleCmd(Id di, const Rgba& c, const double* lineWidth) {
