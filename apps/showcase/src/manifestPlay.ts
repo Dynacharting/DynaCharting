@@ -128,10 +128,11 @@ type State = {
   play?: PlayState;
   playing: boolean;
   regionIn: boolean;
+  rewritten: boolean; // ENC-1830: the ?rewrite=<ms> rewrite has landed
   steps: number;
   ready: boolean;
 };
-const state: State = { outcomes: [], playing: params.get('play') === '1', regionIn: false, steps: 0, ready: false };
+const state: State = { outcomes: [], playing: params.get('play') === '1', regionIn: false, rewritten: false, steps: 0, ready: false };
 (window as unknown as { __manifestPlay: State }).__manifestPlay = state;
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -164,7 +165,7 @@ const rewriteMs = Number(params.get('rewrite') ?? 0);
 if (control && rewriteMs > 0) {
   setTimeout(() => {
     note(host.ingestFrame(liveFrame(records(LIVE_TO - 1, LIVE_TO, 2, 40))));
-    state.regionIn = true;
+    state.rewritten = true;
     host.markDirty();
   }, rewriteMs);
 }
