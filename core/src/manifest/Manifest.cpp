@@ -365,11 +365,16 @@ void Manifest::updateView(const BufferByteSource& src, bool rescan) {
   }
 
   const bool active = model_.follow.declared || input_.touched;
+  // ENC-1718: under an open canvas the pin is the live edge when it is newer.
+  const bool liveEdge = model_.viewOpenCanvas && input_.hasLiveEdge;
+  const double pinHi = !liveEdge          ? view_.extentHi
+                       : view_.hasExtent ? std::max(view_.extentHi, input_.liveEdge)
+                                         : input_.liveEdge;
   double x0;
   if (!active) {
     x0 = haveDom ? dom.min : view_.extentLo;
-  } else if (input_.following && view_.hasExtent) {
-    x0 = view_.extentHi - w;  // pinned: the newest row is the right edge
+  } else if (input_.following && (view_.hasExtent || liveEdge)) {
+    x0 = pinHi - w;  // pinned: the newest bar is the right edge
   } else if (input_.touched) {
     x0 = input_.x0;
   } else {

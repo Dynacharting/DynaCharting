@@ -193,6 +193,12 @@ struct ViewInputState {
   double width{0.0};
   bool following{false};
   std::size_t rows{0};  // rows seen at the last build (an append is a growth)
+  // ENC-1718 — the newest LIVE bar seen (set by the host binding). Under an
+  // open canvas (discover.onEnter@1) the follow pin is the newer of this and
+  // the newest held row, so "back to live" after the newest bars were evicted
+  // goes to the live edge (and rediscovers it), not to stale held data.
+  bool hasLiveEdge{false};
+  double liveEdge{0.0};
 };
 
 // ---------------------------------------------------------------------------

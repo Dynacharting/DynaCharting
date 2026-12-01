@@ -877,6 +877,15 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     return refuse(ManifestStatus::DanglingRef,
                   "no source of the loaded manifest uses stream '" + stream + "'");
   }
+  // ENC-1718: this reply answers every request it overlaps — accepted or
+  // refused, whole or partial. A request is retired whole, so whatever the
+  // reply did not discover is asked for again, never left in flight forever.
+  for (const auto* src : bound) {
+    auto& fl = inFlight_[src->id];
+    fl.erase(std::remove_if(fl.begin(), fl.end(),
+                            [&](const XInterval& e) { return e.x0 < x1 && x0 < e.x1; }),
+             fl.end());
+  }
   if (!records && len != 0) return refuse(ManifestStatus::BadParam, "null records");
   const std::size_t stride = schema->strideBytes();
   const std::size_t lanes = stride / 4;
@@ -994,7 +1003,6 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
   // Discovered — with or without records (discovered-and-empty, SPEC §2.3).
   for (const auto* src : bound) {
     addExtent(rows_[src->id].extents, XInterval{x0, x1});
-    subtractExtent(inFlight_[src->id], XInterval{x0, x1});  // ENC-1718: answered
   }
   out.ingestedRecords = m * bound.size();
   out.replacedRows = replaced;
@@ -1117,12 +1125,18 @@ std::string ManifestSceneBinding::takeRegionRequestsJson() {
     }
     return o;
   };
+  // Exact: a host echoes x0/x1 back into ingestRegion, so they must round-trip.
+  auto exact = [](double v) {
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%.17g", v);
+    return std::string(buf);
+  };
   std::string out = "[";
   for (const RegionRequest& q : takeRegionRequests()) {
     if (out.size() > 1) out += ",";
     out += R"({"id":)" + std::to_string(q.id) + R"(,"source":")" + esc(q.source) +
-           R"(","stream":")" + esc(q.stream) + R"(","x0":)" + num(q.x0) + R"(,"x1":)" +
-           num(q.x1) + "}";
+           R"(","stream":")" + esc(q.stream) + R"(","x0":)" + exact(q.x0) + R"(,"x1":)" +
+           exact(q.x1) + "}";
   }
   return out + "]";
 }
@@ -1150,22 +1164,37 @@ ManifestResult ManifestSceneBinding::discoverStep() {
   // Copy: an eviction re-loads the manifest on a failure (recoverView), which
   // would leave a reference into the model dangling.
   const std::vector<ManifestModel::DiscoverEntry> entries = model.discover;
+  ManifestResult firstError;
   for (const auto& d : entries) {
     // A request is answered once its space is discovered, by a region reply or
     // by live data that arrived meanwhile.
     if (auto fit = inFlight_.find(d.sourceId); fit != inFlight_.end())
       for (const XInterval& e : rows_[d.sourceId].extents) subtractExtent(fit->second, e);
     if (d.bounded) {
+      // `extent` bars centred on the bars in view, widened to cover them, and
+      // shifted back so they do not reach past the newest discovered bar: a
+      // followed view keeps the newest `extent` bars, not half of them.
+      const auto& ext0 = rows_[d.sourceId].extents;
+      const double end = ext0.empty() ? b1 : std::max(b1, ext0.back().x1);
       const double c = 0.5 * (b0 + b1);
-      const double lo = std::min(b0, std::floor(c - 0.5 * d.extent));
-      const double hi = std::max(b1, lo + d.extent);
+      double lo = std::min(b0, std::floor(c - 0.5 * d.extent));
+      double hi = std::max(b1, lo + d.extent);
+      if (hi > end) {
+        lo -= hi - end;
+        hi = end;
+      }
+      // Hysteresis: evict only once the bound is overrun by a quarter of it,
+      // so a sliding window repacks once per extent/4 bars, not once per bar
+      // (an eviction repacks the source's marks, DC-L-1717 (6)).
+      const double slack = std::max(1.0, std::floor(0.25 * d.extent));
       const auto& ext = rows_[d.sourceId].extents;
-      if (!ext.empty() && (ext.front().x0 < lo || ext.back().x1 > hi)) {
+      if (!ext.empty() && (ext.front().x0 < lo - slack || ext.back().x1 > hi + slack)) {
         EvictResult er = evictOutside(d.sourceId, lo, hi);
         if (!er.result.ok()) {
           er.result.message = "discover.bound@1 on source '" + d.sourceId + "': " +
                               er.result.message;
-          return er.result;
+          if (firstError.ok()) firstError = er.result;
+          continue;
         }
       }
       auto fit = inFlight_.find(d.sourceId);
@@ -1181,8 +1210,12 @@ ManifestResult ManifestSceneBinding::discoverStep() {
     if (d.rediscover) {
       const ManifestModel::Source* src = manifest_->model().source(d.sourceId);
       if (!src || !streamSchemaByName(src->stream)) continue;  // nothing can answer yet
+      const Rows& rows = rows_[d.sourceId];
+      // Before any data the X window is the scale's placeholder domain, not a
+      // place in the stream: nothing to ask for until something is discovered.
+      if (rows.extents.empty() && !rows.hasLiveEnd) continue;
       // Known = discovered + in flight.
-      std::vector<XInterval> known = rows_[d.sourceId].extents;
+      std::vector<XInterval> known = rows.extents;
       for (const XInterval& e : inFlight_[d.sourceId]) addExtent(known, e);
       std::vector<XInterval> want{XInterval{b0, b1}};
       for (const XInterval& e : known) subtractExtent(want, e);
@@ -1198,11 +1231,12 @@ ManifestResult ManifestSceneBinding::discoverStep() {
         q.x0 = w.x0;
         q.x1 = w.x1;
         queue_.push_back(std::move(q));
-        addExtent(inFlight_[d.sourceId], w);
+        // Unmerged: each request is retired whole by the reply that answers it.
+        inFlight_[d.sourceId].push_back(w);
       }
     }
   }
-  return {};
+  return firstError;
 }
 
 // ===========================================================================
@@ -1268,7 +1302,7 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
     // bars, so its stream must be bucketed — an unbucketed stream carries no
     // time basis and its x is no bar ordinal.
     if (const auto* d = m.model().findDiscover(src.id); d && !s.hasTimeBasis) {
-      return ManifestResult{ManifestStatus::MissingSection,
+      return ManifestResult{ManifestStatus::BadParam,
                             label + ": " + (d->rediscover ? d->rediscoverPath : d->boundPath) +
                                 " discovers this source in bars, but the stream's schema "
                                 "has no timeBasis (an unbucketed stream has no bars to "
