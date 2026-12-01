@@ -99,6 +99,45 @@ ManifestResult Manifest::load(const std::string& jsonText,
 }
 
 // ===========================================================================
+// ENC-1748 — the scale dtype check, with scale.time@1 over a stream's x lane
+// ===========================================================================
+std::string ManifestModel::bindColumnToScale(ScaleEntry& e, const Source& src,
+                                             const std::string& field, DType d) {
+  const bool streamX = e.acceptsStreamX && !src.stream.empty() && field == "x" &&
+                       d == DType::F32;
+  if (!streamX && !e.acceptsDType(d)) {
+    std::string msg = "rejects field '" + field + "' of dtype '" + toString(d) + "'";
+    if (e.acceptsStreamX && d == DType::F32) {
+      msg += "; " + e.instruction +
+             " maps an epoch-ms `timestamp` column, or the ordinal `x` lane of a "
+             "source.stream@1 source (whose stream schema carries a timeBasis)";
+    }
+    return msg;
+  }
+  if (streamX) {
+    if (e.timestampBound) {
+      return "binds stream '" + src.stream + "''s ordinal x lane, but the scale already "
+             "maps an epoch-ms timestamp column; a scale maps one kind of time value";
+    }
+    if (!e.ordinalStream.empty() && e.ordinalStream != src.stream) {
+      return "binds stream '" + src.stream + "''s ordinal x lane, but the scale already "
+             "maps stream '" + e.ordinalStream + "''s; two streams' bars need not share "
+             "one time basis";
+    }
+    e.ordinalStream = src.stream;
+    if (e.scale && e.scale->type() == ScaleType::Time)
+      static_cast<TimeScale*>(e.scale.get())->setOrdinal(true);
+  } else if (e.acceptsStreamX && d == DType::Timestamp) {
+    if (!e.ordinalStream.empty()) {
+      return "binds timestamp column '" + field + "', but the scale already maps stream '" +
+             e.ordinalStream + "''s ordinal x lane; a scale maps one kind of time value";
+    }
+    e.timestampBound = true;
+  }
+  return {};
+}
+
+// ===========================================================================
 // view X scale (ENC-1698) — see resolveViewXScale in ManifestModel.hpp
 // ===========================================================================
 ManifestResult resolveViewXScale(const ManifestModel& m, std::string* scaleId) {

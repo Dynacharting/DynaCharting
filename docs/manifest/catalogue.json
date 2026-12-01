@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:2331898f63a0a590",
+  "fingerprint": "fnv1a64:e36f27723aff1abe",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -2621,7 +2621,7 @@
       "major": 1,
       "category": "scale",
       "modifier": false,
-      "doc": "A time scale over an i64 epoch-ms `timestamp` column. Domain maths runs in f64 against a CPU-held base epoch, so positions never pass through an overflowing f32 epoch-ms. Binds the first `domainFrom` field.",
+      "doc": "A time scale over an i64 epoch-ms `timestamp` column, or over a source.stream@1 source's ordinal `x` lane (its bar number). Timestamps: domain maths runs in f64 against a CPU-held base epoch, so positions never pass through an overflowing f32 epoch-ms. A stream's x: the stream schema's timeBasis gives each bar its wall-clock time, t = baseMs + x * periodMs, and axis ticks are placed and labelled in that time; the domain, a literal `domain` and the view window stay in bars (the x lane's units). A stream whose schema has no timeBasis is refused by name. One scale maps timestamps or one stream's bars, not both. Binds the first `domainFrom` field.",
       "params": [
         {
           "name": "id",
@@ -2725,15 +2725,16 @@
         "data": {
           "sources": [
             {
-              "id": "d",
-              "columns": {
-                "t": {
-                  "dtype": "timestamp"
-                },
-                "y": {
-                  "dtype": "f32"
-                }
-              }
+              "id": "bars",
+              "type": "stream",
+              "stream": "bars",
+              "fields": [
+                "o",
+                "h",
+                "l",
+                "c"
+              ],
+              "consume": "latestPerBucket"
             }
           ]
         },
@@ -2741,29 +2742,60 @@
           {
             "id": "xt",
             "type": "time",
-            "domainFrom": {
-              "data": "d",
-              "field": "t"
-            },
+            "domain": [
+              0,
+              60
+            ],
             "range": "width"
+          },
+          {
+            "id": "sy",
+            "type": "linear",
+            "range": "height"
           }
         ],
         "marks": [
           {
-            "id": "l",
-            "type": "line",
-            "from": "d",
+            "id": "candles",
+            "type": "candle",
+            "from": "bars",
+            "pipeline": "instancedCandle@1",
             "encoding": {
               "x": {
                 "scale": "xt",
-                "field": "t"
+                "field": "x"
               },
-              "y": {
-                "field": "y"
+              "yOpen": {
+                "scale": "sy",
+                "field": "o"
+              },
+              "yClose": {
+                "scale": "sy",
+                "field": "c"
+              },
+              "yHigh": {
+                "scale": "sy",
+                "field": "h"
+              },
+              "yLow": {
+                "scale": "sy",
+                "field": "l"
+              },
+              "width": {
+                "value": 0.4
               }
             }
           }
-        ]
+        ],
+        "fit": [
+          {
+            "type": "fit.visibleX@1",
+            "scale": "sy"
+          }
+        ],
+        "follow": {
+          "type": "follow.live@1"
+        }
       }
     },
     {

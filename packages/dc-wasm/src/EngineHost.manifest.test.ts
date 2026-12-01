@@ -472,3 +472,43 @@ describe("EngineHost rediscovery (ENC-1718) — real wasm", () => {
     host.shutdown();
   });
 });
+
+// ENC-1748 — scale.time@1 over the stream's ordinal x, through the schema's
+// timeBasis, via EngineHost on the real wasm.
+describe("EngineHost stream time axis (ENC-1748) — real wasm", () => {
+  const timeManifest = {
+    ...manifest,
+    scales: [{ id: "xt", type: "time", domain: [0, 10], range: [-1, 1] }, manifest.scales[1]],
+    marks: [{ ...manifest.marks[0], encoding: { ...manifest.marks[0].encoding, x: { scale: "xt", field: "x" } } }],
+  };
+
+  it("ingests frames and reports the window in wall-clock time from baseMs / periodMs", async () => {
+    const host = await readyHost();
+    expect(host.registerStreamSchema(JSON.stringify(schema)).ok).toBe(true);
+    const l = host.loadManifest(JSON.stringify(timeManifest));
+    expect(l.error ?? "").toBe("");
+    expect(l.ok).toBe(true);
+    expect(host.ingestFrame(barFrame(7, 20))).toMatchObject({ ok: true, ingestedRecords: 20, droppedFrames: 0 });
+    expect(host.drawItemCount()).toBeGreaterThan(0);
+    const v = JSON.parse(host.viewportState()!) as { x0: number; x1: number; time: { t0: number; t1: number } };
+    expect(v.x1).toBe(19);
+    expect(v.time).toEqual({ t0: 1764460800000 + v.x0 * 60000, t1: 1764460800000 + 19 * 60000 });
+    host.shutdown();
+  });
+
+  it("a schema with no timeBasis is refused by name, in either order", async () => {
+    const { timeBasis: _drop, ...noBasis } = schema;
+    const first = await readyHost();
+    expect(first.registerStreamSchema(JSON.stringify(noBasis)).ok).toBe(true);
+    const l = first.loadManifest(JSON.stringify(timeManifest));
+    expect(l.ok).toBe(false);
+    expect(l.error).toMatch(/scale 'xt' \(scale\.time@1\).*no timeBasis/);
+    first.shutdown();
+    const second = await readyHost();
+    expect(second.loadManifest(JSON.stringify(timeManifest)).ok).toBe(true);
+    const s = second.registerStreamSchema(JSON.stringify(noBasis));
+    expect(s.ok).toBe(false);
+    expect(s.error).toMatch(/no timeBasis/);
+    second.shutdown();
+  });
+});

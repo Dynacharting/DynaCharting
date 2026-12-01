@@ -740,6 +740,17 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1718_discover PRIVATE dc)
   add_test(NAME dc_enc1718_discover COMMAND dc_enc1718_discover)
+  # ENC-1748 — scale.time@1 over a stream's ordinal x through the schema's
+  # timeBasis: frames ingest, axis ticks are wall-clock times placed at bar
+  # (T - baseMs) / periodMs, and a schema with no timeBasis is refused by name.
+  add_executable(dc_enc1748_stream_time
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1748_stream_time.cpp"
+  )
+  target_link_libraries(dc_enc1748_stream_time PRIVATE dc)
+  target_compile_definitions(dc_enc1748_stream_time PRIVATE
+    FONT_PATH="${THIRD_PARTY_ROOT}/test_font.ttf"
+  )
+  add_test(NAME dc_enc1748_stream_time COMMAND dc_enc1748_stream_time)
   # ENC-1721 — source.stream@1's `consume` rule (manifest-view-plan SPEC D13):
   # latestPerBucket rewrites a repeated bucket's row in place (no stale mixed
   # bar, through the ENC-1710 incremental path), append keeps every record, and

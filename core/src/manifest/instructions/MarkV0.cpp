@@ -224,19 +224,20 @@ ManifestResult applyV0Mark(const InstructionNode& node, ManifestModel& m,
     }
     cd.scaleId = str(bind, "scale");
     if (!cd.scaleId.empty()) {
-      const ManifestModel::ScaleEntry* sc = m.scaleEntry(cd.scaleId);
+      ManifestModel::ScaleEntry* sc = m.scaleEntry(cd.scaleId);
       if (!sc) {
         return {ManifestStatus::DanglingRef,
                 node.where + " channel '" + key + "': scale '" + cd.scaleId +
                     "' does not resolve"};
       }
-      // §6.1 #2: the column dtype must be accepted by the bound scale.
+      // §6.1 #2: the column dtype must be accepted by the bound scale (ENC-1748:
+      // scale.time@1 also takes a stream's ordinal x lane).
       const DType dt = src->columns[cit->second].dtype;
-      if (!sc->acceptsDType(dt)) {
+      const std::string why = ManifestModel::bindColumnToScale(*sc, *src, cd.field, dt);
+      if (!why.empty()) {
         return {ManifestStatus::DTypeMismatch,
-                node.where + " channel '" + key + "': scale '" + cd.scaleId +
-                    "' (" + sc->instruction + ") rejects field '" + cd.field +
-                    "' of dtype '" + toString(dt) + "'"};
+                node.where + " channel '" + key + "': scale '" + cd.scaleId + "' (" +
+                    sc->instruction + ") " + why};
       }
     }
     decl.channels.push_back(cd);

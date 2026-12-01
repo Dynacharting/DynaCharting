@@ -219,6 +219,7 @@ double TimeScale::invert(double rangeValue) const {
 
 std::vector<ScaleTick> TimeScale::ticks(int targetCount) const {
   std::vector<ScaleTick> out;
+  if (ordinal_) return out;  // ENC-1748: a domain in bars is not epoch-ms
   if (domain_.empty || domain_.max <= domain_.min || targetCount < 1) return out;
 
   // PRECISION: do NOT hand absolute epoch to the f32 NiceTimeTicks engine
@@ -252,12 +253,28 @@ void TimeScale::bindColumn(Id tableId, std::string columnName) {
   boundTable_ = tableId;
   boundColumn_ = std::move(columnName);
   bound_ = true;
+  ordinal_ = false;
   running_.reset();
+}
+
+void TimeScale::bindOrdinalColumn(Id tableId, std::string columnName) {
+  bindColumn(tableId, std::move(columnName));
+  ordinal_ = true;
 }
 
 bool TimeScale::updateDomain(const TableStore& tables,
                              const BufferByteSource& src) {
   if (!bound_) return false;
+  if (ordinal_) {  // ENC-1748: an f32 bar ordinal, folded in its own units
+    ColumnView<float> fv = tables.viewF32(boundTable_, boundColumn_, src);
+    if (!fv.valid()) return false;
+    running_.reduceFrom(fv.data, fv.count);
+    const Domain& d = running_.domain();
+    if (d.empty) return false;
+    domain_ = d;
+    baseEpochMs_ = d.min;
+    return true;
+  }
   ColumnView<std::int64_t> view =
       tables.viewTimestamp(boundTable_, boundColumn_, src);
   if (!view.valid()) return false;  // missing or not a Timestamp column

@@ -2024,6 +2024,55 @@ re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
 
 ---
 
+## DC-L-1748 — A clock-time stream axis is labelled in wall-clock time, but everything else about the scale is still in bars 🟡
+
+**Claim.** ENC-1748 lets `scale.time@1` map a `source.stream@1` source's ordinal `x` lane (its
+bar number), through the stream schema's `timeBasis`: bar `x` is at `t = baseMs + x * periodMs`.
+The x axis picks its ticks on the clock grid in that time, labels them in the ENC-1391 grammar
+and places each at bar `(T - baseMs) / periodMs`; `viewportState()` adds
+`time: {t0, t1}` (epoch-ms) for the window. A schema with no `timeBasis` is **refused by name**
+(`BadParam`, path `scales['<id>']`), whichever of schema and manifest arrives second — never a
+fallback to bar numbers. What it does not do:
+
+1. **The scale's own units are bars, not epoch-ms.** Its domain, a literal `domain` (`[0, 60]` is
+   60 bars), `setVisibleXWindow`, the viewport's `x0`/`x1`/`extent` and every region request stay
+   in the x lane's units, exactly as on `scale.linear@1`: discovered space (DC-L-1717/1718) is
+   measured in bars and the encode reads the f32 lane. Only the ticks and `viewportState().time`
+   are wall-clock. Decided here because a literal `domain` must exist before any schema (it sizes
+   the followed window), and the basis is known only once the schema arrives.
+2. **One kind of time per scale.** A `scale.time@1` maps epoch-ms timestamp columns or ONE
+   stream's bars; mixing them, or two streams, is refused by name at load (`DTypeMismatch`,
+   "one kind of time value").
+3. **Before the schema arrives the axis draws no ticks** (with a literal domain it has a window,
+   but no basis to label it) and `guideWarnings()` says so; the next guide refresh after
+   `registerStreamSchema` draws them. A non-stream f32 column, or a stream's non-`x` field, is
+   still refused (`DTypeMismatch`, now naming what scale.time@1 maps). A schema registered
+   inside a `beginFrame` transaction redraws the axis at the next `setSurfaceSize` (every
+   render) instead, since guides are scene edits.
+4. **Only a stream source's own `x`.** A transform's output over a stream source is a derived
+   source with no stream, so `scale.time@1` on its `x` is refused (`DTypeMismatch`) even though
+   the bars still carry the stream's basis. Transforms do not draw yet anyway (DC-L-1709).
+5. **Size: +23,324 B of `.wasm`** (6,888,850 → 6,912,174). No new Embind method (40) and no new
+   translation unit: `ScaleTime`, `AxisV1` and the binding were already linked.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1748_stream_time && ./build/core/dc_enc1748_stream_time | tail -1   # -> OK (0 failures)
+./build/core/dc_enc1748_stream_time | grep "bar 72"           # the 01:15 tick pinned at (01:15 - 00:03) / 1 min
+node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/(ENC-1748)/,/\[surface\]/p' | grep -c FAIL   # -> 0
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm          # 6912174 at ENC-1748
+```
+
+**Working around it.** (1) Convert at the edge: `t = baseMs + x * periodMs` (or read
+`viewportState().time`). (2) One time scale per stream. (3) Register the schema first.
+
+**Ticket.** None — (1)–(4) are the design (ENC-1748, Nick 2026-12-01: real clock time, no
+bar-number stopgap); (5) is a measurement.
+
+**Verified at** the ENC-1748 branch on `3a27923`, 2026-12-01 — the re-check above.
+
+---
+
 ## DC-L-1718 — Rediscovery asks and nothing answers; a sliding window still repacks, once per quarter-bound 🟡
 
 **Claim.** ENC-1718 added the `discover` section (SPEC `specs/2026-11-30-manifest-view-plan`

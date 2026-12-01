@@ -356,6 +356,10 @@ class TimeScale : public Scale {
 
   // Nice time ticks over the live epoch-ms domain (ENC-599). Values are epoch-ms
   // (f64); labels are UTC date/time strings. Backed by NiceTimeTicks.
+  // ENC-1748: empty when ordinal() — the domain is then in bars, and only
+  // the stream's time basis (held by the manifest layer) turns it into time.
+  // The manifest axis maps the bars through the basis and asks a fresh
+  // epoch-ms TimeScale instead.
   std::vector<ScaleTick> ticks(int targetCount = 6) const override;
 
   // ----- streaming auto-domain over a Timestamp column ----------------------
@@ -363,6 +367,18 @@ class TimeScale : public Scale {
   // Bind an i64 Timestamp column as the auto-domain source. Resets prior state.
   void bindColumn(Id tableId, std::string columnName);
   bool hasBoundColumn() const { return bound_; }
+
+  // ENC-1748 — bind a stream's f32 ORDINAL x lane instead (a bar number; the
+  // wall-clock time is t = baseMs + x * periodMs from the stream schema's time
+  // basis, which the manifest layer holds). The domain is then in the lane's
+  // own units (bars), so it folds f32 like LinearScale; the time basis is
+  // applied where time is presented (axis ticks), never to the domain.
+  void bindOrdinalColumn(Id tableId, std::string columnName);
+  // The scale maps bar ordinals, whether or not it auto-domains over them (a
+  // literal `domain` in bars). Set by the manifest layer when a stream's x lane
+  // binds it; the encode then reads that lane as f32, as a linear scale does.
+  void setOrdinal(bool on) { ordinal_ = on; }
+  bool ordinal() const { return ordinal_; }
 
   // Fold the bound Timestamp column's NEW tail rows (O(Δ)), adopt the running
   // [min,max] (epoch-ms, f64) as the domain, and re-pin the base epoch to the
@@ -378,6 +394,7 @@ class TimeScale : public Scale {
   Id boundTable_{kInvalidId};
   std::string boundColumn_;
   bool bound_{false};
+  bool ordinal_{false};  // ENC-1748: the bound column is an f32 bar ordinal
 };
 
 // ===========================================================================
