@@ -2833,9 +2833,22 @@ ManifestResult ManifestSceneBinding::setPlayInput(const PlayInput& in) {
   auto ks = keyed_.find(src->id);
   const KeyedState& st = ks == keyed_.end() ? kNone : ks->second;
   // A frame is a step count a key column holds exactly: an integer, |n| <= 2^24.
+  // Review finding (ENC-1795): and, once the schema is known, a REAL point of
+  // the key's line — base + n * step must not wrap an INT64 key (or overflow a
+  // FLOAT64 one), the same steps discovery may name (validSteps).
   constexpr double kMaxFrame = 16777216.0;
+  double lo = -kMaxFrame, hi = kMaxFrame;
+  if (const StreamSchema* sch = streamSchemaByName(src->stream)) {
+    const int ki = sch->keyIndex(play.key);
+    if (ki >= 0 && sch->keys[static_cast<std::size_t>(ki)].compactOffered) {
+      std::int64_t v0 = 0, v1 = 0;
+      validSteps(sch->keys[static_cast<std::size_t>(ki)], v0, v1);
+      lo = std::max(lo, static_cast<double>(v0));
+      hi = std::min(hi, static_cast<double>(v1 - 1));
+    }
+  }
   auto frameOk = [&](double v) {
-    return std::isfinite(v) && v == std::floor(v) && std::fabs(v) <= kMaxFrame;
+    return std::isfinite(v) && v == std::floor(v) && v >= lo && v <= hi;
   };
   const bool wasFollowing = playFollowing_;
   const std::int32_t wasFrame = playFrame_;
@@ -2847,7 +2860,8 @@ ManifestResult ManifestSceneBinding::setPlayInput(const PlayInput& in) {
       if (!frameOk(in.frame)) {
         return fail(ManifestStatus::BadParam,
                     "setPlayInput: seek frame " + num(in.frame) +
-                        " is not an integer step count with |n| <= 2^24");
+                        " is not an integer step count with |n| <= 2^24 whose key value is "
+                        "base + n * step without overflow");
       }
       playFollowing_ = false;
       playFrame_ = static_cast<std::int32_t>(in.frame);
@@ -2864,7 +2878,8 @@ ManifestResult ManifestSceneBinding::setPlayInput(const PlayInput& in) {
         return fail(ManifestStatus::BadParam,
                     "setPlayInput: step by " + num(in.by) + " from frame " +
                         std::to_string(at) +
-                        " does not land on an integer step count with |n| <= 2^24");
+                        " does not land on an integer step count with |n| <= 2^24 whose key value is "
+                        "base + n * step without overflow");
       }
       playFollowing_ = false;
       playFrame_ = static_cast<std::int32_t>(to);
@@ -2938,8 +2953,17 @@ std::string ManifestSceneBinding::playJson() const {
   static const KeyedState kNone;
   auto ks = keyed_.find(play.sourceId);
   const KeyedState& st = ks == keyed_.end() ? kNone : ks->second;
-  std::string out = R"({"declared":true,"source":")" + play.sourceId + R"(","key":")" +
-                    play.key + R"(","following":)" + (playFollowing_ ? "true" : "false");
+  auto esc = [](const std::string& s) {  // review finding: ids are not JSON-safe
+    std::string o;
+    for (char c : s) {
+      if (c == '"' || c == '\\') o += '\\';
+      o += static_cast<unsigned char>(c) < 0x20 ? ' ' : c;
+    }
+    return o;
+  };
+  std::string out = R"({"declared":true,"source":")" + esc(play.sourceId) +
+                    R"(","key":")" + esc(play.key) + R"(","following":)" +
+                    (playFollowing_ ? "true" : "false");
   std::int32_t f = 0;
   const bool has = shownFrame(st, f);
   out += std::string(R"(,"hasFrame":)") + (has ? "true" : "false");

@@ -47,8 +47,11 @@ bool fitOf(const Manifest& m, const std::string& id, double& sy, double& ty) {
 // load while the window is in force — every frame a play.frames@1 view draws).
 // After a re-anchor the marks' encoded bytes and their transform still agree,
 // but a guide that applied the reference's transform to a domain mapping was
-// drawn one window-offset off the data. Derived from the window alone, the two
-// cannot drift: for the un-anchored case it is the same transform.
+// drawn one window-offset off the data. The same happened, without any
+// re-anchor, to a follow view whose X scale has a domainFrom auto-domain: the
+// domain grows past the reference. Derived from the window alone, the two
+// cannot drift. Where the reference IS the domain it is the same transform up
+// to f32 rounding (this one is computed in double; guide floats move 1-3 ulp).
 void viewOf(const Manifest& m, const std::string& id, double& sx, double& tx) {
   sx = 1.0;
   tx = 0.0;
