@@ -87,8 +87,7 @@ std::vector<std::uint8_t> frameBytes(std::uint32_t bufferId, const std::vector<s
 // FULL). One field, size.
 constexpr std::int64_t kBase = 1764460800000000000LL;
 constexpr std::int64_t kStep = 100000000LL;  // 100 ms: the frame rate is 10/s
-std::string schema(const std::string& timeKind = "STREAM_KEY_KIND_ORDERED",
-                   bool timeCompact = true) {
+std::string schema(bool levelCategorical = false, bool timeCompact = true) {
   const std::string enc =
       timeCompact ? R"JSON({"form":"STREAM_KEY_ENCODING_FORM_COMPACT","compact":{
      "base":{"int64Value":"1764460800000000000"},"step":{"int64Value":"100000000"},
@@ -97,14 +96,16 @@ std::string schema(const std::string& timeKind = "STREAM_KEY_KIND_ORDERED",
   return R"JSON({"name":"depth","kind":"depth-frames",
  "fields":[{"name":"size","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
  "live":true,"bufferId":11,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
- "keys":[{"name":"time","dtype":"STREAM_KEY_DTYPE_INT64","kind":")JSON" +
-         timeKind + R"JSON(",
+ "keys":[{"name":"time","dtype":"STREAM_KEY_DTYPE_INT64","kind":"STREAM_KEY_KIND_ORDERED",
    "grid":{"int64Value":"100000000"},"eventTime":true,"encoding":)JSON" +
          enc + R"JSON(},
   {"name":"price","dtype":"STREAM_KEY_DTYPE_FLOAT64","kind":"STREAM_KEY_KIND_ORDERED",
    "grid":{"float64Value":0.25},"encoding":{}},
-  {"name":"level","dtype":"STREAM_KEY_DTYPE_INT64","kind":"STREAM_KEY_KIND_ORDERED",
-   "encoding":{}}]})JSON";
+  {"name":"level","dtype":"STREAM_KEY_DTYPE_INT64",)JSON" +
+         (levelCategorical
+              ? std::string(R"("kind":"STREAM_KEY_KIND_CATEGORICAL","labels":["l0","l1"],)")
+              : std::string(R"("kind":"STREAM_KEY_KIND_ORDERED",)")) +
+         R"JSON("encoding":{}}]})JSON";
 }
 // x = price, y = size; a point per (price, level) and a line through them.
 std::string manifest(const std::string& play = R"({"type":"play.frames@1","source":"book","key":"time"})",
@@ -386,9 +387,10 @@ int main() {
       const std::string bad = R"({"version":"dc-manifest/1","id":"x",
 "data":{"sources":[{"id":"d","columns":{"x":{"dtype":"f32"},"y":{"dtype":"f32"}}}]},
 "scales":[{"id":"sx","type":"linear","domain":[0,1],"range":"width"},
-  {"id":"sy","type":"linear","domain":[0,1],"range":"height"}],
+  {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"p","type":"point","from":"d",
   "encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"y"}}}],
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":1}],
 "play":{"type":"play.frames@1","source":"d","key":"t"}})";
       const auto r = m.load(bad);
       check(!r.ok() && has(r.message, "not KEYED"), "a source that is not keyed: " + r.message);
@@ -420,14 +422,14 @@ int main() {
     }
     {
       Host h;
-      check(h.mb.registerStreamSchema(schema("STREAM_KEY_KIND_CATEGORICAL")).ok(),
-            "schema with a categorical time");
-      const auto r = h.mb.load(manifest());
+      check(h.mb.registerStreamSchema(schema(/*levelCategorical=*/true)).ok(),
+            "schema with a categorical level");
+      const auto r = h.mb.load(manifest(R"({"type":"play.frames@1","source":"book","key":"level"})"));
       check(!r.ok() && has(r.message, "CATEGORICAL"), "a categorical key: " + r.message);
     }
     {
       Host h;
-      check(h.mb.registerStreamSchema(schema("STREAM_KEY_KIND_ORDERED", false)).ok(),
+      check(h.mb.registerStreamSchema(schema(false, /*timeCompact=*/false)).ok(),
             "schema with no compact form for time");
       const auto r = h.mb.load(manifest());
       check(!r.ok() && has(r.message, "no compact form"), "a key with no step: " + r.message);
