@@ -116,6 +116,15 @@ the host's `resolveFont`) and loads it through the existing glyph atlas, reporti
 `getRenderBufferBytes` (a live view: copy it), never `getBufferBytes` (the ingest store), or a
 check passes on nothing.
 
+**KEYED streams merge per key, the higher watermark wins (ENC-1784, LIMITATIONS.md DC-L-1784).**
+A `source.stream@1` that lists `keys` binds a KEYED stream (chart-fill SPEC D-g, D-h): its
+columns are the keys then the fields (no `x`), one row per exact key tuple, sorted by tuple. Live
+frames and region replies are the same data — a record replaces a held row only when its
+watermark is strictly higher, never by arrival order, and there is no close flag or lock. A key
+column holds the exact step count when the compact form is in effect (`keyForm`, else the wire
+form) and the f32-narrowed value otherwise. The pure rule is `dc::planKeyedMerge`
+(`KeyedRecords.hpp`); discovered space over N keys is ENC-1785's.
+
 CMake options: `DC_BUILD_TESTS` (default ON), `DC_WARNINGS_AS_ERRORS` (default OFF), `DC_FETCH_DAWN` (default OFF — see below).
 
 **Note:** Only RapidJSON is needed under `./third_party` for the default build. It is a git

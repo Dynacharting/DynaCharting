@@ -1868,10 +1868,14 @@ columns. Frames on an unregistered bufferId are counted and dropped. The view eq
 ingested columnar (`dc_enc1695_source_stream`, and validate-node.mjs §3d on the shipped module).
 The wasm grew 5,855,478 → 6,062,962 B (+207,484). It has four limits:
 
-1. **`x` is the f32 bar ordinal as sent, not a time.** The schema's `timeBasis` is parsed and
+1. ~~**`x` is the f32 bar ordinal as sent, not a time.** The schema's `timeBasis` is parsed and
    kept (`streamSchema(id)->baseMs/periodMs`), but nothing turns `x` into epoch-ms. So a stream
    source's `x` column is `f32`, and a `scale.time@1` cannot bind it; use `scale.linear@1` over
-   the ordinal. Applying the basis is for whichever ticket needs a time axis (ENC-1696).
+   the ordinal. Applying the basis is for whichever ticket needs a time axis (ENC-1696).~~ —
+   **struck 2026-12-01 (found by ENC-1784 running this entry's re-check): FIXED by ENC-1748**
+   (`0d9e477`). `scale.time@1` binds a stream's ordinal `x` and maps it through the schema's
+   time basis, t = baseMs + x * periodMs; the column itself is still the f32 ordinal. The
+   re-check's "no hit" had been false since that merge (7 hits at `0ca5acb`).
 2. ~~**Every record is appended.** A krn `Pack` tree can emit up to four records per bucket
    (SPEC D13), and each one becomes its own row, so a bucket can draw more than once. Op 2
    (`updateRange`) is refused by name. The consume rule (`latestPerBucket` / `append`) is
@@ -1893,7 +1897,7 @@ The wasm grew 5,855,478 → 6,062,962 B (+207,484). It has four limits:
 **Re-check.**
 ```bash
 cmake --build build --target dc_enc1695_source_stream && ./build/core/dc_enc1695_source_stream | tail -1   # ALL PASS
-grep -n "timeBasis\|baseMs" core/src/manifest/ManifestSceneBinding.cpp            # (1): no hit, so the basis is never applied
+grep -n "baseMs + x \* periodMs" core/src/manifest/ManifestSceneBinding.cpp      # (1) struck: the basis is applied (ENC-1748)
 grep -n "updateRange" core/src/manifest/ManifestSceneBinding.cpp                  # (2): the refusal
 ```
 
@@ -1901,12 +1905,13 @@ grep -n "updateRange" core/src/manifest/ManifestSceneBinding.cpp                
 krn (ENC-1720) so there is one record per bucket. (3): reload the manifest before a full replay.
 (4): re-send the schema after a manifest change.
 
-**Ticket.** (1): ENC-1696. (2): fixed by ENC-1721 (consume rule); ENC-1720 (emit policy). (3)
+**Ticket.** (1): fixed by ENC-1748. (2): fixed by ENC-1721 (consume rule); ENC-1720 (emit policy). (3)
 under `append`, and (4): None.
 
 **Verified at** the ENC-1695 branch (base `44bb322`), 2026-11-30, using the re-check above;
 items (2) and (3) restamped on the ENC-1721 branch (base `c127091`), 2026-11-30, by
-`dc_enc1721_consume_rule`.
+`dc_enc1721_consume_rule`; item (1) struck and the whole re-check run on the ENC-1784 branch
+(base `0ca5acb`), 2026-12-01.
 
 ---
 
@@ -1955,7 +1960,9 @@ grep -n "bucketKey" core/src/manifest/ManifestSceneBinding.cpp                  
 
 **Ticket.** (1): ENC-1720 (emit policy) removes the cost for streams that use it. (2), (3), (5): None. (4): None yet; raised on ENC-1721 for Nick.
 
-**Verified at** the ENC-1721 branch (base `c127091`), 2026-11-30, using the re-check above.
+**Verified at** the ENC-1721 branch (base `c127091`), 2026-11-30, using the re-check above;
+restamped on the ENC-1784 branch (base `0ca5acb`), 2026-12-01 (it touched `ManifestSceneBinding.cpp`;
+the keyed sources' per-key merge, DC-L-1784, reuses this O(N) rewrite path and does not key by `x`).
 
 ---
 
