@@ -2637,9 +2637,8 @@ or ns). What it does not do:
    one carrying the other form **while no rows are held** is accepted (the DC-L-1784 (6)
    redeclare guard fires only over held rows), and a literal `domain: [0, 60]` then means 60 ns
    instead of 60 steps; the axis relabels with no warning. State `keyForm` to pin it.
-6. **Size: +10,553 B of `.wasm`** (1,899,333 → 1,909,886) at the first commit — restamped in
-   the re-check below. No new Embind method (42), no new translation unit (85 of 197), the
-   `.js` glue byte-identical.
+6. **Size: +10,912 B of `.wasm`** (1,899,333 → 1,910,245). No new Embind method (42), no new
+   translation unit (85 of 197), the `.js` glue byte-identical.
 
 **Re-check.**
 ```bash
