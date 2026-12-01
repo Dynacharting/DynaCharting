@@ -51,7 +51,10 @@ const schema = {
   ],
 };
 
-const manifest = {
+// `?play=0` is the CONTROL: the same view with no `play`, fed only the newest
+// frame — it must draw exactly what the played view shows at that frame.
+const control = params.get('play') === '0';
+const manifest: Record<string, unknown> = {
   version: 'dc-manifest/1',
   id: 'enc1795-manifest-play',
   data: {
@@ -77,7 +80,7 @@ const manifest = {
     { type: 'axis.x@1', scale: 'sx', title: 'Price' },
     { type: 'axis.y@1', scale: 'sy', title: 'Size' },
   ],
-  play: { type: 'play.frames@1', source: 'book', key: 'time' },
+  ...(control ? {} : { play: { type: 'play.frames@1', source: 'book', key: 'time' } }),
 };
 
 // Depth that moves with time: one size per (frame, price, level) — deeper
@@ -145,10 +148,10 @@ const note = (r: ManifestOutcome) => {
 };
 note(host.registerStreamSchema(JSON.stringify(schema)));
 note(host.loadManifest(JSON.stringify(manifest)));
-note(host.ingestFrame(liveFrame(records(LIVE_FROM, LIVE_TO, 1))));
+note(host.ingestFrame(liveFrame(records(control ? LIVE_TO - 1 : LIVE_FROM, LIVE_TO, 1))));
 host.markDirty();
 
-if (params.get('region') !== '0') {
+if (params.get('region') !== '0' && !control) {
   setTimeout(() => {
     const ranges = [{ key: 'time', lo: { int64Value: BASE_NS.toString() },
       hi: { int64Value: (BASE_NS + BigInt(REGION_TO - 1) * STEP_NS).toString() } }];
