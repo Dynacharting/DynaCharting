@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **217** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **218** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "217/217 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "218/218 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,15 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 269  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 217  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 270  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 218  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2194-2844` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 217 outside, 269 total — restamped by ENC-1796 on 2026-12-01 at `0d9e477`+ENC-1796 (it read 200/252 and `2021-2671`, stale since before ENC-1693). (It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
+`core/CMakeLists.txt:2204-2854` — verified by counting, not assumed: 52 `add_test(` inside that
+one block, 218 outside, 270 total — restamped by ENC-1783 on 2026-12-01 at `5aa4ec1`+ENC-1783. (It was `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
-374, 391 and 2194, and the first three contain **no** `add_test` at all, so the "fourth hit"
+374, 391 and 2204, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
 
 **Target-level gap: 51 executables**, and the breakdown matters because two of the things people
