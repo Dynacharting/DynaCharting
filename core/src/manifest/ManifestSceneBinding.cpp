@@ -1772,6 +1772,195 @@ std::size_t ManifestSceneBinding::rowCount(const std::string& sourceId) const {
 }
 
 // ===========================================================================
+// ENC-1784 — the per-key merge (SPEC D-g, D-h)
+// ===========================================================================
+// Append `kc`'s records to `in`: each record's exact key tuple and watermark, and
+// per source column the f32 it puts there (a key by the form in effect, a field
+// as it is). Nothing about what a key means: the form is the schema's, or the
+// manifest's preference among the schema's.
+ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
+                                                 const KeyedColumns& kc, KeyedIn& in) const {
+  const ManifestModel::Source& src = *in.src;
+  struct Plan {
+    bool key;
+    std::size_t index;  // into schema.keys / schema.fields
+    bool compact;
+  };
+  std::vector<Plan> plan;
+  plan.reserve(src.columns.size());
+  for (const auto& col : src.columns) {
+    const int ki = schema.keyIndex(col.name);
+    if (ki >= 0) {
+      const StreamKey& key = schema.keys[static_cast<std::size_t>(ki)];
+      bool compact = key.compactOnWire;
+      auto pref = src.keyForm.find(col.name);
+      if (pref != src.keyForm.end())
+        compact = pref->second == ManifestModel::Source::KeyForm::Compact;
+      plan.push_back(Plan{true, static_cast<std::size_t>(ki), compact});
+      continue;
+    }
+    auto f = std::find(schema.fields.begin(), schema.fields.end(), col.name);
+    if (f == schema.fields.end()) {  // unreachable: checkStreamBinding guards it
+      return ManifestResult{ManifestStatus::UnknownColumn,
+                            "column '" + col.name + "' is neither a key nor a field of the "
+                                                    "stream"};
+    }
+    plan.push_back(Plan{false, static_cast<std::size_t>(f - schema.fields.begin()), false});
+  }
+  const std::size_t base = in.keys.size();
+  for (std::size_t c = 0; c < plan.size(); ++c) in.cols[c].resize(4 * (base + kc.count));
+  for (std::size_t r = 0; r < kc.count; ++r) {
+    for (std::size_t c = 0; c < plan.size(); ++c) {
+      float v;
+      if (plan[c].key) {
+        ManifestResult res = keyColumnValue(schema.keys[plan[c].index], kc.keys[plan[c].index],
+                                            r, plan[c].compact, v);
+        if (!res.ok()) {
+          res.message = "record " + std::to_string(r) + ": " + res.message;
+          return res;
+        }
+      } else {
+        v = kc.fields[plan[c].index][r];
+      }
+      std::memcpy(in.cols[c].data() + 4 * (base + r), &v, 4);
+    }
+  }
+  in.keys.reserve(base + kc.count);
+  for (std::size_t r = 0; r < kc.count; ++r) in.keys.push_back(keyTupleOf(kc, r));
+  in.wm.insert(in.wm.end(), kc.watermark.begin(), kc.watermark.end());
+  return {};
+}
+
+ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool live,
+                                                KeyedOutcome& outcome) {
+  outcome = KeyedOutcome{};
+  struct Pending {
+    KeyedIn* in;
+    KeyedMergePlan plan;
+    KeyedState next;  // committed only on success
+  };
+  std::vector<Pending> pend;
+  bool allTail = live;
+  for (auto& in : ins) {
+    if (in.keys.empty()) continue;
+    const KeyedState& held = keyed_[in.src->id];
+    Pending p{&in, planKeyedMerge(held.keys, held.wm, in.keys, in.wm), {}};
+    if (p.plan.rewrites.empty() && p.plan.inserts.empty()) continue;  // nothing won
+    if (!p.plan.insertsAtTail) allTail = false;
+    outcome.rewritten += p.plan.rewrites.size();
+    pend.push_back(std::move(p));
+  }
+  if (pend.empty()) return {};
+
+  // The merged state of each source: held rows (a rewrite takes the winner's
+  // tuple-equal record), new keys interleaved by tuple.
+  auto cellOf = [](const KeyedIn& in, std::size_t c, std::size_t rec) {
+    return in.cols[c].data() + 4 * rec;
+  };
+  if (allTail) {
+    // Live, and every new key sorts after the held ones: an O(Δ) tail append
+    // plus in-place rewrites (ENC-1721's mechanism; a rewrite that changes bytes
+    // refolds from row 0, DC-L-1721).
+    std::vector<StagedRows> staged;
+    for (auto& p : pend) {
+      const ManifestModel::Source& src = *p.in->src;
+      const KeyedState& held = keyed_[src.id];
+      StagedRows s;
+      s.sourceId = src.id;
+      s.rows = p.plan.inserts.size();
+      s.columns.resize(src.columns.size());
+      for (std::size_t c = 0; c < src.columns.size(); ++c) {
+        s.columns[c].first = src.columns[c].bufferId;
+        auto& dst = s.columns[c].second;
+        for (std::size_t rec : p.plan.inserts) {
+          const std::uint8_t* b = cellOf(*p.in, c, rec);
+          dst.insert(dst.end(), b, b + 4);
+        }
+        for (const auto& rw : p.plan.rewrites) {
+          StagedRows::Rewrite w;
+          w.bufferId = src.columns[c].bufferId;
+          w.offset = 4 * rw.heldRow;
+          std::memcpy(w.bytes, cellOf(*p.in, c, rw.record), 4);
+          s.rewrites.push_back(w);
+        }
+      }
+      p.next = held;
+      for (const auto& rw : p.plan.rewrites) p.next.wm[rw.heldRow] = p.in->wm[rw.record];
+      for (std::size_t rec : p.plan.inserts) {
+        p.next.keys.push_back(p.in->keys[rec]);
+        p.next.wm.push_back(p.in->wm[rec]);
+      }
+      std::size_t first = held.keys.size();
+      if (!p.plan.rewrites.empty()) first = std::min(first, p.plan.rewrites.front().heldRow);
+      outcome.firstChanged = std::min(outcome.firstChanged, first);
+      staged.push_back(std::move(s));
+    }
+    if (ManifestResult r = appendRows(staged); !r.ok()) return r;
+  } else {
+    std::vector<Replacement> repl;
+    for (auto& p : pend) {
+      const ManifestModel::Source& src = *p.in->src;
+      const KeyedState& held = keyed_[src.id];
+      const std::size_t n = held.keys.size();
+      // order[k] = (fromIn, index): a held row (index into held) or a record.
+      std::vector<std::pair<bool, std::size_t>> order;
+      order.reserve(n + p.plan.inserts.size());
+      std::vector<std::size_t> winner(n, static_cast<std::size_t>(-1));
+      for (const auto& rw : p.plan.rewrites) winner[rw.heldRow] = rw.record;
+      std::size_t i = 0, j = 0;
+      const auto& ins = p.plan.inserts;
+      while (i < n || j < ins.size()) {
+        if (j < ins.size() && (i >= n || p.in->keys[ins[j]] < held.keys[i]))
+          order.emplace_back(true, ins[j++]);
+        else
+          order.emplace_back(false, i++);
+      }
+      Replacement rp;
+      rp.src = &src;
+      rp.rows = order.size();
+      rp.fromRow = order.size();
+      p.next.keys.reserve(order.size());
+      p.next.wm.reserve(order.size());
+      for (std::size_t k = 0; k < order.size(); ++k) {
+        const auto [fromIn, at] = order[k];
+        const bool changed = fromIn || k != at || winner[at] != static_cast<std::size_t>(-1);
+        if (changed) rp.fromRow = std::min(rp.fromRow, k);
+        if (fromIn) {
+          p.next.keys.push_back(p.in->keys[at]);
+          p.next.wm.push_back(p.in->wm[at]);
+        } else {
+          p.next.keys.push_back(held.keys[at]);
+          p.next.wm.push_back(winner[at] == static_cast<std::size_t>(-1)
+                                  ? held.wm[at]
+                                  : p.in->wm[winner[at]]);
+        }
+      }
+      rp.cols.resize(src.columns.size());
+      for (std::size_t c = 0; c < src.columns.size(); ++c) {
+        const auto hit = columns_.find(src.columns[c].bufferId);
+        const std::uint8_t* heldBytes = hit == columns_.end() ? nullptr : hit->second.data();
+        auto& dst = rp.cols[c];
+        dst.resize(4 * order.size());
+        for (std::size_t k = 0; k < order.size(); ++k) {
+          const auto [fromIn, at] = order[k];
+          const std::uint8_t* b =
+              fromIn ? cellOf(*p.in, c, at)
+                     : (winner[at] != static_cast<std::size_t>(-1) ? cellOf(*p.in, c, winner[at])
+                                                                   : heldBytes + 4 * at);
+          std::memcpy(dst.data() + 4 * k, b, 4);
+        }
+      }
+      outcome.firstChanged = std::min(outcome.firstChanged, rp.fromRow);
+      repl.push_back(std::move(rp));
+    }
+    if (ManifestResult r = replaceRows(repl, live); !r.ok()) return r;
+    if (live) noteLiveEdge();
+  }
+  for (auto& p : pend) keyed_[p.in->src->id] = std::move(p.next);
+  return {};
+}
+
+// ===========================================================================
 // rebuild + sync
 // ===========================================================================
 BufferByteSource ManifestSceneBinding::columnSource() const {
