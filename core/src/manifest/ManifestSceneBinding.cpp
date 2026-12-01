@@ -673,6 +673,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
   keyed_.clear();        // ENC-1784
+  keyBases_.clear();     // ENC-1838
   playFollowing_ = true;  // ENC-1795: a new view follows its newest frame
   playFrame_ = 0;
   hasXWindow_ = false;
@@ -2534,9 +2535,16 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
       // arrives — this call's first record, committed with the call.
       if (!compact && keyHeldFromBase(key) && kc.count > 0) {
         const std::string bk = keyBaseKey(schema.name, key.name);
+        // (Several frames of one call gather into one KeyedIn, every source of
+        // the stream over the same frames in the same order, so each chooses
+        // the same first record.)
         auto it = keyBases_.find(bk);
+        auto mine = std::find_if(in.newBases.begin(), in.newBases.end(),
+                                 [&](const auto& nb) { return nb.first == bk; });
         if (it != keyBases_.end()) {
           p.base = it->second;
+        } else if (mine != in.newBases.end()) {
+          p.base = mine->second;
         } else {
           p.base = kc.keys[p.index].i64[0];
           in.newBases.emplace_back(bk, p.base);
@@ -2636,6 +2644,11 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
     pend.push_back(std::move(p));
   }
   if (pend.empty()) return {};
+  // ENC-1838: the rows about to be committed are held from these bases, and
+  // the rebuild below (guides, viewport time) reads the clock that carries
+  // them, so they are in place first.
+  for (const auto& in : ins)
+    for (const auto& nb : in.newBases) keyBases_.emplace(nb);
 
   // The merged state of each source: held rows (a rewrite takes the winner's
   // tuple-equal record), new keys interleaved by tuple.
@@ -3731,6 +3744,7 @@ void ManifestSceneBinding::clear() {
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
   keyed_.clear();        // ENC-1784
+  keyBases_.clear();     // ENC-1838
   playFollowing_ = true;  // ENC-1795: a new view follows its newest frame
   playFrame_ = 0;
   queue_.clear();        // ENC-1718
