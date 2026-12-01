@@ -792,6 +792,17 @@ if (DC_BUILD_TESTS)
     FONT_PATH="${THIRD_PARTY_ROOT}/test_font.ttf"
   )
   add_test(NAME dc_enc1748_stream_time COMMAND dc_enc1748_stream_time)
+  # ENC-1805 — scale.time@1 over a KEYED stream's event-time key, its clock read
+  # from the key's declared encoding (chart-fill SPEC D-m): compact (base + n *
+  # step) and full (ns) forms, the keyForm preference, refusals by name.
+  add_executable(dc_enc1805_keyed_time
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1805_keyed_time.cpp"
+  )
+  target_link_libraries(dc_enc1805_keyed_time PRIVATE dc)
+  target_compile_definitions(dc_enc1805_keyed_time PRIVATE
+    FONT_PATH="${THIRD_PARTY_ROOT}/test_font.ttf"
+  )
+  add_test(NAME dc_enc1805_keyed_time COMMAND dc_enc1805_keyed_time)
   # ENC-1721 — source.stream@1's `consume` rule (manifest-view-plan SPEC D13):
   # latestPerBucket rewrites a repeated bucket's row in place (no stale mixed
   # bar, through the ENC-1710 incremental path), append keeps every record, and

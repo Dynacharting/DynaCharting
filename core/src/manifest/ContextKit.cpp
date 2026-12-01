@@ -53,9 +53,11 @@ const ScaleRow kScales[] = {
     {"log", "f32, i32 (>0)", "log domain; REQUIRES a strictly-positive field"},
     {"sqrt", "f32, i32", "power (sqrt) domain"},
     {"pow", "f32, i32", "power domain"},
-    {"time", "timestamp; a stream's x",
+    {"time", "timestamp; a stream's x; a keyed event-time key",
      "epoch-ms domain; f64 on CPU, relative f32 offset to GPU. On a source.stream@1 "
-     "x lane: bars, labelled in clock time via the schema's timeBasis (required)"},
+     "x lane: bars, labelled in clock time via the schema's timeBasis (required). On "
+     "a keyed source's event-time key: labelled via the key's declared encoding "
+     "(prefer keyForm compact: a full ns value is f32-narrowed)"},
     {"band", "cat", "category -> band [start,start+bandwidth] with inner/outer pad"},
     {"point", "cat", "category -> a single position (bandwidth 0)"},
     {"ordinal", "cat", "category -> discrete position"},

@@ -185,6 +185,10 @@ class ManifestSceneBinding {
   const StreamSchema* streamSchema(std::uint32_t bufferId) const;
   const StreamSchema* streamSchemaByName(const std::string& name) const;
   std::size_t streamSchemaCount() const { return schemas_.size(); }
+  // ENC-1748, ENC-1805 — the clock of the stream column time scale `scaleId`
+  // maps (t_ms = baseMs + v * periodMs), from its stream's registered schema;
+  // what the axis guide and viewportJson use. False when there is none.
+  bool scaleClock(const std::string& scaleId, double& baseMs, double& periodMs) const;
 
   // Cumulative drop counters (frames, and their payload bytes).
   std::uint64_t droppedUnregisteredFrames() const { return dropUnregFrames_; }

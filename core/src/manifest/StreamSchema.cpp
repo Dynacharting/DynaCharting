@@ -321,6 +321,50 @@ int StreamSchema::keyIndex(const std::string& n) const {
   return -1;
 }
 
+namespace {
+// Exact-as-possible int64 nanoseconds -> double milliseconds: the quotient is
+// exact in a double for any epoch, and the sub-millisecond remainder adds at
+// most one rounding. (b / 1e6 in one step would first round b to 53 bits —
+// ~256 ns at today's epoch — then round again.)
+double nsToMs(std::int64_t ns) {
+  return static_cast<double>(ns / 1000000) + static_cast<double>(ns % 1000000) / 1e6;
+}
+}  // namespace
+
+bool streamColumnClock(const StreamSchema& s, const std::string& key, bool compact,
+                       double& baseMs, double& periodMs, std::string* why) {
+  auto no = [why](std::string m) {
+    if (why) *why = std::move(m);
+    return false;
+  };
+  if (key.empty()) {
+    if (s.keyed()) return no("the stream's records are in the KEYED layout, which has no x lane");
+    if (!s.hasTimeBasis) return no("the stream's schema has no timeBasis");
+    baseMs = static_cast<double>(s.baseMs);
+    periodMs = static_cast<double>(s.periodMs);
+    return true;
+  }
+  const int ki = s.keyIndex(key);
+  if (!s.keyed() || ki < 0) return no("the stream's schema declares no key '" + key + "'");
+  const StreamKey& k = s.keys[static_cast<std::size_t>(ki)];
+  if (!k.eventTime || k.dtype != StreamKey::Dtype::Int64) {
+    return no("key '" + key + "' is not the schema's event-time key, so it declares no clock "
+              "(only the eventTime key is time: int64 nanoseconds of event time)");
+  }
+  if (compact && !k.compactOffered) {
+    return no("key '" + key + "' declares no compact form, so its column cannot hold a step "
+              "count");
+  }
+  if (compact) {
+    baseMs = nsToMs(k.compactBase.i);
+    periodMs = nsToMs(k.compactStep.i);
+  } else {
+    baseMs = 0.0;
+    periodMs = 1e-6;
+  }
+  return true;
+}
+
 bool StreamSchema::operator==(const StreamSchema& o) const {
   return name == o.name && kind == o.kind && fields == o.fields &&
          hasTimeBasis == o.hasTimeBasis && baseMs == o.baseMs && periodMs == o.periodMs &&

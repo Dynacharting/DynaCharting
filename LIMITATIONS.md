@@ -2594,6 +2594,71 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 
 ---
 
+## DC-L-1805 — A keyed time axis reads its clock from the event-time key's declaration, which assumes that key is nanoseconds 🟡
+
+**Claim.** ENC-1805 lets `scale.time@1` map a KEYED source's **event-time key** column (chart-fill
+SPEC D-m, D-h). A keyed schema has no `timeBasis` (treaty forbids one), so the clock comes from the
+key's own declaration, generically, through one pure function, `dc::streamColumnClock`
+(`StreamSchema.hpp`): `t_ms = baseMs + v * periodMs`, where for the column the source holds
+
+- **compact form in effect** (the source's `keyForm` preference, else the form the records carry):
+  `v` is the exact step count n, `baseMs = base / 1e6`, `periodMs = step / 1e6`;
+- **full form in effect:** `v` is the nanoseconds themselves, `baseMs = 0`, `periodMs = 1e-6`;
+- **the `[x][fields]` x lane:** the `timeBasis`, as ENC-1748 did — that path's numbers and refusal
+  message are unchanged (`dc_enc1748_stream_time` passes unmodified apart from its lookup now
+  taking the scale id).
+
+Axis ticks, their placement and `viewportState().time` all go through that one map, so a new key
+shape needs no code here. Everything DC-L-1748 says about units holds for keys too: the scale's
+domain, a literal `domain`, the window and region requests stay in the **column's** units (steps,
+or ns). What it does not do:
+
+1. **The unit is an assumption pinned by treaty, not a declared field.** `StreamKey` has no unit.
+   treaty `dynacharting.proto` (ENC-1758) says the `event_time` key is ORDERED INT64 *"nanoseconds
+   of event time per SPEC D-m, where that unit is marked as proposed for Nick's confirmation"*, and
+   this reads it that way. If the unit changes, `streamColumnClock` changes in one place.
+2. **Only the event-time key has a clock.** `scale.time@1` over any other key (a `seq`, a plain
+   ordered int64) is refused by name (`BadParam`, path `scales['<id>']`, "…is not the schema's
+   event-time key, so it declares no clock"), whichever of schema and manifest arrives second;
+   `scale.linear@1` over it is fine. A schema that later redeclares the key as non-event-time is
+   refused the same way.
+3. **The full form draws at f32 precision.** The column is f32 (DC-L-1784 (1)): at today's epoch
+   an ns value is held to 2^37 ns, so a bar is drawn up to **68.7 s** from its time and
+   `viewportState().time.t0` measured 41.6 s early for a bar at 00:03. The **ticks are exact**
+   clock times (chosen in ms, placed in double). Prefer `keyForm: compact` for a time key.
+4. **One scale maps one column's clock.** Two columns on one time scale must agree on stream and
+   key at load, and on the form **in effect** once the schema is known: no preference and
+   `compact` on a compact-on-wire stream are one form and load; `compact` and `full` are refused
+   by name ("…hold key 'time' in different forms"), whichever of schema and manifest arrives
+   second. The x lane and a key on one scale are refused at load. (The first cut compared the raw
+   preferences and refused the one-form case; the independent review found it.)
+5. **A schema that changes a key's wire form changes a literal domain's meaning.** With no
+   `keyForm` preference, a column holds the form the records carry. Replacing the schema with
+   one carrying the other form **while no rows are held** is accepted (the DC-L-1784 (6)
+   redeclare guard fires only over held rows), and a literal `domain: [0, 60]` then means 60 ns
+   instead of 60 steps; the axis relabels with no warning. State `keyForm` to pin it.
+6. **Size: +10,912 B of `.wasm`** (1,899,333 → 1,910,245). No new Embind method (42), no new
+   translation unit (85 of 197), the `.js` glue byte-identical.
+
+**Re-check.**
+```bash
+ctest --test-dir build -R 'dc_enc1805_keyed_time|dc_enc1748_stream_time' --output-on-failure   # both pass
+./build/core/dc_enc1805_keyed_time | grep "step count 72"   # the 01:15 tick pinned at n = 72, compact
+node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/(ENC-1805)/,/(ENC-1796)/p' | grep -c FAIL   # -> 0
+git -C ../../../treaty show origin/main:proto/dataplane/v1/dynacharting.proto | grep -n 'event_time = 5' -B3   # the unit, still "proposed" (from a worktree; ../treaty from the shared checkout)
+```
+Falsification, run once by hand: the same validate-node block against the module committed at
+`510f38f` fails 10 checks — the manifest is refused (`DTypeMismatch … rejects field 'time'`).
+
+**Working around it.** (3) declare a compact form for the time key and prefer it. (2) use
+`scale.linear@1` for a key with no clock.
+
+**Ticket.** None. (1) follows Nick's confirmation of D-m's proposed unit.
+
+**Verified at** the ENC-1805 branch (base `510f38f`), 2026-12-01 — every re-check above as shown.
+
+---
+
 ## DC-L-1785 — A keyed source is discovered along ONE key, in compact steps; a reply retires every request it overlaps 🟡
 
 **Claim.** ENC-1785 generalises discovered space and region requests from `x` to the key
@@ -2702,6 +2767,10 @@ DC-L-1718 (3)); ENC-1788 for (6); none for (1), (2), (4), (7). (5) follows ENC-1
 > form), it queues region requests over its keys, and `ingestRegion`'s `[x0, x1)` on a keyed
 > stream is refused in favour of `ingestRegionRanges`. See DC-L-1785. Item (3) is kept below as it
 > stood. The re-check's `validate-node` region calls use the ranges form now.
+>
+> **ENC-1805 (2026-12-01):** item (2) is **RETIRED** — `scale.time@1` maps a keyed source's
+> event-time key, its clock read from the key's declared encoding (compact: base + n * step;
+> full: ns). See DC-L-1805. Item (2) is kept below as it stood.
 
 **Claim.** ENC-1784 lands KEYED records (DC-L-1783) in a view: a `source.stream@1` that names
 `keys` binds a KEYED stream, and `ingestFrame` (live) and `ingestRegion` (a region reply) both

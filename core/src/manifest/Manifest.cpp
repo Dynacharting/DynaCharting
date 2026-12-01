@@ -103,28 +103,51 @@ ManifestResult Manifest::load(const std::string& jsonText,
 // ===========================================================================
 std::string ManifestModel::bindColumnToScale(ScaleEntry& e, const Source& src,
                                              const std::string& field, DType d) {
-  const bool streamX = e.acceptsStreamX && !src.stream.empty() && field == "x" &&
-                       d == DType::F32;
+  // ENC-1805: a keyed source's KEY column is the keyed form of the x lane — its
+  // clock is the key's declared encoding (the host binding checks it is the
+  // event-time key once the schema is known).
+  const bool isKey = src.keyed() && std::find(src.streamKeys.begin(), src.streamKeys.end(),
+                                              field) != src.streamKeys.end();
+  const bool streamX = e.acceptsStreamX && !src.stream.empty() &&
+                       (src.keyed() ? isKey : field == "x") && d == DType::F32;
   if (!streamX && !e.acceptsDType(d)) {
     std::string msg = "rejects field '" + field + "' of dtype '" + toString(d) + "'";
     if (e.acceptsStreamX && d == DType::F32) {
       msg += "; " + e.instruction +
-             " maps an epoch-ms `timestamp` column, or the ordinal `x` lane of a "
-             "source.stream@1 source (whose stream schema carries a timeBasis)";
+             " maps an epoch-ms `timestamp` column, the ordinal `x` lane of a "
+             "source.stream@1 source (whose stream schema carries a timeBasis), or a "
+             "keyed source's event-time key";
     }
     return msg;
   }
   if (streamX) {
+    const std::string lane = isKey ? "key '" + field + "'" : std::string("ordinal x lane");
     if (e.timestampBound) {
-      return "binds stream '" + src.stream + "''s ordinal x lane, but the scale already "
+      return "binds stream '" + src.stream + "''s " + lane + ", but the scale already "
              "maps an epoch-ms timestamp column; a scale maps one kind of time value";
     }
     if (!e.ordinalStream.empty() && e.ordinalStream != src.stream) {
-      return "binds stream '" + src.stream + "''s ordinal x lane, but the scale already "
+      return "binds stream '" + src.stream + "''s " + lane + ", but the scale already "
              "maps stream '" + e.ordinalStream + "''s; two streams' bars need not share "
              "one time basis";
     }
+    const std::string key = isKey ? field : std::string();
+    int form = -1;
+    if (isKey) {
+      auto pref = src.keyForm.find(field);
+      if (pref != src.keyForm.end()) form = static_cast<int>(pref->second);
+    }
+    if (!e.ordinalStream.empty() && e.ordinalKey != key) {
+      return "binds stream '" + src.stream + "''s " + lane + ", but the scale already maps " +
+             (e.ordinalKey.empty() ? std::string("its ordinal x lane")
+                                   : "its key '" + e.ordinalKey + "'") +
+             "; one scale maps one column's clock";
+    }
     e.ordinalStream = src.stream;
+    e.ordinalKey = key;
+    if (std::find(e.ordinalKeyForms.begin(), e.ordinalKeyForms.end(), form) ==
+        e.ordinalKeyForms.end())
+      e.ordinalKeyForms.push_back(form);
     if (e.scale && e.scale->type() == ScaleType::Time)
       static_cast<TimeScale*>(e.scale.get())->setOrdinal(true);
   } else if (e.acceptsStreamX && d == DType::Timestamp) {

@@ -180,6 +180,39 @@ bool insideRanges(const KeyedColumns& kc, std::size_t row, const std::vector<Key
   return true;
 }
 
+// ENC-1748, ENC-1805 — the clock of the stream column time scale `e` maps
+// (t_ms = baseMs + v * periodMs), from schema `s` alone: the x lane's timeBasis,
+// or a key's declared encoding in the form the scale's source holds it (its
+// keyForm preference, else the form the records carry).
+// Whether a key column with keyForm preference `pref` (-1: none) holds the
+// compact step count: the preference, else the form the records carry.
+bool compactInEffect(const StreamSchema& s, const std::string& key, int pref) {
+  if (pref >= 0) return pref == static_cast<int>(ManifestModel::Source::KeyForm::Compact);
+  const int ki = s.keyIndex(key);
+  return ki >= 0 && s.keys[static_cast<std::size_t>(ki)].compactOnWire;
+}
+
+bool entryClock(const StreamSchema& s, const ManifestModel::ScaleEntry& e, double& baseMs,
+                double& periodMs, std::string* why = nullptr) {
+  bool compact = false;
+  if (!e.ordinalKey.empty()) {
+    // Every bound column's preference resolves to one form (checkStreamBinding).
+    const int pref = e.ordinalKeyForms.empty() ? -1 : e.ordinalKeyForms.front();
+    compact = compactInEffect(s, e.ordinalKey, pref);
+    for (int p : e.ordinalKeyForms) {
+      if (compactInEffect(s, e.ordinalKey, p) != compact) {
+        if (why) {
+          *why = "the columns it maps hold key '" + e.ordinalKey +
+                 "' in different forms (step count and full value; their keyForm "
+                 "preferences resolve differently under this schema)";
+        }
+        return false;
+      }
+    }
+  }
+  return streamColumnClock(s, e.ordinalKey, compact, baseMs, periodMs, why);
+}
+
 }  // namespace
 
 ManifestSceneBinding::ManifestSceneBinding(CommandProcessor& cp, Scene& scene,
@@ -1813,9 +1846,14 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
     // ENC-1748: scale.time@1 over the stream's ordinal x shows each bar at its
     // wall-clock time, t = baseMs + x * periodMs — which only the time basis
     // gives. No basis: refuse by name, never fall back to bar numbers.
-    if (!s.hasTimeBasis) {
-      for (const auto& sc : m.model().scales) {
-        if (sc.ordinalStream != s.name) continue;
+    // ENC-1805: over a KEYED stream's key column, the clock is the key's
+    // declared encoding — only the event-time key has one. No clock: refuse.
+    for (const auto& sc : m.model().scales) {
+      if (sc.ordinalStream != s.name) continue;
+      double b = 0.0, p = 0.0;
+      std::string why;
+      if (entryClock(s, sc, b, p, &why)) continue;
+      if (sc.ordinalKey.empty() && !s.keyed()) {
         return ManifestResult{ManifestStatus::BadParam,
                               label + ": scale '" + sc.id + "' (" + sc.instruction +
                                   ") maps this stream's x lane to wall-clock time, but "
@@ -1823,6 +1861,14 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                                   "periodMs needs one); use scale.linear@1 for bar numbers",
                               sc.id, "scales['" + sc.id + "']"};
       }
+      return ManifestResult{ManifestStatus::BadParam,
+                            label + ": scale '" + sc.id + "' (" + sc.instruction +
+                                ") maps " +
+                                (sc.ordinalKey.empty() ? std::string("this stream's x lane")
+                                                       : "key '" + sc.ordinalKey + "'") +
+                                " to wall-clock time, but " + why +
+                                "; use scale.linear@1 for the key's own values",
+                            sc.id, "scales['" + sc.id + "']"};
     }
     for (const auto& f : src.streamFields) {
       if (s.keyed() ? std::find(s.fields.begin(), s.fields.end(), f) != s.fields.end()
@@ -2847,6 +2893,15 @@ ManifestResult ManifestSceneBinding::setViewportInput(const std::string& json) {
   return setViewportInput(in);
 }
 
+bool ManifestSceneBinding::scaleClock(const std::string& scaleId, double& baseMs,
+                                      double& periodMs) const {
+  if (!manifest_) return false;
+  const ManifestModel::ScaleEntry* e = manifest_->model().scaleEntry(scaleId);
+  const StreamSchema* s =
+      e && !e->ordinalStream.empty() ? streamSchemaByName(e->ordinalStream) : nullptr;
+  return s && entryClock(*s, *e, baseMs, periodMs);
+}
+
 std::string ManifestSceneBinding::viewportJson() const {
   if (!manifest_) return R"({"loaded":false})";
   const ViewState& v = manifest_->view();
@@ -2863,8 +2918,9 @@ std::string ManifestSceneBinding::viewportJson() const {
   const StreamSchema* sch = xs && !xs->ordinalStream.empty()
                                 ? streamSchemaByName(xs->ordinalStream)
                                 : nullptr;
-  if (sch && sch->hasTimeBasis) {
-    const double b = static_cast<double>(sch->baseMs), p = static_cast<double>(sch->periodMs);
+  // ENC-1805: or a keyed key column, through the key's declared encoding.
+  double b = 0.0, p = 0.0;
+  if (sch && entryClock(*sch, *xs, b, p)) {
     auto ms = [](double t) {  // epoch-ms needs 13+ digits; num()'s %.9g has 9
       char buf[40];
       std::snprintf(buf, sizeof buf, "%.17g", t);
@@ -2987,12 +3043,8 @@ ManifestResult ManifestSceneBinding::refreshGuides() {
     h = y1 - y0;
     return true;
   };
-  auto basis = [this](const std::string& stream, double& baseMs, double& periodMs) {
-    const StreamSchema* s = streamSchemaByName(stream);
-    if (!s || !s->hasTimeBasis) return false;
-    baseMs = static_cast<double>(s->baseMs);
-    periodMs = static_cast<double>(s->periodMs);
-    return true;
+  auto basis = [this](const std::string& scaleId, double& baseMs, double& periodMs) {
+    return scaleClock(scaleId, baseMs, periodMs);
   };
   const GuideContext ctx{*manifest_, manifest_->model().layout, box_, measure, haveFont, basis};
 

@@ -153,6 +153,7 @@ struct AxisSpec {
   // ENC-1748: a time scale over this stream's ordinal x lane (bars): ticks are
   // chosen and labelled in t = baseMs + x * periodMs and placed back in bars.
   std::string ordinalStream;
+  std::string ordinalKey;  // ENC-1805: a keyed key column ("" for the x lane)
   std::string title;
   double sizePx{0.0};   // the tick + label band
   double fontPx{kDefaultFontPx};
@@ -215,12 +216,14 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
   double baseMs = 0.0, periodMs = 1.0;  // ENC-1748: the identity unless over bars
   bool haveBasis = true;
   if (!s.ordinalStream.empty()) {
-    haveBasis = ctx.streamTimeBasis && ctx.streamTimeBasis(s.ordinalStream, baseMs, periodMs) &&
+    haveBasis = ctx.streamTimeBasis && ctx.streamTimeBasis(s.scaleId, baseMs, periodMs) &&
                 periodMs > 0.0;
     if (!haveBasis) {
-      out.warnings.push_back(s.where + ": stream '" + s.ordinalStream +
-                             "' has no registered schema with a timeBasis yet, so no time "
-                             "ticks are drawn");
+      out.warnings.push_back(
+          s.where + ": stream '" + s.ordinalStream + "' has no registered schema with " +
+          (s.ordinalKey.empty() ? std::string("a timeBasis")
+                                : "an event-time key '" + s.ordinalKey + "'") +
+          " yet, so no time ticks are drawn");
     }
   }
   if (haveBasis && ctx.visibleDomain(s.scaleId, s.dir, lo, hi)) {
@@ -500,6 +503,7 @@ void registerAxisUnit(InstructionRegistry& r, GuideDir dir) {
     }
     s.isTime = e->type == ScaleType::Time;
     s.ordinalStream = s.isTime ? e->ordinalStream : std::string();  // ENC-1748
+    s.ordinalKey = s.isTime ? e->ordinalKey : std::string();        // ENC-1805
     // The scale must place marks in this axis's direction.
     bool placesHere = false;
     for (const auto& md : m.marks)
