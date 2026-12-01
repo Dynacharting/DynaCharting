@@ -72,6 +72,9 @@ const manifest: Record<string, unknown> = {
     { type: 'axis.y@1', scale: 'y', title: 'Price' },
   ],
 };
+// `?fontPx=<n>` sets both axes' label size (default 11; ENC-1810 shot 11 and 13).
+const FONT_PX = params.get('fontPx');
+if (FONT_PX) for (const a of manifest.axes as Record<string, unknown>[]) a.fontPx = Number(FONT_PX);
 if (withFont) manifest.font = { type: 'resource', src: FONT_URL };
 
 function barFrame(n: number): Uint8Array {
