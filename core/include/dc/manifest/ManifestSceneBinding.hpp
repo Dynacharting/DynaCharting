@@ -530,6 +530,7 @@ class ManifestSceneBinding {
 
   // ENC-1718 — the discover step (see takeRegionRequests) and its state.
   ManifestResult discoverStep();
+  void noteLiveEdge();
   static void subtractExtent(std::vector<XInterval>& ext, XInterval iv);
   std::vector<RegionRequest> queue_;
   std::unordered_map<std::string, std::vector<XInterval>> inFlight_;  // per source

@@ -877,7 +877,7 @@ console.log("\n[manifest] discover.* + takeRegionRequests / ingestRegion (ENC-17
   // Rediscovery.
   const d = mk([{ type: "discover.onEnter@1", source: "bars" }]);
   assert(d.ingestFrame(barFrame(1, rows(0, 100))).ok, "live bars 0..99 ingest");
-  take(d); // the empty start-up view's request
+  assert(take(d).length === 0, "no request: nothing before data, and the first frame's view is discovered");
   let vw = JSON.parse(d.viewportState());
   assert(vw.following && vw.x0 === 49 && vw.x1 === 99, `following the newest bar: [${vw.x0}, ${vw.x1}]`);
   const vb = vbOf(d);
@@ -915,16 +915,29 @@ console.log("\n[manifest] discover.* + takeRegionRequests / ingestRegion (ENC-17
   const notU8 = d.ingestRegion("bars", 0, 1, [1, 2, 3]);
   assert(!notU8.ok && /Uint8Array/.test(notU8.error), `non-Uint8Array records are refused (${notU8.error})`);
 
-  // Sliding window: follow.live@1 + discover.bound@1, no window code.
-  const s = mk([{ type: "discover.bound@1", source: "bars", extent: 100 }]);
-  for (let i = 0; i < 300; i += 10) assert(s.ingestFrame(barFrame(1, rows(i, i + 10))).ok, `live bars ${i}..${i + 9}`);
+  // Sliding window: follow.live@1 + discover.bound@1 (+ onEnter), no window code.
+  const s = mk([{ type: "discover.onEnter@1", source: "bars" }, { type: "discover.bound@1", source: "bars", extent: 100 }]);
+  let evictions = 0, prevCount = 0, maxCount = 0, frameErrors = 0;
+  for (let i = 0; i < 300; i++) {
+    if (!s.ingestFrame(barFrame(1, rows(i, i + 1))).ok) frameErrors++;
+    const n = manifestView(s)[0]?.g.vertexCount ?? 0;
+    if (n < prevCount) evictions++;
+    prevCount = n;
+    maxCount = Math.max(maxCount, n);
+  }
+  assert(frameErrors === 0, `300 live bars, one per frame, ingest (${frameErrors} refused)`);
   const sv = manifestView(s)[0];
-  const sx = new Float32Array(Uint8Array.from(sv.bytes).buffer).filter((_, i) => i % 6 === 0);
   vw = JSON.parse(s.viewportState());
-  assert(sv.g.vertexCount === 76, `sliding window: 76 bars held of 300 streamed (got ${sv.g.vertexCount})`);
-  assert(vw.following && vw.x1 === 299 && vw.extent[0] === 224 && vw.extent[1] === 299,
+  assert(sv.g.vertexCount >= 100 && sv.g.vertexCount <= 125 && maxCount <= 126,
+    `sliding window: the newest ${sv.g.vertexCount} of 300 bars held (100..125; max ${maxCount})`);
+  assert(vw.following && vw.x1 === 299 && vw.extent[1] === 299 && vw.extent[0] >= 175,
     `...the newest (299) kept, the oldest evicted: held [${vw.extent}], window [${vw.x0}, ${vw.x1}]`);
-  assert(sx.length === 76, "(instrument) one x per candle");
+  assert(evictions >= 7 && evictions <= 9, `...evicting about once per 25 bars, not per bar (${evictions} evictions)`);
+  const noOnEnter = new Module.DcEngineHost();
+  hosts.push(noOnEnter);
+  assert(noOnEnter.registerStreamSchema(JSON.stringify(ohlcBarsSchema)).ok, "schema registers");
+  const nb = noOnEnter.loadManifest(JSON.stringify(discoverView([{ type: "discover.bound@1", source: "bars", extent: 100 }])));
+  assert(!nb.ok && /discover\.onEnter@1/.test(nb.error), `discover.bound@1 without discover.onEnter@1 is refused naming it (${nb.error})`);
 
   // Refused by name.
   const bad = new Module.DcEngineHost();

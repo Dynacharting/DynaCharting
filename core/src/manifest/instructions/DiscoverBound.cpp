@@ -14,18 +14,23 @@ void registerDiscoverBoundV1(InstructionRegistry& r) {
       ParamSpec::of("extent", kParamNumber,
                     "How many bars (x ordinals) stay discovered: the bound is "
                     "`extent` bars centred on the view's X window, widened to "
-                    "cover the window when the window is wider.")
+                    "cover the window when the window is wider, and never "
+                    "reaching past the newest discovered bar.")
           .req()
           .intIn(1, 1e9),
   });
   d.references = {{"source", InstructionCategory::Data}};
   d.doc =
-      "Bound the source's discovered space to about `extent` bars around the "
-      "view. After every change that moves the view or adds rows (a pan, a zoom, "
-      "a follow, an ingest), rows and discovered space outside the bound are "
-      "evicted; the view's own window is never evicted. With follow.live@1 this "
-      "keeps the newest `extent` bars and drops the oldest: a sliding window, "
-      "with no window feature.";
+      "Bound the source's discovered space to `extent` bars around the view: "
+      "centred on it, but never past the newest discovered bar, and never "
+      "smaller than the view. Once rows or discovered space overrun the bound by "
+      "a quarter of `extent`, everything outside it is evicted, so between "
+      "`extent` and 1.25 x `extent` bars stay discovered and an eviction runs "
+      "about once per `extent`/4 new bars. The view's own window is never "
+      "evicted. Requires discover.onEnter@1 on the same source, so evicted space "
+      "is rediscovered when the view returns to it. With follow.live@1 this keeps "
+      "the newest bars and drops the oldest: a sliding window, with no window "
+      "feature.";
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-discover-bound",
 "data":{"sources":[{"id":"bars","type":"stream","stream":"bars",
   "fields":["o","h","l","c"],"consume":"latestPerBucket"}]},
@@ -38,7 +43,8 @@ void registerDiscoverBoundV1(InstructionRegistry& r) {
     "width":{"value":0.4}}}],
 "fit":[{"type":"fit.visibleX@1","scale":"sy"}],
 "follow":{"type":"follow.live@1"},
-"discover":[{"type":"discover.bound@1","source":"bars","extent":500}]})JSON";
+"discover":[{"type":"discover.onEnter@1","source":"bars"},
+  {"type":"discover.bound@1","source":"bars","extent":500}]})JSON";
   d.apply = [](const InstructionNode& n, ManifestModel& m) -> ManifestResult {
     ManifestModel::DiscoverEntry* e = nullptr;
     if (ManifestResult r = discoverSource(n, m, &e); !r.ok()) return r;

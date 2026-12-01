@@ -211,9 +211,9 @@ void testRediscover() {
   check(live(h, bars(0, 100)), "live bars 0..99 ingest");
   check(fmt(h.mb.discoveredExtents("bars")) == "[0,100)",
         "discovered [0,100) [" + fmt(h.mb.discoveredExtents("bars")) + "]");
-  h.mb.takeRegionRequests();  // whatever the empty start-up view asked for
-  for (auto& iv : h.mb.regionsInFlight("bars"))  // all of it inside [0,100) now
-    check(iv.x0 >= 0 && iv.x1 <= 100, "start-up request lies inside what live data discovered");
+  check(h.mb.queuedRegionRequests() == 0 && h.mb.regionsInFlight("bars").empty(),
+        "nothing asked: no request before data (the window was a placeholder domain), and "
+        "the first frame's view is all discovered");
   const auto& v0 = h.mb.manifest()->view();
   check(v0.following && v0.x0 == 49 && v0.x1 == 99,
         "following: window [49,99] [" + h.mb.viewportJson() + "]");
@@ -284,41 +284,88 @@ void testRediscover() {
         "reset: back to [49,99], nothing to request");
 }
 
-void testSlidingWindow(bool withOnEnter) {
-  std::printf("B. follow.live@1 + discover.bound@1 = a sliding window%s\n",
-              withOnEnter ? " (+ discover.onEnter@1)" : "");
-  const std::string disc =
-      withOnEnter ? R"([{"type":"discover.bound@1","source":"bars","extent":100},
-                      {"type":"discover.onEnter@1","source":"bars"}])"
-                  : R"([{"type":"discover.bound@1","source":"bars","extent":100}])";
+void testSlidingWindow() {
+  std::printf("B. follow.live@1 + discover.bound@1 (+ onEnter) = a sliding window\n");
+  const std::string disc = R"([{"type":"discover.onEnter@1","source":"bars"},
+                              {"type":"discover.bound@1","source":"bars","extent":100}])";
   Host h;
   const auto lr = h.setup(manifest(disc));
   check(lr.ok(), "loads [" + lr.message + "]");
-  std::size_t maxRows = 0;
-  std::size_t lateRequests = 0;
-  for (int i = 0; i < 300; i += 10) {
-    if (!live(h, bars(i, i + 10))) check(false, "live frame at " + std::to_string(i));
-    maxRows = std::max(maxRows, h.mb.rowCount("bars"));
+  std::size_t maxRows = 0, evictions = 0, requests = 0, prev = 0;
+  for (int i = 0; i < 300; ++i) {  // one bar per frame, like a live stream
+    if (!live(h, bars(i, i + 1))) check(false, "live frame at " + std::to_string(i));
+    const std::size_t n = h.mb.rowCount("bars");
+    if (n < prev) ++evictions;
+    prev = n;
+    maxRows = std::max(maxRows, n);
     const auto q = h.mb.takeRegionRequests();
-    if (i >= 60) lateRequests += q.size();  // the view is past the stream's start
+    if (i == 0)
+      check(q.size() == 1 && q[0].x0 == -50 && q[0].x1 == 0,
+            "the first bar asks for the backfill in view, [-50,0) [" + fmtq(q) + "]");
+    else
+      requests += q.size();
   }
   const auto xs = heldX(h);
   check(!xs.empty() && xs.back() == 299.0f, "the newest bar (299) is kept");
-  check(!xs.empty() && xs.front() == 224.0f,
-        "old bars are evicted: the oldest held is 224 (bound = 100 bars centred on "
-        "the view [249,299], widened to cover it) [" +
-            std::to_string(xs.empty() ? -1.0f : xs.front()) + "]");
-  check(xs.size() == 76, "76 rows held (" + std::to_string(xs.size()) + ")");
-  check(maxRows <= 101, "rows never exceed the bound (max " + std::to_string(maxRows) + ")");
-  check(fmt(h.mb.discoveredExtents("bars")) == "[224,300)",
-        "discovered [224,300) [" + fmt(h.mb.discoveredExtents("bars")) + "]");
+  check(xs.size() >= 100 && xs.size() <= 125,
+        "the newest 100..125 bars are held, not half the bound (" + std::to_string(xs.size()) + ")");
+  check(!xs.empty() && xs.front() >= 175.0f, "old bars are evicted (oldest held " +
+                                                 std::to_string(xs.empty() ? -1.0f : xs.front()) + ")");
+  check(maxRows <= 126, "rows never exceed 1.25 x the bound (max " + std::to_string(maxRows) + ")");
+  check(evictions >= 7 && evictions <= 9,
+        "hysteresis: ~one eviction per 25 bars, not one per bar (" + std::to_string(evictions) +
+            " evictions over 300 bars)");
+  const auto ext = h.mb.discoveredExtents("bars");
+  check(ext.size() == 1 && ext[0].x1 == 300 && ext[0].x0 == xs.front(),
+        "discovered = exactly the held bars [" + fmt(ext) + "]");
   const auto& v = h.mb.manifest()->view();
   check(v.following && v.x1 == 299, "still following the newest bar");
   const std::string full = sameAsFullBuild(h);
-  check(full.empty(), "store == one full build of the kept rows [" + full + "]");
-  if (withOnEnter)
-    check(lateRequests == 0, "streaming past the start queues no request (" +
-                                 std::to_string(lateRequests) + ")");
+  check(full.empty(), "draws what one full build of the kept rows draws [" + full + "]");
+  check(requests == 0, "after that, following the stream asks for nothing (" +
+                           std::to_string(requests) + ")");
+
+  // Back to live after the newest bars were evicted: the pin is the live edge.
+  for (int k = 0; k < 6; ++k) {
+    check(pan(h, -1.0).ok(), "pan back one window");
+    for (const auto& q : h.mb.takeRegionRequests())
+      region(h, q.x0, q.x1, bars(static_cast<int>(q.x0), static_cast<int>(q.x1)));
+  }
+  check(heldX(h).empty() || heldX(h).back() < 299.0f, "(setup) the newest bars were evicted");
+  dc::ViewportInput reset;
+  check(h.mb.setViewportInput(reset).ok(), "reset");
+  const auto& vr = h.mb.manifest()->view();
+  check(vr.following && vr.x1 == 299, "reset pins to the live edge (299), not the newest held bar [" +
+                                          h.mb.viewportJson() + "]");
+  const auto q = h.mb.takeRegionRequests();
+  check(q.size() == 1 && q[0].x1 == 300, "and rediscovers it [" + fmtq(q) + "]");
+}
+
+void testReplies() {
+  std::printf("F. a reply retires what it answers; the rest is asked again\n");
+  Host h;
+  check(h.setup(manifest(kOnEnter)).ok(), "loads");
+  check(live(h, bars(0, 100)), "live 0..99");
+  check(pan(h, -1.5).ok(), "pan to [-26,24]");
+  auto q = h.mb.takeRegionRequests();
+  check(q.size() == 1 && q[0].x0 == -26 && q[0].x1 == 0, "request [-26,0) [" + fmtq(q) + "]");
+  // A partial reply: [-20,0) of [-26,0).
+  check(region(h, -20, 0, bars(-20, 0)).result.ok(), "partial reply [-20,0)");
+  q = h.mb.takeRegionRequests();
+  check(q.size() == 1 && q[0].x0 == -26 && q[0].x1 == -20,
+        "the unanswered [-26,-20) is asked again at once [" + fmtq(q) + "]");
+  // A refused reply (a record outside its region).
+  const auto bad = region(h, -26, -20, bars(-20, -19));
+  check(!bad.result.ok(), "a reply with x outside its region is refused");
+  check(h.mb.regionsInFlight("bars").empty(), "...and retires the request it answered");
+  check(pan(h, 0.0).ok(), "the next view change");
+  q = h.mb.takeRegionRequests();
+  check(q.size() == 1 && q[0].x0 == -26 && q[0].x1 == -20, "asks again [" + fmtq(q) + "]");
+  // Bound without onEnter is refused: evicted space could never come back.
+  Host b;
+  const auto r = b.setup(manifest(R"([{"type":"discover.bound@1","source":"bars","extent":100}])"));
+  check(!r.ok() && has(r.message, "discover.onEnter@1"),
+        "discover.bound@1 without discover.onEnter@1 is refused naming it [" + r.message + "]");
 }
 
 void testBarRule() {
@@ -406,8 +453,12 @@ void testRefusals() {
     Host h;  // no schema: nothing can answer, so nothing is asked
     check(h.mb.load(manifest(kOnEnter)).ok() && h.mb.queuedRegionRequests() == 0,
           "no request before the stream's schema is registered");
-    check(h.mb.registerStreamSchema(schema()).ok() && h.mb.queuedRegionRequests() == 1,
-          "registering it asks for the undiscovered view [" + h.mb.takeRegionRequestsJson() + "]");
+    check(h.mb.registerStreamSchema(schema()).ok() && h.mb.queuedRegionRequests() == 0,
+          "nor after it, before any data: the window is still a placeholder");
+    check(live(h, bars(1000, 1001)), "the first live bar arrives at 1000");
+    const auto q = h.mb.takeRegionRequests();
+    check(q.size() == 1 && q[0].x0 == 950 && q[0].x1 == 1000,
+          "it asks for the backfill in view, [950,1000) [" + fmtq(q) + "]");
   }
 }
 
@@ -416,8 +467,8 @@ void testRefusals() {
 int main() {
   std::printf("=== ENC-1718: discover.* units ===\n");
   testRediscover();
-  testSlidingWindow(false);
-  testSlidingWindow(true);
+  testSlidingWindow();
+  testReplies();
   testBarRule();
   testClampWithoutOnEnter();
   testRefusals();

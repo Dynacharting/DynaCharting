@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:420165cc615e0351",
+  "fingerprint": "fnv1a64:2331898f63a0a590",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -556,7 +556,7 @@
       "major": 1,
       "category": "discover",
       "modifier": false,
-      "doc": "Bound the source's discovered space to about `extent` bars around the view. After every change that moves the view or adds rows (a pan, a zoom, a follow, an ingest), rows and discovered space outside the bound are evicted; the view's own window is never evicted. With follow.live@1 this keeps the newest `extent` bars and drops the oldest: a sliding window, with no window feature.",
+      "doc": "Bound the source's discovered space to `extent` bars around the view: centred on it, but never past the newest discovered bar, and never smaller than the view. Once rows or discovered space overrun the bound by a quarter of `extent`, everything outside it is evicted, so between `extent` and 1.25 x `extent` bars stay discovered and an eviction runs about once per `extent`/4 new bars. The view's own window is never evicted. Requires discover.onEnter@1 on the same source, so evicted space is rediscovered when the view returns to it. With follow.live@1 this keeps the newest bars and drops the oldest: a sliding window, with no window feature.",
       "params": [
         {
           "name": "source",
@@ -576,7 +576,7 @@
           "integer": true,
           "min": 1,
           "max": 1000000000,
-          "doc": "How many bars (x ordinals) stay discovered: the bound is `extent` bars centred on the view's X window, widened to cover the window when the window is wider."
+          "doc": "How many bars (x ordinals) stay discovered: the bound is `extent` bars centred on the view's X window, widened to cover the window when the window is wider, and never reaching past the newest discovered bar."
         }
       ],
       "references": [
@@ -664,6 +664,10 @@
         },
         "discover": [
           {
+            "type": "discover.onEnter@1",
+            "source": "bars"
+          },
+          {
             "type": "discover.bound@1",
             "source": "bars",
             "extent": 500
@@ -677,7 +681,7 @@
       "major": 1,
       "category": "discover",
       "modifier": false,
-      "doc": "Let the view enter the source's undiscovered space, and rediscover it: whenever the view's X window (after a pan, a zoom, or a follow) covers bar ordinals the source has not discovered, the engine queues one region request {source, stream, x0, x1} per uncovered interval, in whole bars, for the host to take (takeRegionRequests) and answer (ingestRegion). A request in flight is not repeated. Space that is answered with no records is discovered-and-empty. Without this unit a pan only moves over the rows held.",
+      "doc": "Let the view enter the source's undiscovered space, and rediscover it: whenever the view's X window (after a pan, a zoom, or a follow) covers bar ordinals the source has not discovered, the engine queues one region request {source, stream, x0, x1} per uncovered interval, in whole bars, for the host to take (takeRegionRequests) and answer (ingestRegion). A request in flight is not repeated; a reply retires every request it overlaps, so what it did not cover is asked for again. Space answered with no records is discovered-and-empty. Nothing is asked before the source has discovered anything. Under a follow policy the view pins to the newest live bar seen. Without this unit a pan only moves over the rows held.",
       "params": [
         {
           "name": "source",
