@@ -739,6 +739,15 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1784_keyed_merge PRIVATE dc)
   add_test(NAME dc_enc1784_keyed_merge COMMAND dc_enc1784_keyed_merge)
+
+  # ENC-1785 — discovered space and region requests over N keys (chart-fill SPEC
+  # D-s (i), (ii)): a two-key view asks for a time range with the full price
+  # range, and an empty answer is discovered-and-empty, never asked again.
+  add_executable(dc_enc1785_keyed_discover
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1785_keyed_discover.cpp"
+  )
+  target_link_libraries(dc_enc1785_keyed_discover PRIVATE dc)
+  add_test(NAME dc_enc1785_keyed_discover COMMAND dc_enc1785_keyed_discover)
   # ...and the no-FMA guard, tested in a build where fusing CAN happen: the
   # decoder's own TU compiled with -mfma -ffp-contract=fast, plus a control that
   # must fuse. x86-64 GCC/Clang only; SKIP (77) on a CPU with no FMA unit.

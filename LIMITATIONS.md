@@ -2082,6 +2082,14 @@ bar-number stopgap); (5) is a measurement.
 
 ## DC-L-1718 — Rediscovery asks and nothing answers; a sliding window still repacks, once per quarter-bound 🟡
 
+> **ENC-1785 (2026-12-01):** everything below now also holds for a KEYED source, along the key
+> its marks place x by and in its compact steps; a keyed request adds `ranges` and is answered
+> with `ingestRegionRanges` (DC-L-1785). Item (5)'s `timeBasis` requirement is the `[x][fields]`
+> layout's; a keyed source needs that key's compact form instead. Items (1), (3), (4), (6) are
+> unchanged. Re-checked at the ENC-1785 branch (base `cc9f8b2`): `dc_enc1718_discover` 0 failed,
+> `validate-node` ENC-1718 section 0 FAIL, the census PRESENT x3; the size line is now
+> DC-L-1785 (7)'s.
+
 **Claim.** ENC-1718 added the `discover` section (SPEC `specs/2026-11-30-manifest-view-plan`
 D10, §2.3): `discover.onEnter@1 {source}` lets the view enter a stream source's undiscovered space
 and queues a region request `{id, source, stream, x0, x1}` per uncovered interval;
@@ -2586,7 +2594,114 @@ atlas with `setAtlasSize`, which drops every packed glyph and forces every text 
 
 ---
 
+## DC-L-1785 — A keyed source is discovered along ONE key, in compact steps; a reply retires every request it overlaps 🟡
+
+**Claim.** ENC-1785 generalises discovered space and region requests from `x` to the key
+dimensions of a KEYED stream (chart-fill SPEC D-s (i), (ii), D-l). A keyed source with a
+`discover.*` unit is discovered **along the key its marks place x by**, in that key's **compact
+steps** (value = base + n * step — the keyed form of a bar ordinal). A live keyed record at or
+past the live end discovers its step contiguously with the live data before it
+(`[liveEnd, n + 1)`), as an `[x][fields]` bar does; one BEHIND the live end — a late,
+higher-watermark correction — discovers only its own step `[n, n + 1)`, so a frame mixing a
+correction for step 10 with the new step 120 never marks 11..99 discovered (review finding F1).
+On the first live frame each record discovers its own step. A request for undiscovered steps `[x0, x1)` carries `ranges`: ONE treaty
+`dataplane.v1.KeyRange` over that key, **inclusive**, in the key's **own units** —
+`lo = base + x0 * step`, `hi = base + (x1 - 1) * step`, computed by the record decode's own
+arithmetic — and **no other key**, which per treaty asks for all of it: a time × price view asks
+for a time range with the full price range. The reply comes back through
+`ingestRegionRanges(stream, rangesJson, records)` (C++ `ingestRegion(stream, ranges, …)`): its
+records merge per key (ENC-1784), and it discovers the steps whose values lie in its range over
+that key — **with or without records**, so an empty reply is discovered-and-empty and is never
+asked for again (D-s (ii)). `ingestRegion(stream, x0, x1, …)` on a KEYED stream is now **refused**,
+naming the ranges form: one region form per layout (D-z).
+
+The request, as `takeRegionRequests()` returns it (the shape a forwarder — customer-layer
+ENC-1787 — copies into a treaty `RegionRequest`; `x0`/`x1` are the engine's own bookkeeping):
+
+```json
+{"id":3,"source":"d","stream":"tp","x0":20,"x1":71,
+ "ranges":[{"key":"time","lo":{"int64Value":"1764462000000000000"},
+                          "hi":{"int64Value":"1764465000000000000"}}]}
+```
+
+INT64 bounds are decimal strings (exact past 2^53); FLOAT64 bounds are JSON numbers printed
+`%.17g` and parsed back with rapidjson's FULL-PRECISION flag — its default parse is not exact
+(`-2.0999999999999986e+307` came back one ulp off, and a request's own echo then discovered
+nothing; `dc_enc1785_keyed_discover` F, 4/5 without the flag). `ingestRegionRanges` reads exactly that array back, under the rules treaty gives
+for a malformed request. The KEYED **record** bytes are unchanged: still `StreamSchema.hpp`'s
+header (ENC-1783), which embassy ENC-1781 packs.
+
+What it does **not** do, each measured:
+
+1. **One key, the x-placed one.** Discovered space is one-dimensional, along the key a source's
+   marks place x by; every other key is always requested whole. A reply that names a range over
+   **any other key** covers part of the space only, so it discovers nothing (its records still
+   merge) and the overlapped request is asked again. Discovering along price as well is a new
+   `discover.*` unit (D-s (i)), never this one widened. Marks placing x by two different keys, or
+   by a field, are refused at load.
+2. **The discovered key must be ORDERED and held as its compact step count** — the manifest's
+   `keyForm: {"<key>":"compact"}`, or the form the records carry. A categorical key, a key held as
+   its full (f32-narrowed) value, and a key with no compact form are refused by name, whichever of
+   schema and manifest arrives second. Discovered space and requests are clamped to the
+   REQUESTABLE steps: `|n| <= 2^24`, the steps a key column can hold exactly (DC-L-1784 (1)), and
+   only where `base + n * step` is a real point of the key — for INT64 where it does not wrap (an
+   ns hourly grid wraps past step 2,071,919, well inside 2^24; a daily one past ~87k), for FLOAT64
+   where it is finite. Space beyond is never asked for: it could never be answered — asking
+   emitted `lo > hi` or a non-JSON `inf`, and that request stayed in flight for ever (review
+   finding F2, reproduced; now `dc_enc1785_keyed_discover` F).
+3. **A reply retires every in-flight request it overlaps** along the key — accepted or refused,
+   whole or partial — as on the `[x][fields]` layout (DC-L-1718 (1)). So answer ONE request with
+   ONE call: covered records and never-ingested sub-ranges together, over the request's ranges.
+   That is ENC-1759's partial-coverage option A as a single call, and option B (an error that ends
+   the request, answered as an empty reply over its `uncovered` ranges) works too. A forwarder
+   that splits one reply into two calls gets the remainder asked once more between them. A
+   refused reply (a record outside its ranges) also retires, and the call's own discover step
+   asks for that space again at once (review finding F3; the `[x][fields]` form still waits for
+   the next view or data change, DC-L-1718 (1)).
+4. **Records on unreal steps still land.** A live record whose compact count lies past an INT64
+   wrap is held (its column is the exact count) and discovered by live data, but no request ever
+   reaches its step and no range can name it: the wrapped value is not on the key's line
+   (DC-L-1783 is why the decode wraps rather than fails). A FLOAT64 key there decodes to `inf`
+   and the record is refused, as before.
+5. **Built against treaty ENC-1759's unmerged `KeyRange`** (`013e231`, branch
+   `enc-1759-treaty-region-request-reply-and-error-me`): inclusive bounds, full units, absent key =
+   whole range. If ENC-1759 changes any of that before it merges, this changes with it.
+6. **Still no manifest hash and no timeout** on a request (DC-L-1718 (1), (6)): those are
+   customer-layer's (ENC-1788, SPEC D-s (iii), (v)).
+7. **Size: +44,550 B of `.wasm`** (1,854,783 → 1,899,333, -O3): `ingestRegionRanges` and the
+   KeyRange parser. 42 Embind methods; still 85 of 197 `libdc.a` members extracted (no new TU).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1785_keyed_discover --output-on-failure   # A–F: acceptance, records, float exactness, bound, refusals, review findings
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A6 'ENC-1785)' | grep -c FAIL   # -> 0 (the shipped module)
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh ingestRegionRanges parseKeyRanges   # PRESENT x2
+grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 42
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 1899333 at ENC-1785
+```
+Falsification, run once by hand: making `ingestRegion`'s discovered-space update unconditional-off
+(`if (false && a.discovers …)`) turns 6 checks red — the acceptance's discovered-and-empty check,
+A's and B's single-request checks (the space answered empty was asked again: 2 requests), C's
+exactness (0/25), and both F2 "nothing re-asked" checks. Dropping the full-precision parse flag
+turns F's bit-exact round trip red (4/5).
+
+**Working around it.** (1) put the key to discover along on x; (2) declare a compact form and
+prefer it; (3) answer each request with one call.
+
+**Ticket.** ENC-1786 (a manifest-declared starting range: still nothing is asked before data,
+DC-L-1718 (3)); ENC-1788 for (6); none for (1), (2), (4), (7). (5) follows ENC-1759.
+
+**Verified at** the ENC-1785 branch (base `cc9f8b2`), 2026-12-01 — every re-check above as shown.
+
+---
+
 ## DC-L-1784 — The per-key merge: what a keyed source's columns can and cannot hold, and what it leaves to ENC-1785 🟡
+
+> **ENC-1785 (2026-12-01):** item (3) is **RETIRED** — a keyed source now has discovered space
+> along the key its marks place x by, `discover.*` on it is accepted (with that key in compact
+> form), it queues region requests over its keys, and `ingestRegion`'s `[x0, x1)` on a keyed
+> stream is refused in favour of `ingestRegionRanges`. See DC-L-1785. Item (3) is kept below as it
+> stood. The re-check's `validate-node` region calls use the ranges form now.
 
 **Claim.** ENC-1784 lands KEYED records (DC-L-1783) in a view: a `source.stream@1` that names
 `keys` binds a KEYED stream, and `ingestFrame` (live) and `ingestRegion` (a region reply) both

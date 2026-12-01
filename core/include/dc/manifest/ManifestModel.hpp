@@ -345,6 +345,11 @@ struct ManifestModel {
   // -------------------------------------------------------------------------
   struct DiscoverEntry {
     std::string sourceId;
+    // ENC-1785 — the column the source is discovered ALONG: the one its marks
+    // place x by. "x" (the bar ordinal) for a [x][fields] stream; for a KEYED
+    // stream, one of its keys, held as the exact compact step count (the keyed
+    // form of a bar ordinal). Set by the discover section's finalize.
+    std::string key;
     bool rediscover{false};
     std::string rediscoverPath;  // e.g. "discover[0]" ("" when not declared)
     bool bounded{false};

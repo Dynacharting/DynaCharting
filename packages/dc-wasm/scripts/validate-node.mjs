@@ -814,11 +814,57 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
   assert(fr.ok, "A: a later, LOWER watermark for key 1 is consumed without error");
   fr = A.ingestFrame(keyedFrame([[4, 100.5, 0, 40, 50]]));
   assert(fr.ok, "A: an equal-watermark overlap of key 4 is consumed without error");
-  let rg = A.ingestRegion("depth", 0, 1, keyed([[2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 77, 20]]));
+  let rg = A.ingestRegionRanges("depth", "[]", keyed([[2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 77, 20]]));
   assert(rg.ok && rg.ingestedRecords === 3 && rg.replacedRows === 0,
     `A: a region fills keys 2, 3 between live keys; its lower-watermark key 4 replaces nothing (${JSON.stringify(rg)})`);
-  rg = A.ingestRegion("depth", 0, 1, keyed([[1, 100.5, 0, 11, 60]]));
+  rg = A.ingestRegionRanges("depth", "[]", keyed([[1, 100.5, 0, 11, 60]]));
   assert(rg.ok && rg.replacedRows === 1, "A: a region with a HIGHER watermark replaces key 1");
+  const xr = A.ingestRegion("depth", 0, 1, keyed([[1, 100.5, 0, 11, 70]]));
+  assert(!xr.ok && xr.error.includes("ingestRegionRanges"),
+    `ENC-1785: [x0, x1) on a KEYED stream is refused, naming the ranges form (${xr.error})`);
+
+  // ENC-1785 — discovered space over N keys (chart-fill SPEC D-s (i), (ii)), on
+  // the shipped module: the 3-key depth view (time x price x side) discovered
+  // along time asks for a time range ONLY — price and side are asked for whole
+  // — and an empty answer is discovered-and-empty, never asked for again.
+  console.log("\n[manifest] keyed discovered space + region requests (ENC-1785)");
+  assert(typeof A.ingestRegionRanges === "function", "ingestRegionRanges() present on the module");
+  const C = new Module.DcEngineHost();
+  assert(C.registerStreamSchema(JSON.stringify(keyedDepth)).ok, "live keyed depth schema registers");
+  const discView = {
+    ...keyedView, id: "enc1785-discover",
+    scales: [{ id: "sx", type: "linear", domain: [0, 10], range: "width" }, keyedView.scales[1]],
+    follow: { type: "follow.live@1" },
+    discover: [{ type: "discover.onEnter@1", source: "d" }],
+  };
+  const cl = C.loadManifest(JSON.stringify(discView));
+  assert(cl.ok, `a keyed view with discover.onEnter@1 loads${cl.ok ? "" : ` — ${cl.error}`}`);
+  const rows = [];
+  for (let n = 100; n < 120; n++) rows.push([n, 100.5, 0, 5, 1], [n, 100.75, 1, 6, 1]);
+  assert(C.ingestFrame(keyedFrame(rows)).ok, "live steps 100..119 ingest");
+  for (const q of JSON.parse(C.takeRegionRequests()))
+    C.ingestRegionRanges(q.stream, JSON.stringify(q.ranges), new Uint8Array(0));
+  C.setViewportInput(JSON.stringify({ op: "pan", dx: -1 }));
+  const reqs = JSON.parse(C.takeRegionRequests());
+  const B0 = 1764460800000000000n, ST = 60000000000n;
+  assert(reqs.length === 1 && reqs[0].ranges?.length === 1 && reqs[0].ranges[0].key === "time",
+    `a pan into undiscovered time asks for ONE range, over time (${JSON.stringify(reqs)})`);
+  if (reqs.length === 1) {
+    const q = reqs[0];
+    assert(q.ranges[0].lo.int64Value === (B0 + BigInt(q.x0) * ST).toString() &&
+      q.ranges[0].hi.int64Value === (B0 + BigInt(q.x1 - 1) * ST).toString(),
+      `its bounds are the steps' times, inclusive, exact int64 ns strings (${JSON.stringify(q.ranges[0])})`);
+    const er = C.ingestRegionRanges(q.stream, JSON.stringify(q.ranges), new Uint8Array(0));
+    assert(er.ok && er.ingestedRecords === 0, "the empty answer is accepted");
+  }
+  C.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 }));
+  C.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 }));
+  C.setViewportInput(JSON.stringify({ op: "reset" }));
+  C.setViewportInput(JSON.stringify({ op: "pan", dx: -1 }));
+  assert(JSON.parse(C.takeRegionRequests()).length === 0,
+    "discovered-and-empty: panning over it again, away and back, asks for nothing");
+  C.dispose?.();
+  C.delete?.();
   fr = B.ingestFrame(keyedFrame([[1, 100.5, 0, 11, 60], [2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 40, 50]]));
   assert(fr.ok, "B: the winners, in order, in one frame");
   const vA = manifestView(A);
