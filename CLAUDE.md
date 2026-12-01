@@ -135,8 +135,8 @@ KEYED stream.
 
 **A view asks before data only if its manifest says where to start (ENC-1786, LIMITATIONS.md
 DC-L-1786).** `discover.start@1 {source, lo, hi}` declares a starting range, inclusive, in the
-discover axis's own units (bar ordinals; on a KEYED source the discover key's values, an INT64 as a
-decimal string). It is requested once per load, as soon as the stream's schema is known, with no
+discover axis's own units (bar ordinals; on a KEYED source the discover key's values, an INT64 as an
+integer literal or a decimal string; manifests parse at full precision). It is requested once per load, as soon as the stream's schema is known, with no
 data and whatever the X window is; it needs no other discover unit and does not move the view.
 Without it, nothing is asked before data (DC-L-1718 (3)).
 
