@@ -893,6 +893,66 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
     `lo > hi is refused by name (${bad.error})`);
   S.dispose?.();
   S.delete?.();
+
+  // ENC-1795 — play.frames@1 (chart-fill SPEC D-z), on the shipped module: the
+  // time x price x side depth view plays ONE frame (time step) at a time,
+  // follows the newest frame as data arrives, steps forward, scrubs back, and a
+  // region reply that fills EARLIER frames is drawn when they are shown.
+  console.log("\n[manifest] play.frames@1: play and scrub frames along time (ENC-1795)");
+  assert(typeof A.setPlayInput === "function" && typeof A.playState === "function",
+    "setPlayInput() and playState() present on the module");
+  const P = new Module.DcEngineHost();
+  assert(P.registerStreamSchema(JSON.stringify(keyedDepth)).ok, "keyed depth schema registers");
+  const playView = {
+    ...keyedView, id: "enc1795-play",
+    scales: [{ id: "sx", type: "linear", domain: [100, 101], range: "width" }, keyedView.scales[1]],
+    marks: [{ id: "m", type: "point", from: "d",
+      encoding: { x: { scale: "sx", field: "price" }, y: { scale: "sy", field: "size" } } }],
+    follow: { type: "follow.live@1" },
+    play: { type: "play.frames@1", source: "d", key: "time" },
+  };
+  const pl = P.loadManifest(JSON.stringify(playView));
+  assert(pl.ok, `a keyed view with play.frames@1 loads${pl.ok ? "" : ` — ${pl.error}`}`);
+  // Frame n holds n - 99 prices (so its row count names it), size = n.
+  const frameRows = (n, wm) => {
+    const out = [];
+    for (let i = 0; i < n - 99; i++) out.push([n, 100 + 0.01 * i, i % 2, n % 100, wm]);
+    return out;
+  };
+  const ps = () => JSON.parse(P.playState());
+  const drawnRows = () => manifestView(P).reduce((a, v) => a + v.g.vertexCount, 0);
+  for (let n = 100; n < 105; n++) {
+    assert(P.ingestFrame(keyedFrame(frameRows(n, 10))).ok, `live frame ${n}`);
+    assert(ps().frame === n && drawnRows() === n - 99,
+      `following: frame ${n} drawn as it arrives (${n - 99} points; got ${drawnRows()})`);
+  }
+  assert(P.setPlayInput(JSON.stringify({ op: "seek", frame: 100 })).ok && drawnRows() === 1,
+    "seek to frame 100: 1 point");
+  for (let n = 101; n < 105; n++) {
+    assert(P.setPlayInput(JSON.stringify({ op: "step", by: 1 })).ok && ps().frame === n &&
+      drawnRows() === n - 99, `play forward: step to frame ${n} (${n - 99} points)`);
+  }
+  assert(P.setPlayInput(JSON.stringify({ op: "seek", frame: 102 })).ok && drawnRows() === 3,
+    "scrub back to frame 102: 3 points");
+  const before = JSON.stringify(manifestView(P));
+  const regionRecs = [...frameRows(95, 5).map((r) => [95, ...r.slice(1)]), [96, 100.5, 0, 7, 5], [96, 100.6, 1, 8, 5]];
+  const rr = P.ingestRegionRanges("depth", JSON.stringify([{ key: "time",
+    lo: { int64Value: (B0 + 95n * ST).toString() }, hi: { int64Value: (B0 + 99n * ST).toString() } }]),
+    keyed(regionRecs));
+  assert(rr.ok, `a region reply fills earlier frames 95..99 (${rr.error || "ok"})`);
+  assert(JSON.stringify(manifestView(P)) === before, "the shown frame 102 is untouched by it");
+  assert(P.setPlayInput(JSON.stringify({ op: "seek", frame: 96 })).ok && drawnRows() === 2,
+    "scrub to frame 96: the region's 2 points");
+  const st = ps();
+  assert(st.following === false && st.held[0] === 95 && st.held[1] === 104 &&
+    st.value === (B0 + 96n * ST).toString(),
+    `playState: held 95..104, frame 96 = base + 96 * step (${P.playState()})`);
+  assert(P.setPlayInput(JSON.stringify({ op: "live" })).ok && ps().frame === 104 && drawnRows() === 5,
+    "live: back to the newest frame, 104");
+  const bad = P.setPlayInput(JSON.stringify({ op: "seek", frame: 1.5 }));
+  assert(!bad.ok && /integer step count/.test(bad.error), `a fractional frame is refused (${bad.error})`);
+  P.dispose?.();
+  P.delete?.();
   console.log("\n[manifest] keyed per-key merge, continued (ENC-1784)");
   fr = B.ingestFrame(keyedFrame([[1, 100.5, 0, 11, 60], [2, 100.5, 0, 20, 10], [3, 100.5, 0, 30, 10], [4, 100.5, 0, 40, 50]]));
   assert(fr.ok, "B: the winners, in order, in one frame");
