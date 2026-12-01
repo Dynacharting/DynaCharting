@@ -12,6 +12,7 @@
 #include <rapidjson/document.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -170,6 +171,87 @@ void rangeSteps(const StreamKey& k, const StreamKey::Scalar& lo, const StreamKey
   while (m < V1 - 1 && !scalarLess(d, hi, stepValue(k, m + 1))) ++m;
   while (m >= V0 && scalarLess(d, hi, stepValue(k, m))) --m;
   n1 = m + 1;
+}
+
+// ===== ENC-1786 — discover.start@1's starting range, as discover-axis steps ===
+// One bound, as the manifest wrote it, in the units of `key` (nullptr: the
+// [x][fields] layout's bar ordinal, a number). An INT64 key takes an integral
+// number exact in a double (|v| <= 2^53) or a decimal string (exact always); a
+// FLOAT64 key and a bar ordinal take a number. Never converted by guessing.
+bool startBound(const StreamKey* key, bool isText, double v, const std::string& text,
+                StreamKey::Scalar& out, std::string* why) {
+  const bool int64 = key && key->dtype == StreamKey::Dtype::Int64;
+  if (isText) {
+    if (!int64) {
+      *why = "'" + text + "' is a string, but " +
+             (key ? "key '" + key->name + "' is FLOAT64: write a JSON number"
+                  : std::string("a bar ordinal is a JSON number"));
+      return false;
+    }
+    std::int64_t v = 0;
+    const char* b = text.data();
+    const char* e = b + text.size();
+    const auto res = std::from_chars(b, e, v);
+    if (text.empty() || res.ec != std::errc() || res.ptr != e) {
+      *why = "'" + text + "' is not a decimal int64 for key '" + key->name + "'";
+      return false;
+    }
+    out.i = v;
+    return true;
+  }
+  if (!int64) {
+    out.f = v;
+    return true;
+  }
+  constexpr double kExact = 9007199254740992.0;  // 2^53
+  if (v != std::floor(v) || std::fabs(v) > kExact) {
+    *why = v != std::floor(v)
+               ? num(v) + " is not an integer, and key '" + key->name + "' is INT64"
+               : num(v) + " is past 2^53, where a JSON number is not exact: write key '" +
+                     key->name + "''s value as a decimal string";
+    return false;
+  }
+  out.i = static_cast<std::int64_t>(v);
+  return true;
+}
+
+// discover.start@1's [lo, hi] (inclusive, in the axis's own units) as the
+// half-open steps [s0, s1) of the discover axis whose values lie in it — on a
+// KEYED source only the REQUESTABLE ones (rangeSteps). False, saying why, when
+// a bound cannot be read, lo > hi, or no step lies in the range: a starting
+// range that could ask for nothing is a manifest error, never a silent no-op.
+bool startSteps(const ManifestModel::DiscoverEntry& d, const StreamKey* key, double& s0,
+                double& s1, std::string* why) {
+  StreamKey::Scalar lo, hi;
+  if (!startBound(key, d.startLoIsText, d.startLoNum, d.startLoText, lo, why)) {
+    *why = "lo: " + *why;
+    return false;
+  }
+  if (!startBound(key, d.startHiIsText, d.startHiNum, d.startHiText, hi, why)) {
+    *why = "hi: " + *why;
+    return false;
+  }
+  const StreamKey::Dtype dt = key ? key->dtype : StreamKey::Dtype::Float64;
+  if (scalarLess(dt, hi, lo)) {
+    *why = "lo is greater than hi";
+    return false;
+  }
+  if (!key) {
+    s0 = std::ceil(lo.f);
+    s1 = std::floor(hi.f) + 1.0;
+  } else {
+    std::int64_t n0 = 0, n1 = 0;
+    rangeSteps(*key, lo, hi, n0, n1);
+    s0 = static_cast<double>(n0);
+    s1 = static_cast<double>(n1);
+  }
+  if (!(s1 > s0)) {
+    *why = key ? "no requestable step of key '" + key->name +
+                     "' lies in [lo, hi] (a step is base + n * step, |n| <= 2^24)"
+               : std::string("no bar ordinal (an integer) lies in [lo, hi]");
+    return false;
+  }
+  return true;
 }
 
 // Does decoded record `row` lie inside every range?
@@ -1837,7 +1919,7 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
     const int dki = dk && s.keyed() ? s.keyIndex(dk->key) : -1;  // -1: refused above
     if (dk && s.keyed() && dki >= 0) {
       const auto* d = dk;
-      const std::string unit = d->rediscover ? d->rediscoverPath : d->boundPath;
+      const std::string unit = d->unitPath();
       const StreamKey& k = s.keys[static_cast<std::size_t>(dki)];
       if (k.kind != StreamKey::Kind::Ordered) {
         return ManifestResult{ManifestStatus::BadParam,
@@ -1864,11 +1946,26 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
       }
     } else if (const auto* d = dk; d && !s.keyed() && !s.hasTimeBasis) {
       return ManifestResult{ManifestStatus::BadParam,
-                            label + ": " + (d->rediscover ? d->rediscoverPath : d->boundPath) +
+                            label + ": " + d->unitPath() +
                                 " discovers this source in bars, but the stream's schema "
                                 "has no timeBasis (an unbucketed stream has no bars to "
                                 "discover)",
                             src.id, "discover"};
+    }
+    // ENC-1786: discover.start@1's [lo, hi] is in the discover axis's own
+    // units, which only the schema types — so it is read here, where the two
+    // meet, and refused by name if it could ask for nothing.
+    if (dk && dk->started && (!s.keyed() || dki >= 0)) {
+      const StreamKey* k = s.keyed() ? &s.keys[static_cast<std::size_t>(dki)] : nullptr;
+      double s0 = 0.0, s1 = 0.0;
+      std::string why;
+      if (!startSteps(*dk, k, s0, s1, &why)) {
+        return ManifestResult{ManifestStatus::BadParam,
+                              label + ": " + dk->startPath + " declares a starting range " +
+                                  (k ? "over key '" + k->name + "'" : std::string("in bars")) +
+                                  " that cannot be asked for: " + why,
+                              src.id, dk->startPath};
+      }
     }
     // ENC-1748: scale.time@1 over the stream's ordinal x shows each bar at its
     // wall-clock time, t = baseMs + x * periodMs — which only the time basis
