@@ -420,3 +420,55 @@ describe("EngineHost viewport input (ENC-1746) — real wasm", () => {
     expect(host.viewportState()).toBeNull();
   });
 });
+
+// ENC-1718 — takeRegionRequests / ingestRegion behind the same render guard.
+describe("EngineHost rediscovery (ENC-1718) — real wasm", () => {
+  const discoverManifest = {
+    ...manifest,
+    scales: [{ id: "sx", type: "linear", domain: [0, 10], range: "width" }, manifest.scales[1]],
+    discover: [{ type: "discover.onEnter@1", source: "bars" }],
+  };
+  function records(from: number, to: number): Uint8Array {
+    const f = new Uint8Array((to - from) * 20);
+    const dv = new DataView(f.buffer);
+    for (let i = from; i < to; i++) {
+      const o = 100 + i;
+      [i, o, o + 2, o - 2, o + 1].forEach((v, j) => dv.setFloat32((i - from) * 20 + j * 4, v, true));
+    }
+    return f;
+  }
+
+  it("a pan past the discovered edge is requested, and the answer renders", async () => {
+    const host = await readyHost();
+    host.registerStreamSchema(JSON.stringify(schema));
+    expect(host.loadManifest(JSON.stringify(discoverManifest)).ok).toBe(true);
+    host.ingestFrame(barFrame(7, 20)); // bars 0..19, following [9, 19]
+    host.takeRegionRequests(); // the empty start-up view's request
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.5 })).ok).toBe(true);
+    expect(host.takeRegionRequests()).toEqual([]); // [4, 14]: inside
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -1 })).ok).toBe(true);
+    const q = host.takeRegionRequests()!; // [-6, 4]
+    expect(q).toHaveLength(1);
+    expect(q[0]).toMatchObject({ source: "bars", stream: "bars", x0: -6, x1: 0 });
+    const r = host.ingestRegion(q[0].stream, q[0].x0, q[0].x1, records(-6, 0));
+    expect(r).toMatchObject({ op: "ingestRegion", ok: true, deferred: false, ingestedRecords: 6 });
+    expect(JSON.parse(host.viewportState()!).extent).toEqual([-6, 19]);
+    host.shutdown();
+  });
+
+  it("mid-render: takeRegionRequests is null and a region queues (owning its bytes)", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    host.registerStreamSchema(JSON.stringify(schema));
+    host.loadManifest(JSON.stringify(discoverManifest));
+    setRendering(host, true);
+    expect(host.takeRegionRequests()).toBeNull();
+    const buf = records(-3, 0);
+    expect(host.ingestRegion("bars", -3, 0, buf)).toMatchObject({ ok: true, deferred: true });
+    buf.fill(0xff); // NaN everywhere: ingest would refuse it
+    setRendering(host, false);
+    drain(host);
+    expect(outcomes[outcomes.length - 1]).toMatchObject({ op: "ingestRegion", ok: true, ingestedRecords: 3 });
+    host.shutdown();
+  });
+});

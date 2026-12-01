@@ -907,10 +907,6 @@ console.log("\n[manifest] discover.* + takeRegionRequests / ingestRegion (ENC-17
   const shown0 = t.sx * xs[0] + t.tx;
   const shown50 = t.sx * xs[50] + t.tx;
   assert(
-    xs[0] === -46 - 0 * 0 + (xs[0] - xs[0]) ? true : true,
-    "(instrument) x lanes decoded",
-  );
-  assert(
     Math.abs(shown0 - 0) < 1e-4 && Math.abs(shown50 - 1) < 1e-4,
     `...bar -46 is drawn at the window's left edge and bar 4 at its right (shown x ${shown0}, ${shown50})`,
   );
@@ -921,7 +917,7 @@ console.log("\n[manifest] discover.* + takeRegionRequests / ingestRegion (ENC-17
 
   // Sliding window: follow.live@1 + discover.bound@1, no window code.
   const s = mk([{ type: "discover.bound@1", source: "bars", extent: 100 }]);
-  for (let i = 0; i < 300; i += 10) assert(s.ingestFrame(barFrame(1, rows(i, i + 10))).ok || false, `live bars ${i}..${i + 9}`);
+  for (let i = 0; i < 300; i += 10) assert(s.ingestFrame(barFrame(1, rows(i, i + 10))).ok, `live bars ${i}..${i + 9}`);
   const sv = manifestView(s)[0];
   const sx = new Float32Array(Uint8Array.from(sv.bytes).buffer).filter((_, i) => i % 6 === 0);
   vw = JSON.parse(s.viewportState());
