@@ -1,7 +1,7 @@
 {
   "format": "dc-manifest-catalogue/1",
   "language": "dc-manifest/1",
-  "fingerprint": "fnv1a64:eaa9272cd8117161",
+  "fingerprint": "fnv1a64:3044cf74166fe7bd",
   "generated": "GENERATED from the dc instruction registry by scripts/gen-manifest-catalogue.sh. Do not edit by hand.",
   "scope": "The params schemas are exactly what the engine's generic param check enforces. Not expressed here: rules a unit checks in its own apply step (e.g. scale domain/range consistency, column dtypes against a mark's pipeline), and the front-end's walk rules (id/version are strings, version equals `language`, ids unique within a list section, `@major` syntax, a dotted type must carry its section's prefix). A manifest that passes this schema can still fail Manifest::load / ManifestValidator; their verdict is authoritative.",
   "sections": [
@@ -3452,7 +3452,7 @@
             ],
             "doc": "`full` or `compact`."
           },
-          "doc": "Optional. Per listed key, the form its column holds, among those the stream schema declares: `compact` is the exact step count n (value = base + n * step, like a bar number), `full` the value narrowed to f32. Absent: the form the records carry."
+          "doc": "Optional. Per listed key, the form its column holds, among those the stream schema declares: `compact` is the exact step count n (value = base + n * step, like a bar number), `full` the value (the event-time key's as exact grid steps from the first value the stream delivers; any other key's narrowed to f32). Absent: the form the records carry."
         }
       ],
       "references": [],

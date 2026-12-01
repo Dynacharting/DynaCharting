@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:eaa9272cd8117161`
+- Fingerprint: `fnv1a64:3044cf74166fe7bd`
 - 36 instructions in 12 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -1906,7 +1906,7 @@ A data source bound to a logical stream by name. The host binds the name to a bi
 | `consume` | string | yes | one of `latestPerBucket`, `append` | Required, no default. How repeated records for one bucket (equal x) are consumed: `latestPerBucket` rewrites the held row IN PLACE, last write wins (one bar per bucket; also absorbs a replay that overlaps received buckets); `append` keeps every record as a new row. |
 | `keys` | array |  |  | Only for a stream in the KEYED record layout, and then required (non-empty). The stream keys this source uses as columns, by name (e.g. `["time","price"]`); each becomes an f32 column of that name, before the fields, and there is no `x` column. Rows are one per key tuple; a record replaces a held row only when its watermark is higher (arrival order never decides; an equal watermark keeps the held value). Requires `consume` `latestPerBucket`. |
 | `keys[]` | string | yes | non-empty | A stream key name. |
-| `keyForm` | object |  |  | Optional. Per listed key, the form its column holds, among those the stream schema declares: `compact` is the exact step count n (value = base + n * step, like a bar number), `full` the value narrowed to f32. Absent: the form the records carry. |
+| `keyForm` | object |  |  | Optional. Per listed key, the form its column holds, among those the stream schema declares: `compact` is the exact step count n (value = base + n * step, like a bar number), `full` the value (the event-time key's as exact grid steps from the first value the stream delivers; any other key's narrowed to f32). Absent: the form the records carry. |
 | `keyForm.*` | string |  | one of `full`, `compact` | `full` or `compact`. |
 
 Example:
