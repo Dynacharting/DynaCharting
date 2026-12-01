@@ -319,6 +319,14 @@ class ManifestSceneBinding {
   // arrives.
   void setGlyphAtlas(GlyphAtlas* atlas) { atlas_ = atlas; }
 
+  // ENC-1796 — the font the loaded manifest declares (`font.resource@1`'s
+  // `src`), for the HOST to resolve and load into the atlas above. "" when no
+  // manifest is loaded or it declares none. The binding never fetches it.
+  std::string fontRequest() const {
+    return manifest_ && manifest_->model().font.declared ? manifest_->model().font.src
+                                                         : std::string();
+  }
+
   // ENC-1696 — what the last guide redraw reported (a label that did not fit its
   // gutter, no font loaded). Empty when all is well.
   const std::vector<std::string>& guideWarnings() const { return guideWarnings_; }
