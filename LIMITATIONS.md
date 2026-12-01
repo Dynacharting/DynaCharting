@@ -2591,9 +2591,9 @@ front. What that buys, measured:
 |---|---:|---:|
 | `dc_engine_host.wasm` | 6,932,613 B (gzip -9: 2,126,375) | **1,754,495 B** (gzip -9: 564,596) |
 | `dc_engine_host.js` | 276,591 B (gzip -9: 61,201) | **119,381 B** (gzip -9: 27,821) |
-| e2e `loadManifest(real-candle)` (shipped export, cold, median) | TIMING_E2E_BEFORE | **TIMING_E2E_AFTER** |
-| in-engine load, real-candle | TIMING_LOAD_BEFORE | TIMING_LOAD_AFTER |
-| `ingestColumns` 1 row onto 1,000, real-candle | TIMING_ING_BEFORE | TIMING_ING_AFTER |
+| e2e `loadManifest`, the shipped export from JS, cold median: real-candle / real-heavy | 789 / 1,148 µs | **80.5 / 111 µs** |
+| in-engine load (parse+validate+compile+scene): real-candle / real-heavy | 616 / 1,047 µs | 42 / 66 µs |
+| `ingestColumns` 1 row onto 1,000: real-candle / real-heavy | 23.6 / 57.2 ms | **1.06 / 2.45 ms** |
 | `new DcEngineHost()` (Node, one call, pre-ENC-1796 tree) | ~92 ms | ~0.5 ms |
 | Chrome 158, one page load: instantiate / `new DcEngineHost()` / first `loadManifest` / 40-row ingest | 47.7 / 111.6 / 126.2 / 37.6 ms | 18.0 / 1.1 / 18.8 / 4.2 ms |
 
@@ -2601,10 +2601,16 @@ The before column is main's committed artifact, which a -O0 rebuild of `bc1d70c`
 for byte. Timings come from ENC-1724's harness
 (`specs/2026-11-30-manifest-view-plan/enc-1724/` in the workspace), run as `run-1756.sh`: it
 differs from `run.sh` only in taking the optimisation flag for the "as shipped" configure (so its
-own byte-identity `cmp` still holds), patching the two realistic manifests for SPEC D5's
-mandatory fit (one `fit.lifetime@1` replacing `yp`'s `domainFrom`), and timing only those two.
-Node 24.19, pinned to one core of a Ryzen 7 5800XT, on a **shared box at load average ~10–13**:
-read the ratios, not the third digit.
+own byte-identity `cmp` still holds, and it passed both runs), compiling the bench TU at that
+flag too (RapidJSON is header code instantiated in the TU, so an -O0 harness over an -O3 library
+measured parse 67 µs and ingest 9.0 ms, a mix nobody ships), patching the two realistic manifests
+for SPEC D5's mandatory fit (one `fit.lifetime@1` replacing `yp`'s `domainFrom`), and timing only
+those two. Node 24.19, pinned to one core of a Ryzen 7 5800XT, on a **shared box**: load average
+3–10 during the before run, ~4 during the after run, so read the ratios, not the third digit.
+Two cross-checks agree: the after run's separate all-`-O3` column gives the same ingest
+(1,064 vs 1,059 µs), and the after e2e repeated at 78.6 µs. ENC-1724 measured 24 µs in-engine at
+-O3 on `9ab52f3`; it is ~42 µs now because ENC-1697 to ENC-1796 added work to the load. Of the
+80.5 µs e2e, about 39 µs is JS/Embind marshalling around the engine call.
 
 **-O3 was chosen, not assumed.** The same source built at -O2, -O3 and -Os, then five
 interleaved rounds of ENC-1724's bench (pre-ENC-1796 tree): -O2 and -O3 ran at the same speed
