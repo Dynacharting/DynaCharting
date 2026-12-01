@@ -1440,9 +1440,11 @@ console.log("\n[manifest] scale.time@1 over a stream's ordinal x (ENC-1748)");
 //      encoding is its clock (int64 ns of event time). COMPACT: the column is
 //      the step count n, t = base + n * step — every x tick segment sits at
 //      n = (T - base) / step with T on the clock grid and not on a round n
-//      (base 00:03), the 01:15 tick pinned at n = 72. FULL: the column is the
-//      ns value itself — every tick at v = T * 1e6 ns, on the clock grid. A key
-//      that is not the event-time key is refused by name.
+//      (base 00:03), the 01:15 tick pinned at n = 72. FULL: the column holds
+//      whole grid steps from the first value seen (ENC-1838) — ticks on the
+//      clock grid, the window exact; and krn's shape (FULL, no compact form)
+//      puts 120 one-minute bars on 120 distinct candle positions. A key that
+//      is not the event-time key is refused by name.
 // ---------------------------------------------------------------------------
 console.log("\n[manifest] scale.time@1 over a keyed event-time key (ENC-1805)");
 {
@@ -1562,8 +1564,8 @@ console.log("\n[manifest] scale.time@1 over a keyed event-time key (ENC-1805)");
     assert(fr.ok && fr.ingestedRecords === 114, `full: 114 keyed bars ingest (${JSON.stringify(fr)})`);
     assert(h.guideWarnings() === "[]", `full: no guide warnings (${h.guideWarnings()})`);
     const { vs, ms: tMs } = tickValues(h);
-    assert(vs.time && Math.abs(vs.time.t0 - baseMs) <= 68720,
-      `full: viewportState's time window starts at the first bar to f32 precision (t0 ${vs.time?.t0}, first bar ${baseMs}; DC-L-1784 (1))`);
+    assert(vs.time && vs.time.t0 === baseMs,
+      `full: viewportState's time window starts exactly at the first bar (t0 ${vs.time?.t0}, first bar ${baseMs}; ENC-1838 — was up to 68.7 s off, DC-L-1784 (1))`);
     const step = tMs.length >= 2 ? Math.round((tMs[1] - tMs[0]) / 60000) * 60000 : 0;
     // The tick positions come back through f32 clip coordinates over a ~19 h
     // window: well under a second of read-back precision, far below the step.
@@ -1571,6 +1573,41 @@ console.log("\n[manifest] scale.time@1 over a keyed event-time key (ENC-1805)");
     assert(tMs.length >= 3 && step >= 3600000 && off < 1000,
       `full: ${tMs.length} x ticks on the ${step / 60000}-minute CLOCK grid (worst ${off.toFixed(0)} ms off): ${tMs.map(hhmm).join(" ")}`);
     assert(tMs.every((t) => t >= baseMs - 70000 && t <= baseMs + 114 * 600000), "full: every tick is inside the bars' clock span 00:03..19:03");
+  }
+
+  // ENC-1838 — krn's shape (ENC-1836): the key FULL int64 ns, grid 60 s, NO
+  // compact form offered. 120 one-minute bars at 2026 epoch ns must land on 120
+  // distinct, evenly spaced candle positions (the f32-narrowed ns column put
+  // them on 53), and the clock must give each bar its exact minute.
+  {
+    const t0Ms = 1796047380000; // 2026-11-30 14:03 UTC
+    const t0Ns = BigInt(t0Ms) * 1000000n, minNs = 60000000000n;
+    const schema = JSON.parse(keyedBars({ wire: "full", stepNs: minNs, live: false }));
+    delete schema.keys[0].encoding.compact;
+    const h = mk(JSON.stringify(schema),
+      kView({ id: "xt", type: "time", domainFrom: { data: "bars", field: "time" }, range: [-1, 1] }, false));
+    await h.render(AW, AH);
+    const f = kFrame("full", 0, 120, minNs);
+    const dv = new DataView(f.buffer);
+    for (let i = 0; i < 120; ++i) dv.setBigInt64(13 + i * 32, t0Ns + BigInt(i) * minNs, true);
+    const fr = h.ingestFrame(f);
+    assert(fr.ok && fr.ingestedRecords === 120, `ENC-1838: 120 one-minute bars at 2026 epoch ns ingest (${JSON.stringify(fr)})`);
+    const doc = JSON.parse(h.getSceneDocument(false));
+    const candle = Object.values(doc.drawItems ?? {}).find((d) => d.pipeline === "instancedCandle@1");
+    const inst = candle && new Float32Array(Uint8Array.from(h.getRenderBufferBytes(doc.geometries[String(candle.geometryId)].vertexBufferId)).buffer);
+    const xs = [];
+    let hw = 0;
+    for (let i = 0; inst && i + 5 < inst.length; i += 6) { xs.push(inst[i]); hw = inst[i + 5]; }
+    const sorted = [...xs].sort((a, b) => a - b);
+    const gaps = sorted.slice(1).map((x, i) => x - sorted[i]);
+    const lo = Math.min(...gaps), hi = Math.max(...gaps);
+    assert(xs.length === 120 && new Set(xs).size === 120,
+      `ENC-1838: 120 distinct candle positions (${new Set(xs).size} of ${xs.length}; 53 before)`);
+    assert(hi - lo <= 1e-5 * hi && lo > 2 * hw,
+      `ENC-1838: evenly spaced and not overlapping (gap ${lo}..${hi}, candle width ${2 * hw})`);
+    const vs = JSON.parse(h.viewportState());
+    assert(vs.time && vs.time.t0 === t0Ms && vs.time.t1 === t0Ms + 119 * 60000,
+      `ENC-1838: the time window is exactly the first..last bar (${JSON.stringify(vs.time)})`);
   }
 
   // No clock: a key that is not the event-time key is refused by name.
