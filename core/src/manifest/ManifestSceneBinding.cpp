@@ -1331,6 +1331,20 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                                 "discover)",
                             src.id, "discover"};
     }
+    // ENC-1748: scale.time@1 over the stream's ordinal x shows each bar at its
+    // wall-clock time, t = baseMs + x * periodMs — which only the time basis
+    // gives. No basis: refuse by name, never fall back to bar numbers.
+    if (!s.hasTimeBasis) {
+      for (const auto& sc : m.model().scales) {
+        if (sc.ordinalStream != s.name) continue;
+        return ManifestResult{ManifestStatus::BadParam,
+                              label + ": scale '" + sc.id + "' (" + sc.instruction +
+                                  ") maps this stream's x lane to wall-clock time, but "
+                                  "the stream's schema has no timeBasis (t = baseMs + x * "
+                                  "periodMs needs one); use scale.linear@1 for bar numbers",
+                              sc.id, "scales['" + sc.id + "']"};
+      }
+    }
     for (const auto& f : src.streamFields) {
       if (s.laneOf(f) >= 0) continue;
       std::string carried;
@@ -2159,7 +2173,14 @@ ManifestResult ManifestSceneBinding::refreshGuides() {
     h = y1 - y0;
     return true;
   };
-  const GuideContext ctx{*manifest_, manifest_->model().layout, box_, measure, haveFont};
+  auto basis = [this](const std::string& stream, double& baseMs, double& periodMs) {
+    const StreamSchema* s = streamSchemaByName(stream);
+    if (!s || !s->hasTimeBasis) return false;
+    baseMs = static_cast<double>(s->baseMs);
+    periodMs = static_cast<double>(s->periodMs);
+    return true;
+  };
+  const GuideContext ctx{*manifest_, manifest_->model().layout, box_, measure, haveFont, basis};
 
   const auto& guides = manifest_->model().guides;
   for (std::size_t i = 0; i < guides.size(); ++i) {
