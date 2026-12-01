@@ -2779,7 +2779,7 @@ its fix):
    error, never a silent no-op. A bar range reaching past 2^24 is asked only up to it (F).
 6. **Two sources on one stream each ask.** Discovered space is per source, so two sources reading
    one stream with a starting range each queue two identical requests; one reply retires both.
-7. **Size: +SIZE_DELTA B of `.wasm`** (1,916,353 → SIZE_NEW, -O3): `DiscoverStart.cpp`, now 86 of 198
+7. **Size: +31,364 B of `.wasm`** (1,916,353 → 1,947,717, -O3): `DiscoverStart.cpp`, now 86 of 198
    `libdc.a` members extracted. Still 42 Embind methods: no new export (the unit is data).
 
 **Re-check.**
@@ -2787,7 +2787,7 @@ its fix):
 ctest --test-dir build -R dc_enc1786_discover_start --output-on-failure    # A–F
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A5 'ENC-1786)' | grep -c FAIL   # -> 0 (5 checks)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh registerDiscoverStartV1 startSteps   # PRESENT x2
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 1933715 at ENC-1786
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 1947717 at ENC-1786
 ```
 Falsification, run once by hand: skipping the start step in `discoverStep` (`if (true || …)`) turns
 11 checks red, the acceptance among them; dropping the bound's "holds something" guard turns D red; the default (not full-precision)
