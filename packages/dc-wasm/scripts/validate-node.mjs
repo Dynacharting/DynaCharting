@@ -1418,13 +1418,15 @@ console.log("\n[manifest] scale.time@1 over a keyed event-time key (ENC-1805)");
     const plot = doc.panes?.[String(MANIFEST_BASE + 1)]?.region;
     const lineItem = Object.entries(doc.drawItems ?? {}).find(([id, d]) => Number(id) >= GUIDE_BASE && d.pipeline === "lineAA@1")?.[1];
     const seg = lineItem && new Float32Array(Uint8Array.from(h.getRenderBufferBytes(doc.geometries[String(lineItem.geometryId)].vertexBufferId)).buffer);
-    const out = [];
+    const out = [], ms = [];
     for (let i = 0; seg && i + 3 < seg.length; i += 4) {
       if (seg[i] !== seg[i + 2]) continue;
       const u = (seg[i] - plot.clipXMin) / (plot.clipXMax - plot.clipXMin);
       out.push(vs.x0 + u * (vs.x1 - vs.x0));
+      // Through the clock window (17 digits); x0/x1 print 9, ~5 s at ns scale.
+      if (vs.time) ms.push(vs.time.t0 + u * (vs.time.t1 - vs.time.t0));
     }
-    return { vs, out };
+    return { vs, out, ms };
   };
   const hosts = [];
   const mk = (schemaJson, view) => {
