@@ -2024,7 +2024,77 @@ re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
 
 ---
 
+## DC-L-1718 — Rediscovery asks and nothing answers: a request in flight is never retried, and a bounded sliding window repacks once per bar 🟡
+
+**Claim.** ENC-1718 added the `discover` section (SPEC `specs/2026-11-30-manifest-view-plan`
+D10, §2.3): `discover.onEnter@1 {source}` lets the view enter a stream source's undiscovered space
+and queues a region request `{id, source, stream, x0, x1}` per uncovered interval;
+`discover.bound@1 {source, extent}` evicts everything outside `extent` bars centred on the view
+(widened to cover the view). The host polls `takeRegionRequests()` and answers with
+`ingestRegion(stream, x0, x1, records)` — two new Embind methods. `follow.live@1` +
+`discover.bound@1` is a sliding window; there is no window unit and no window code path. What it
+does not do:
+
+1. **Nothing answers a request yet, and an unanswered one is never asked again.** No transport
+   calls the exports (data-backed rediscovery waits on the krn data layer's chart fill, SPEC
+   §2.3 / §5 Q10–Q11). A request stays IN FLIGHT until its space is discovered (a region reply,
+   or live data covering it), the bound evicts it, or `loadManifest` / `clearManifest`. There is
+   no timeout and no retry: without a `discover.bound@1`, a request whose reply is lost leaves
+   that space un-requestable until the next load.
+2. **With `discover.onEnter@1` the window is not clamped at all.** Unloaded space is
+   discovered-and-empty, so a pan may go anywhere — past the oldest bar or past the live edge
+   into the future — and every bar it uncovers is requested. A future region answered empty is
+   still filled by live data when it arrives (a region is authoritative only for the x values
+   it carries). Without the unit the ENC-1698 clamp to the held rows is unchanged.
+3. **A view over no data requests itself.** At load (once the schema is registered) a view with
+   no rows requests its whole window, and the first live bar at `x` under `follow.live@1`
+   requests the backfill `[x - w, x)`. That is the history request D10 wants; it is listed
+   because nothing serves it today, so (1) applies to it.
+4. **A bounded sliding window repacks once per new bar.** Each bar that pushes the oldest one out
+   of the bound is an `evictOutside`, which shrinks the table and repacks the source's marks
+   (DC-L-1717 (6)) — O(rows held ≤ extent + view), not O(Δ). A `latestPerBucket` update to the
+   open bar evicts nothing and stays as before.
+5. **x is a bar ordinal, and everything is whole bars.** A live record now discovers its whole
+   bar `[x, x + 1)` (ENC-1717 recorded `[x, nextafter(x))`, which left a sliver between live data
+   and a region starting at the next bar). Requests are snapped out to whole bars. Hence both
+   units require the stream's schema to carry a `timeBasis` — refused by name, whichever of schema
+   and manifest arrives second.
+6. **A request carries no manifest hash** (SPEC §5.2 (3)). `loadManifest` drops the queue and the
+   in-flight set, but a reply that arrives after a manifest change is ingested into the new view
+   if its stream is still bound.
+7. **`discover.*` is optional, also for a live stream** (SPEC §5 Q8's rev-2 sub-question): without
+   it a pan moves only over the rows held, which is ENC-1698's behaviour, not a guessed policy.
+8. **Size: +203,833 B of `.wasm`** (6,674,076 → 6,877,909): `ingestRegion` and `evictOutside`,
+   dead-stripped under ENC-1717, are now linked, plus the three discover TUs. 39 Embind methods;
+   83 of 195 `libdc.a` members extracted.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1718_discover
+./build/core/dc_enc1718_discover | tail -1                          # -> PASS (0 failed)
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A45 'ENC-1718)' | grep -c FAIL   # -> 0
+bash packages/dc-wasm/scripts/wasm-census.sh takeRegionRequests ingestRegion discoverStep   # PRESENT x3
+git grep -nEi 'slidingWindow|window\.\*|"window\.' -- core/src/manifest core/include/dc/manifest   # -> nothing
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                # 6877909 at ENC-1718
+```
+
+**Working around it.** (1) declare a `discover.bound@1`, which clips the in-flight set with the
+rest, or reload. (4) choose `extent` for the memory, not the cost; it is O(extent) per bar.
+
+**Ticket.** The D10 transport tickets, filed when the chart fill is scheduled (SPEC §2.3), for (1)
+and (6). None for (2)–(5), (7), (8).
+
+**Verified at** the ENC-1718 branch on `7295f2c`, 2026-11-30 — the re-check above.
+
+---
+
 ## DC-L-1717 — Discovered space is a mechanism with no caller: no policy, no wasm export, and the view still clamps to the rows 🟡
+
+> **ENC-1718 (2026-11-30):** (1) and (2) are answered by the `discover.*` units — see
+> **DC-L-1718**. `ingestRegion` and `evictOutside` are now in the module (the census below reads
+> PRESENT / PRESENT), and under `discover.onEnter@1` the view is not clamped at all. A live
+> append now discovers its whole bar, `[min(new x, live end), max(new x) + 1)` — (4)'s range
+> below, closed one bar further.
 
 **Claim.** ENC-1717 gave `ManifestSceneBinding` discovered space (SPEC
 `specs/2026-11-30-manifest-view-plan` D10, §2.3): `discoveredExtents(source)` (the half-open X
@@ -2071,8 +2141,8 @@ discovered-and-EMPTY. What it does not do:
 cmake --build build --target dc_enc1717_discovered_space
 ./build/core/dc_enc1717_discovered_space | tail -1    # -> OK (0 failures)
 ./build/core/dc_enc1717_discovered_space | grep -c 'from byte'   # (6) tail-only re-encode: 8
-bash packages/dc-wasm/scripts/wasm-census.sh ingestRegion mergeAppend      # (1) ABSENT / PRESENT
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                     # 6674076 at ENC-1717
+bash packages/dc-wasm/scripts/wasm-census.sh ingestRegion mergeAppend      # (1) ABSENT / PRESENT (PRESENT / PRESENT since ENC-1718)
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                     # 6674076 at ENC-1717 (6877909 at ENC-1718)
 ```
 
 **Working around it.** (2) none until ENC-1718. (4) evict the outage span and re-ingest it as a
@@ -2081,6 +2151,8 @@ region once there is a source for it.
 **Ticket.** ENC-1718 for (1) and (2). None for (3)–(7).
 
 **Verified at** the ENC-1717 branch merged with `main` at `d0b1d4b`, 2026-11-30 — the re-check above.
+Restamped on the ENC-1718 branch (on `7295f2c`), 2026-11-30: OK (0 failures), 8 tail-only
+re-encodes, census PRESENT / PRESENT, 6,877,909 B.
 
 ---
 
@@ -2109,7 +2181,9 @@ a sticky X reference, as a fit does). What it does not do:
 3. **No rediscovery.** The window is clamped to discovered space (the x range of the loaded
    rows); panning past it stops there. Requesting the space beyond is D10's `discover.*` units
    (ENC-1718). ENC-1717 built the engine side a request lands in (`ingestRegion`,
-   DC-L-1717), and a region before the head does extend this clamp.
+   DC-L-1717), and a region before the head does extend this clamp. **ENC-1718:** a manifest
+   that declares `discover.onEnter@1` is not clamped and requests what it uncovers
+   (DC-L-1718); without it this item stands.
 4. **A re-anchor is a full re-encode,** exactly as for a fit (DC-L-1697 (3)): a zoom or pan that
    takes the window past `kFitMaxRatio` (8) of the X reference re-encodes once and the view
    transform returns to identity. Within it a pan, zoom or reset touches no byte, and an append
@@ -2136,7 +2210,7 @@ a sticky X reference, as a fit does). What it does not do:
 cmake --build build --target dc_enc1698_follow_viewport
 ./build/core/dc_enc1698_follow_viewport | tail -1            # -> 69 passed, 0 failed
 ./build/core/dc_enc1698_follow_viewport | grep 'DC-L-1698'   # (2): both refusals
-node packages/dc-wasm/scripts/validate-node.mjs | grep -A40 'ENC-1698' | grep -c PASS   # -> 37
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A40 'ENC-1698' | grep -c PASS   # -> 37 (38 since ENC-1718: its section starts inside the 40-line window)
 stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm         # 6153617 at ENC-1698
 ```
 
