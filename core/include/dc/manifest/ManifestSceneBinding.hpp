@@ -340,8 +340,9 @@ class ManifestSceneBinding {
   // Every other key is left out, which asks for all of it (SPEC D-s (i)): a
   // time x price view asks for a time range with the full price range. Steps
   // are clamped to |n| <= 2^24, the steps a key column can hold exactly
-  // (keyColumnValue): space outside that could never be held, so it is never
-  // asked for.
+  // (keyColumnValue), and to those whose value base + n * step is a real point
+  // of the key (no int64 wrap, no infinite float64): space outside that could
+  // never be held or named by a range, so it is never asked for.
   struct RegionRequest {
     std::uint64_t id{0};  // increasing per binding, never reused
     std::string source;   // the manifest source id
@@ -488,6 +489,12 @@ class ManifestSceneBinding {
   static void addExtent(std::vector<XInterval>& ext, XInterval iv);
   // Record a live append of `n` rows whose x values are `xs` (after it is in).
   void noteLiveAppend(Rows& rows, const float* xs, std::size_t n);
+  // ENC-1785 — the same for a KEYED source's live records (`steps`, its discover
+  // key's step counts). A late correction BEHIND the live end discovers only its
+  // own step [n, n + 1); the records at or past it are contiguous with the live
+  // data before them ([liveEnd, max + 1)). So one frame mixing a correction for
+  // step 10 with the new step 120 never marks 11..99 discovered (review finding).
+  void noteLiveKeyed(Rows& rows, const float* steps, std::size_t n);
   // Replace whole columns of the given sources, tell the manifest which rows
   // moved, and rebuild; roll every column back and repair the view on failure.
   struct Replacement {

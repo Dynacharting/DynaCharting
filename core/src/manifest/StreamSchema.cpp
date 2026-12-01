@@ -501,7 +501,7 @@ ManifestResult parseKeyRanges(const std::string& json, const StreamSchema& schem
   constexpr const char* kAt = "ranges";
   out.clear();
   rapidjson::Document doc;
-  doc.Parse(json.c_str(), json.size());
+  doc.Parse<rapidjson::kParseFullPrecisionFlag>(json.c_str(), json.size());  // %.17g bounds read back exactly
   if (doc.HasParseError()) {
     return bad(std::string("not JSON: ") + rapidjson::GetParseError_En(doc.GetParseError()) +
                    " at offset " + std::to_string(doc.GetErrorOffset()),

@@ -317,8 +317,9 @@ void testRecords() {
         "a record outside the ranges is refused: " + rr.result.message);
   check(h.mb.rowCount("d") == 40, "nothing was merged (40 rows)");
   check(fmt(h.mb.discoveredExtents("d")) == before, "nothing was discovered");
-  check(h.mb.regionsInFlight("d").empty(), "but the overlapped request is retired (re-asked)");
-  pan(h, 0.001);  // the next discover step (any view or data change) asks again
+  check(h.mb.regionsInFlight("d").size() == 1 && h.mb.queuedRegionRequests() == 1,
+        "but the overlapped request is retired and asked again AT ONCE (review F3)");
+  pan(h, 0.001);
   const auto again = h.mb.takeRegionRequests();
   check(again.size() == 1 && again[0].x0 <= n0 + 1 && again[0].x1 == n1,
         "and asked again on the next change");
@@ -501,6 +502,137 @@ void testRefusals() {
   }
 }
 
+// ---- F: the independent review's findings, as regressions ------------------
+void testReview() {
+  std::printf("F. review findings\n");
+  {
+    // F1: one live frame mixing a late correction (step 10) with the new step
+    // 120 discovers step 10 and 120 — never the gap 11..99 between them.
+    Host h;
+    setupTP(h);
+    live(h, grid(100, 120));
+    check(live(h, {{10, 100.0, 0, 3.0f, 20}, {120, 100.0, 0, 3.0f, 10}}),
+          "F1: a frame with a correction behind the live end and the new step");
+    check(fmt(h.mb.discoveredExtents("d")) == "[10,11)[100,121)",
+          "F1: only the correction's own step and the live edge are discovered: " +
+              fmt(h.mb.discoveredExtents("d")));
+  }
+  {
+    // A FLOAT64 bound written %.17g reads back bit-exact (rapidjson's default
+    // parse does not: -2.0999999999999986e+307 came back ...83, so a request's
+    // own echo discovered nothing — found while fixing F2).
+    dc::StreamSchema s;
+    dc::parseStreamSchema(R"JSON({"name":"q","fields":[{"name":"v","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
+ "bufferId":13,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
+ "keys":[{"name":"k","dtype":"STREAM_KEY_DTYPE_FLOAT64","kind":"STREAM_KEY_KIND_ORDERED","encoding":{}}]})JSON",
+                          s);
+    int exact = 0;
+    const double vals[] = {-2.0999999999999986e+307, 0.1 + 0.2, 1e-310, -1.7976931348623157e308,
+                           123456.78901234567};
+    for (double v : vals) {
+      dc::KeyRange kr;
+      kr.key = 0;
+      kr.name = "k";
+      kr.dtype = dc::StreamKey::Dtype::Float64;
+      kr.lo.f = kr.hi.f = v;
+      std::vector<dc::KeyRange> back;
+      if (dc::parseKeyRanges(dc::keyRangesJson({kr}), s, back).ok() && back.size() == 1 &&
+          std::memcmp(&back[0].lo.f, &v, 8) == 0 && std::memcmp(&back[0].hi.f, &v, 8) == 0)
+        ++exact;
+    }
+    check(exact == 5, "FLOAT64 bounds round-trip bit-exact through JSON (" +
+                          std::to_string(exact) + "/5)");
+  }
+  auto schemaWith = [](const char* dtype, const char* base, const char* step) {
+    return std::string(R"JSON({"name":"g","fields":[{"name":"v","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
+ "live":true,"bufferId":12,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
+ "keys":[{"name":"k","dtype":")JSON") + dtype + R"JSON(","kind":"STREAM_KEY_KIND_ORDERED",
+   "encoding":{"form":"STREAM_KEY_ENCODING_FORM_COMPACT","compact":{"base":)JSON" + base +
+           R"JSON(,"step":)JSON" + step + R"JSON(,"countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}}]})JSON";
+  };
+  const std::string mg = R"({"version":"dc-manifest/1","id":"enc1785g",
+"data":{"sources":[{"id":"d","type":"stream","stream":"g","keys":["k"],"fields":["v"],
+  "consume":"latestPerBucket"}]},
+"scales":[{"id":"sx","type":"linear","domain":[0,20],"range":"width"},
+  {"id":"sy","type":"linear","range":"height"}],
+"marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
+  "encoding":{"x":{"scale":"sx","field":"k"},"y":{"scale":"sy","field":"v"}}}],
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":10}],
+"follow":{"type":"follow.live@1"},
+"discover":[{"type":"discover.onEnter@1","source":"d"}]})";
+  auto liveG = [](Host& h, int from, int to) {
+    W w;
+    for (int n = from; n < to; ++n) {
+      w.i32(n);
+      w.f32(1.0f);
+      w.i64(1);
+    }
+    const auto f = frame(12, w.b);
+    return h.mb.ingestFrame(f.data(), f.size()).result.ok();
+  };
+  // The follow window's first look covers steps whose values are NOT real
+  // points of the key (an int64 wrap, an infinite float). Every request must be
+  // answerable (lo <= hi, finite JSON) and stay inside the real steps, and
+  // echoing it must retire it; the unreal steps are never asked for.
+  auto probe = [&](Host& h, const char* tag, double gapLo, double gapHi) {
+    const std::string json = h.mb.takeRegionRequestsJson();
+    check(json.find("inf") == std::string::npos && json.find("nan") == std::string::npos,
+          std::string(tag) + ": no non-finite bound in a request: " + json);
+    int asked = 0, good = 0;
+    std::size_t at = 0;
+    while ((at = json.find("\"ranges\":", at)) != std::string::npos) {
+      at += 9;
+      int depth = 0;
+      std::size_t end = at;
+      for (; end < json.size(); ++end) {
+        if (json[end] == '[') ++depth;
+        if (json[end] == ']' && --depth == 0) break;
+      }
+      ++asked;
+      // Echo each request's `ranges` back, exactly as a forwarder would.
+      if (h.mb.ingestRegionRanges("g", json.substr(at, end + 1 - at), nullptr, 0).result.ok())
+        ++good;
+    }
+    check(asked >= 1 && good == asked, std::string(tag) + ": every request is answerable (" +
+                                           std::to_string(good) + "/" +
+                                           std::to_string(asked) + ")");
+    check(h.mb.regionsInFlight("d").empty() && h.mb.queuedRegionRequests() == 0,
+          std::string(tag) + ": nothing is left in flight, nothing re-asked");
+    bool clear = true;
+    for (const auto& e : h.mb.discoveredExtents("d"))
+      if (e.x0 < gapHi && gapLo < e.x1) clear = false;
+    check(clear, std::string(tag) + ": the unreal steps [" + std::to_string(gapLo) + ", " +
+                     std::to_string(gapHi) + ") are never discovered: " +
+                     fmt(h.mb.discoveredExtents("d")));
+  };
+  {
+    // F2 int64: an ns HOURLY grid wraps int64 after step 2071919. Live records
+    // past it decode (the compact count is exact); the window before them
+    // reaches back over the wrap.
+    Host h;
+    check(h.mb.registerStreamSchema(schemaWith("STREAM_KEY_DTYPE_INT64",
+                                               R"({"int64Value":"1764460800000000000"})",
+                                               R"({"int64Value":"3600000000000"})"))
+                  .ok() &&
+              h.mb.load(mg).ok(),
+          "F2 int64: ns hourly grid loads");
+    check(liveG(h, 2071930, 2071936), "F2 int64: live steps 2071930..2071935");
+    probe(h, "F2 int64", 2071920.0, 2071930.0);
+  }
+  {
+    // F2 float64: base -1.7e308, step 1e306 — value(n) is -inf below n = -9.
+    Host h;
+    check(h.mb.registerStreamSchema(schemaWith("STREAM_KEY_DTYPE_FLOAT64",
+                                               R"({"float64Value":-1.7e308})",
+                                               R"({"float64Value":1e306})"))
+                  .ok() &&
+              h.mb.load(mg).ok(),
+          "F2 float64: overflowing grid loads");
+    check(liveG(h, -5, 1), "F2 float64: live steps -5..0");
+    probe(h, "F2 float64", -30.0, -9.0);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -510,6 +642,7 @@ int main() {
   testFloatExact();
   testBound();
   testRefusals();
+  testReview();
   std::printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }
