@@ -21,8 +21,8 @@
 //   This backend therefore renders basic 1px points and ignores di.pointSize —
 //   see TODO(ENC-490) in the .cpp.
 //
-// Everything else (uniform packing, NDC Y-flip in the WGSL, static geometry
-// upload) is identical to DawnTriSolidBackend; the ONLY difference is the
+// Everything else (uniform packing, NDC Y-flip in the WGSL, versioned geometry
+// re-upload — ENC-1830) is identical to DawnTriSolidBackend; the ONLY difference is the
 // PrimitiveTopology (Points) passed to DawnDevice::createPipeline.
 #pragma once
 
