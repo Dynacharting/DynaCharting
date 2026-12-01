@@ -929,7 +929,7 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
       return refuse(r.status, r.message);
     std::vector<KeyedIn> ins;
     for (const auto* src : bound) {
-      ins.push_back(KeyedIn{src, {}, {}, {}});
+      ins.push_back(KeyedIn{src, src->id, schema->keys, {}, {}, {}});
       ins.back().cols.resize(src->columns.size());
       if (ManifestResult r = gatherKeyed(*schema, kc, ins.back()); !r.ok())
         return refuse(r.status, "source '" + src->id + "': " + r.message);
@@ -1465,21 +1465,24 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
   auto same = schemas_.find(s.bufferId);
   if (same != schemas_.end() && same->second == s) return {};  // a replay
   // ENC-1784: held keyed rows are tuples (and step counts) of the keys as they
-  // were declared. A schema that redeclares a stream's keys while a source holds
-  // rows of it is refused: the held rows could not be compared with, or mean the
-  // same as, the new records. Re-load the manifest to start the source over.
+  // were declared when merged. A schema for that stream that declares other keys
+  // (or no keys) while a source holds rows is refused: the held rows could not
+  // be compared with, or mean the same as, the new records. Compared with the
+  // keys recorded at merge time, so displacing the schema first (another schema
+  // on its buffer id or name) does not get round it (review finding). Re-load
+  // the manifest to start the source over.
   if (manifest_) {
-    for (const auto& [bid, old] : schemas_) {
-      if (old.name != s.name || !old.keyed() || old.keys == s.keys) continue;
-      for (const auto& src : manifest_->model().sources) {
-        if (src.stream != s.name || rowCount(src.id) == 0) continue;
-        return fail(ManifestStatus::BadParam,
-                    "registerStreamSchema: stream '" + s.name +
-                        "' redeclares its keys while source '" + src.id + "' holds " +
-                        std::to_string(rowCount(src.id)) +
-                        " rows merged under the old ones; re-load the manifest to start "
-                        "the source over");
-      }
+    for (const auto& src : manifest_->model().sources) {
+      if (src.stream != s.name || !src.keyed()) continue;
+      auto ks = keyed_.find(src.id);
+      if (ks == keyed_.end() || ks->second.keys.empty()) continue;
+      if (ks->second.declared == s.keys) continue;
+      return fail(ManifestStatus::BadParam,
+                  "registerStreamSchema: stream '" + s.name +
+                      "' redeclares its keys while source '" + src.id + "' holds " +
+                      std::to_string(ks->second.keys.size()) +
+                      " rows merged under the old ones; re-load the manifest to start "
+                      "the source over");
     }
   }
   // One name <-> one buffer id: the new schema supersedes any binding of
@@ -1620,7 +1623,7 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
         for (auto& e : keyedIns)
           if (e.src == &src) in = &e;
         if (!in) {
-          keyedIns.push_back(KeyedIn{&src, {}, {}, {}});
+          keyedIns.push_back(KeyedIn{&src, src.id, schema.keys, {}, {}, {}});
           in = &keyedIns.back();
           in->cols.resize(src.columns.size());
         }
@@ -1751,10 +1754,13 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   // ENC-1784 — the keyed sources, merged per key (the higher watermark wins).
   // Committed after the [x][fields] sources (LIMITATIONS.md DC-L-1784): by now
   // every record has been validated, so only a structural rebuild failure can
-  // refuse it, and that rolls back the keyed sources alone.
+  // refuse it, and that rolls back the keyed sources alone. Then the result
+  // still accounts for what WAS committed (the [x][fields] records, the drop
+  // counters, the discover step) and carries the keyed failure.
   bool keyedIn = false;
+  std::size_t keyedRecords = 0;
   for (const auto& in : keyedIns) {
-    records += in.keys.size();
+    keyedRecords += in.keys.size();
     if (!in.keys.empty()) keyedIn = true;
   }
   if (keyedIn) {
@@ -1763,7 +1769,9 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     if (!r.ok()) {
       r.message = "ingestFrame: " + r.message;
       out.result = r;
-      return out;
+      keyedIn = false;
+    } else {
+      records += keyedRecords;
     }
   }
   out.ingestedBytes = static_cast<std::size_t>(boundBytes);
@@ -1776,7 +1784,7 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   // ENC-1718: a follow may have moved the view; a bound evicts behind it. The
   // records are in either way, so a discover failure is reported, not undone.
   if (!staged.empty() || keyedIn) {
-    if (ManifestResult r = discoverStep(); !r.ok()) {
+    if (ManifestResult r = discoverStep(); !r.ok() && out.result.ok()) {
       r.message = "ingestFrame: " + r.message;
       out.result = r;
     }
@@ -1862,6 +1870,16 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
   };
   std::vector<Pending> pend;
   bool allTail = live;
+  // Re-resolve every source by id: a source committed earlier in the same call
+  // (ingestFrame's [x][fields] sources) may have re-loaded the manifest, freeing
+  // the model the gathered pointers pointed into (review finding, ENC-1784).
+  for (auto& in : ins) {
+    in.src = manifest_->model().source(in.sourceId);
+    if (!in.src) {  // unreachable: the same manifest text was re-loaded
+      return ManifestResult{ManifestStatus::DanglingRef,
+                            "source '" + in.sourceId + "' vanished during the call"};
+    }
+  }
   for (auto& in : ins) {
     if (in.keys.empty()) continue;
     const KeyedState& held = keyed_[in.src->id];
@@ -1987,7 +2005,10 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
     if (ManifestResult r = replaceRows(repl, live, refold); !r.ok()) return r;
     if (live) noteLiveEdge();
   }
-  for (auto& p : pend) keyed_[p.sourceId] = std::move(p.next);
+  for (auto& p : pend) {
+    p.next.declared = p.in->schemaKeys;
+    keyed_[p.sourceId] = std::move(p.next);
+  }
   return {};
 }
 

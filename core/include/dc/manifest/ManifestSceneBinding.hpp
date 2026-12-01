@@ -504,12 +504,20 @@ class ManifestSceneBinding {
   struct KeyedState {
     std::vector<KeyTuple> keys;
     std::vector<std::int64_t> wm;
+    // The stream's keys as declared when these rows were merged: a schema that
+    // redeclares them is refused while rows are held (compared here, not against
+    // the registered schema, which another registration may have displaced).
+    std::vector<StreamKey> declared;
   };
   std::unordered_map<std::string, KeyedState> keyed_;  // per source id
   // One call's decoded records for one keyed source: tuples, watermarks, and per
   // source column the f32 bytes each record puts there (arrival order).
   struct KeyedIn {
+    // Valid while gathering only: committing another source first may re-load
+    // the manifest (appendRows), so mergeKeyed re-resolves it by `sourceId`.
     const ManifestModel::Source* src{nullptr};
+    std::string sourceId;
+    std::vector<StreamKey> schemaKeys;  // the schema's keys, for KeyedState::declared
     std::vector<KeyTuple> keys;
     std::vector<std::int64_t> wm;
     std::vector<std::vector<std::uint8_t>> cols;
