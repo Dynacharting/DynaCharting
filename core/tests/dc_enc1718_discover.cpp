@@ -298,7 +298,12 @@ void testSlidingWindow() {
     if (n < prev) ++evictions;
     prev = n;
     maxRows = std::max(maxRows, n);
-    requests += h.mb.takeRegionRequests().size();
+    const auto q = h.mb.takeRegionRequests();
+    if (i == 0)
+      check(q.size() == 1 && q[0].x0 == -50 && q[0].x1 == 0,
+            "the first bar asks for the backfill in view, [-50,0) [" + fmtq(q) + "]");
+    else
+      requests += q.size();
   }
   const auto xs = heldX(h);
   check(!xs.empty() && xs.back() == 299.0f, "the newest bar (299) is kept");
@@ -317,7 +322,7 @@ void testSlidingWindow() {
   check(v.following && v.x1 == 299, "still following the newest bar");
   const std::string full = sameAsFullBuild(h);
   check(full.empty(), "draws what one full build of the kept rows draws [" + full + "]");
-  check(requests == 0, "a stream that starts at its first bar asks for nothing (" +
+  check(requests == 0, "after that, following the stream asks for nothing (" +
                            std::to_string(requests) + ")");
 
   // Back to live after the newest bars were evicted: the pin is the live edge.

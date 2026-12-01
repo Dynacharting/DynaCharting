@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:420165cc615e0351`
+- Fingerprint: `fnv1a64:2331898f63a0a590`
 - 33 instructions in 10 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -295,12 +295,12 @@ Example:
 
 Category: **discover**
 
-Bound the source's discovered space to about `extent` bars around the view. After every change that moves the view or adds rows (a pan, a zoom, a follow, an ingest), rows and discovered space outside the bound are evicted; the view's own window is never evicted. With follow.live@1 this keeps the newest `extent` bars and drops the oldest: a sliding window, with no window feature.
+Bound the source's discovered space to `extent` bars around the view: centred on it, but never past the newest discovered bar, and never smaller than the view. Once rows or discovered space overrun the bound by a quarter of `extent`, everything outside it is evicted, so between `extent` and 1.25 x `extent` bars stay discovered and an eviction runs about once per `extent`/4 new bars. The view's own window is never evicted. Requires discover.onEnter@1 on the same source, so evicted space is rediscovered when the view returns to it. With follow.live@1 this keeps the newest bars and drops the oldest: a sliding window, with no window feature.
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
 | `source` | string | yes | non-empty | The source.stream@1 source whose X space this governs (its `id`). Its stream's schema must carry a time basis. |
-| `extent` | number | yes | integer; in [1, 1000000000] | How many bars (x ordinals) stay discovered: the bound is `extent` bars centred on the view's X window, widened to cover the window when the window is wider. |
+| `extent` | number | yes | integer; in [1, 1000000000] | How many bars (x ordinals) stay discovered: the bound is `extent` bars centred on the view's X window, widened to cover the window when the window is wider, and never reaching past the newest discovered bar. |
 
 References:
 
@@ -370,6 +370,9 @@ Example:
     "type": "follow.live@1"
   },
   "discover": [{
+      "type": "discover.onEnter@1",
+      "source": "bars"
+    }, {
       "type": "discover.bound@1",
       "source": "bars",
       "extent": 500
@@ -382,7 +385,7 @@ Example:
 
 Category: **discover**
 
-Let the view enter the source's undiscovered space, and rediscover it: whenever the view's X window (after a pan, a zoom, or a follow) covers bar ordinals the source has not discovered, the engine queues one region request {source, stream, x0, x1} per uncovered interval, in whole bars, for the host to take (takeRegionRequests) and answer (ingestRegion). A request in flight is not repeated. Space that is answered with no records is discovered-and-empty. Without this unit a pan only moves over the rows held.
+Let the view enter the source's undiscovered space, and rediscover it: whenever the view's X window (after a pan, a zoom, or a follow) covers bar ordinals the source has not discovered, the engine queues one region request {source, stream, x0, x1} per uncovered interval, in whole bars, for the host to take (takeRegionRequests) and answer (ingestRegion). A request in flight is not repeated; a reply retires every request it overlaps, so what it did not cover is asked for again. Space answered with no records is discovered-and-empty. Nothing is asked before the source has discovered anything. Under a follow policy the view pins to the newest live bar seen. Without this unit a pan only moves over the rows held.
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
