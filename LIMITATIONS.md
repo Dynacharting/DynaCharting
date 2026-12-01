@@ -2777,7 +2777,7 @@ What it does **not** do, each measured by `dc_enc1795_play_frames` (A–D) and v
 7. **Discovery is unchanged.** A played source is discovered along the key its marks place x by
    (DC-L-1785), not along the played key; playing into undiscovered frames asks for nothing. Asking
    for frames as the playhead reaches them would be a new `discover.*` unit.
-8. **Size: +37,593 B of `.wasm`** (1,947,717 → 1,985,310, -O3): `PlayFrames.cpp`, now 87 of 199
+8. **Size: +38,674 B of `.wasm`** (1,947,717 → 1,986,391, -O3): `PlayFrames.cpp`, now 87 of 199
    `libdc.a` members extracted; 44 Embind methods (`setPlayInput`, `playState`).
 9. **Found and fixed on the way: the x axis was drawn one window-offset off the data after any
    X re-anchor** (`core/src/manifest/Guide.cpp` `viewOf`). A guide maps a value through the X
@@ -2803,7 +2803,7 @@ What it does **not** do, each measured by `dc_enc1795_play_frames` (A–D) and v
 ctest --test-dir build -R dc_enc1795_play_frames --output-on-failure   # A–D
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A25 'ENC-1795)' | grep -c FAIL   # -> 0
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh registerPlayFramesV1   # PRESENT
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                   # 1985310 at ENC-1795
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                   # 1986391 at ENC-1795
 ```
 Falsification, run once by hand: widening the frame filter in `frameReplacement` to `f` or `f + 1`
 turns 40 checks red, the acceptance among them.
@@ -3263,7 +3263,7 @@ above as shown, plus `pnpm test` 520/520 and `validate-node.mjs` PASS.
 >
 > **Restamped by ENC-1795 (2026-12-01):** `setPlayInput` and `playState` bring the surface to
 > **44 methods**; the census reads **87 of 199** members extracted (`PlayFrames.cpp` added), probe
-> == committed artifact byte for byte (sha256 `0a56d3e8…`), the zero-code subsystem list unchanged.
+> == committed artifact byte for byte (sha256 `c3519616…`), the zero-code subsystem list unchanged.
 >
 > **Restamped by ENC-1718 (2026-11-30):** `takeRegionRequests` and `ingestRegion` bring the
 > surface to **40 methods**, and the census to **83 of 195** members extracted
