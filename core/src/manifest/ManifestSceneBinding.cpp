@@ -893,6 +893,10 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     return refuse(ManifestStatus::DanglingRef,
                   "no stream schema is registered for stream '" + stream + "'");
   }
+  if (schema->keyed()) {  // unreachable while a bound source exists (checkStreamBinding)
+    return refuse(ManifestStatus::BadParam,
+                  "stream '" + stream + "' is KEYED; its regions are not bound yet (ENC-1784)");
+  }
   std::vector<const ManifestModel::Source*> bound;
   for (const auto& src : manifest_->model().sources)
     if (src.stream == stream) bound.push_back(&src);
@@ -1309,6 +1313,17 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                                 "', but the stream's schema is kind '" + s.kind + "'",
                             src.id, "data.sources['" + src.id + "'].kind"};
     }
+    // ENC-1783: a KEYED stream decodes (decodeKeyedRecords), but landing its
+    // records in a source is the per-key merge's (ENC-1784; LIMITATIONS.md
+    // DC-L-1783). Refuse by name rather than read its bytes as [x][fields].
+    if (s.keyed()) {
+      return ManifestResult{ManifestStatus::BadParam,
+                            label + ": the stream's records are in the KEYED layout (key "
+                                    "values, fields, watermark), which source.stream@1 does "
+                                    "not bind yet: a source holds [x][fields] records "
+                                    "(the per-key merge, ENC-1784, binds KEYED streams)",
+                            src.id, "data.sources['" + src.id + "'].stream"};
+    }
     // ENC-1698 (SPEC D5, §5 Q8): a LIVE stream needs a follow policy, and the
     // schema is what says a stream is live. No default: refuse, naming follow.*.
     if (s.live && !m.model().follow.declared) {
@@ -1495,6 +1510,10 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     }
     if (op != kOpAppend) {
       return refuse(ManifestStatus::BadParam, where + ": unknown op " + std::to_string(op));
+    }
+    if (schema.keyed()) {  // unreachable: checkStreamBinding refuses the binding
+      return refuse(ManifestStatus::BadParam,
+                    where + ": KEYED records are not bound to a source yet (ENC-1784)");
     }
     const std::size_t stride = schema.strideBytes();
     if (payload % stride != 0) {
