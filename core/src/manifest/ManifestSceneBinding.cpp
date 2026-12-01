@@ -827,7 +827,7 @@ std::vector<ManifestSceneBinding::XInterval> ManifestSceneBinding::discoveredExt
 }
 
 ManifestResult ManifestSceneBinding::replaceRows(std::vector<Replacement>& repl,
-                                                bool liveAppend) {
+                                                bool liveAppend, bool refold) {
   const ViewInputState viewBefore = manifest_->viewInput();
   std::vector<std::size_t> oldCount;
   for (auto& rp : repl) {
@@ -857,9 +857,27 @@ ManifestResult ManifestSceneBinding::replaceRows(std::vector<Replacement>& repl,
     restore();
     return r;
   }
+  // ENC-1784: a held row whose VALUE changed invalidates every running fold
+  // (auto-domains, lifetime fits, the X reference only ever widen or keep their
+  // anchor). Fold from row 0 on a fresh load of the same manifest, as
+  // appendRows does for ENC-1721's rewrites, so the result is what one full
+  // build over the new columns draws. `prev` keeps the sources `repl` points
+  // into alive until the call returns.
+  std::unique_ptr<Manifest> prev;
+  if (refold) {
+    auto fresh = std::make_unique<Manifest>();
+    if (fresh->load(json_).ok()) {
+      if (hasXWindow_) fresh->setVisibleXWindow(xWindow0_, xWindow1_);
+      fresh->setViewInput(viewBefore);
+      prev = std::move(manifest_);
+      manifest_ = std::move(fresh);
+    } else {
+      manifest_->resetIncremental();  // unreachable (json_ loaded before)
+    }
+  }
   for (std::size_t i = 0; i < repl.size(); ++i)
-    manifest_->rowsChanged(repl[i].src->tableId, repl[i].fromRow, repl[i].rows < oldCount[i],
-                           liveAppend);
+    manifest_->rowsChanged(repl[i].src->tableId, refold ? 0 : repl[i].fromRow,
+                           repl[i].rows < oldCount[i], liveAppend);
   ManifestResult r = manifest_->update(columnSource(), store_, idBase_ + 16);
   if (r.ok()) r = sync(*manifest_);
   if (r.ok()) return r;
@@ -1901,6 +1919,7 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
     if (ManifestResult r = appendRows(staged); !r.ok()) return r;
   } else {
     std::vector<Replacement> repl;
+    bool refold = false;
     for (auto& p : pend) {
       const ManifestModel::Source& src = *p.in->src;
       const KeyedState& held = keyed_[src.id];
@@ -1922,6 +1941,15 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
       rp.src = &src;
       rp.rows = order.size();
       rp.fromRow = order.size();
+      // A rewrite whose bytes differ from the held row's needs a refold.
+      for (const auto& rw : p.plan.rewrites) {
+        for (std::size_t c = 0; c < src.columns.size() && !refold; ++c) {
+          const auto hit = columns_.find(src.columns[c].bufferId);
+          if (hit == columns_.end() ||
+              std::memcmp(hit->second.data() + 4 * rw.heldRow, cellOf(*p.in, c, rw.record), 4))
+            refold = true;
+        }
+      }
       p.next.keys.reserve(order.size());
       p.next.wm.reserve(order.size());
       for (std::size_t k = 0; k < order.size(); ++k) {
@@ -1956,7 +1984,7 @@ ManifestResult ManifestSceneBinding::mergeKeyed(std::vector<KeyedIn>& ins, bool 
       outcome.firstChanged = std::min(outcome.firstChanged, rp.fromRow);
       repl.push_back(std::move(rp));
     }
-    if (ManifestResult r = replaceRows(repl, live); !r.ok()) return r;
+    if (ManifestResult r = replaceRows(repl, live, refold); !r.ok()) return r;
     if (live) noteLiveEdge();
   }
   for (auto& p : pend) keyed_[p.sourceId] = std::move(p.next);

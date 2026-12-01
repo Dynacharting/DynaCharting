@@ -445,7 +445,11 @@ class ManifestSceneBinding {
   };
   // `liveAppend`: the new rows are a live append (merged by x), so follow.live@1
   // may resume on them; a region or an eviction is not.
-  ManifestResult replaceRows(std::vector<Replacement>& repl, bool liveAppend = false);
+  // `refold` (ENC-1784): a held row's value changed, so every running fold is
+  // stale — rebuild from row 0 on a fresh load of the manifest (as appendRows
+  // does for a byte-changing ENC-1721 rewrite).
+  ManifestResult replaceRows(std::vector<Replacement>& repl, bool liveAppend = false,
+                             bool refold = false);
   // Re-load the manifest and repack from the (restored) columns after a failed
   // rebuild, keeping the user's view (shared with appendRows).
   void recoverView(const ViewInputState& viewBefore);
