@@ -26,26 +26,28 @@ and corrected them.
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
 **Claim.** `cmake -B build && ctest --test-dir build` runs **227** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **52 render
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **53 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
 **Why it bites.** "227/227 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 52 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 53 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 279  — all tests that exist
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 280  — all tests that exist
 grep -c '^add_test('  build/core/CTestTestfile.cmake     # 227  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **52** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2294-2944` — verified by counting, not assumed: 52 `add_test(` inside that
-one block, 227 outside, 279 total — restamped by ENC-1795 on 2026-12-01 at `057b26c`+ENC-1795. (It was `2285-2935`, 226/278, at ENC-1786's stamp; `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
+All **53** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2294-2957` — verified by counting, not assumed: 53 `add_test(` inside that
+one block, 227 outside, 280 total — restamped by ENC-1830 on 2026-12-01 at `13be3dc`+ENC-1830, which
+added the Dawn-only `dc_enc1830_points_redraw` and so moved the **gap** from 52 to 53 with the
+registered half unchanged. (It was `2294-2944`, 227/279, at ENC-1795's stamp; `2285-2935`, 226/278, at ENC-1786's stamp; `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
 374, 391 and 2294, and the first three contain **no** `add_test` at all, so the "fourth hit"
 is the one that matters.)
@@ -118,7 +120,7 @@ number changed nothing about what the default build proves.
 **And ENC-1249 is the case that shows why the gap matters rather than merely being untidy.** The
 tier-0 check (`scripts/tier0.sh` -> `dc_enc1249_tier0_truthful`) is the one that asserts a chart
 depicts its data — that a rising series rises. It is a claim about pixels, so it needs the
-renderer, so it is inside the 52. A green default `ctest` therefore proves nothing about tier 0
+renderer, so it is inside the 53. A green default `ctest` therefore proves nothing about tier 0
 either. The check exits **3** (never 0) when no adapter comes up, and `scripts/tier0.sh` turns
 that into exit 2 "CANNOT RUN", precisely so it cannot join the class of things this entry is
 about.
