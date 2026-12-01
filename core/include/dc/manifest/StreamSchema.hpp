@@ -40,6 +40,8 @@
 //   stride = sum of the above; a frame's payloadBytes is a whole number of
 //   strides. The 13-byte frame header ([1B op][4B bufferId][4B offset]
 //   [4B payloadBytes]) is unchanged, and only op 1 (append) carries records.
+//   The consumer ignores the header's offset, as on the [x][fields] layout
+//   (LIMITATIONS.md DC-L-1695); it carries no meaning for KEYED records either.
 //
 //   The watermark is opaque: a signed integer whose only meaning to a consumer is
 //   its ORDER (a higher watermark has seen further into the data; the per-key
@@ -50,9 +52,12 @@
 //   step, plus base; INT64 in two's-complement (wrapping) arithmetic, FLOAT64 as
 //   two separately rounded IEEE operations, never a fused multiply-add.
 //
-//   A record whose FLOAT64 key (decoded, either form) or whose field is not finite
-//   is refused, as on the [x][fields] layout: a missing value is withheld, never
-//   sent as NaN. A watermark and an INT64 key may take any value.
+//   If any record's FLOAT64 key (decoded, either form) or field is not finite,
+//   the WHOLE payload is refused (no record of it is taken), as on the
+//   [x][fields] layout: a missing value is withheld, never sent as NaN. A
+//   watermark and an INT64 key may take any value. Decoding preserves a FLOAT64
+//   key's bits, so -0.0 and +0.0 decode differently; whether they are one key is
+//   the per-key merge's rule (ENC-1784), and a producer should not emit -0.0.
 //
 // There is no `x` lane in a KEYED record, so `laneOf` and `strideBytes()`'s
 // [x][fields] meaning do not apply to it: decode one with decodeKeyedRecords
