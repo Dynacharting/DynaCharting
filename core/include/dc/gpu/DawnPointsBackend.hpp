@@ -21,8 +21,8 @@
 //   This backend therefore renders basic 1px points and ignores di.pointSize —
 //   see TODO(ENC-490) in the .cpp.
 //
-// Everything else (uniform packing, NDC Y-flip in the WGSL, versioned geometry
-// re-upload — ENC-1830) is identical to DawnTriSolidBackend; the ONLY difference is the
+// Everything else (uniform packing, NDC Y-flip in the WGSL, static geometry
+// upload) is identical to DawnTriSolidBackend; the ONLY difference is the
 // PrimitiveTopology (Points) passed to DawnDevice::createPipeline.
 #pragma once
 
@@ -50,28 +50,16 @@ class DawnPointsBackend final : public IRendererBackend {
   // per draw — same lifetime model as DawnTriSolidBackend).
   PipelineHandle pipeline_{};
 
-  // Per-geometry GPU buffers, created lazily on first draw of a geometry and
-  // reused while the source bytes are unchanged. Keyed by geometryId.
-  //
-  // ENC-1830: re-read + re-upload on a CpuBufferStore version bump and derive the
-  // draw count from the current buffer size — exactly DawnLine2dBackend's ENC-569
-  // rule. Before it this backend uploaded once and cached forever, so a manifest
-  // mark.point whose rows were rewritten (a latestPerBucket rewrite, a keyed
-  // per-key merge, a play.frames@1 frame change) kept drawing its first bytes.
+  // Static per-geometry GPU buffers, created lazily on first draw of a geometry
+  // and reused thereafter (matches triSolid's static-upload approach). Keyed by
+  // geometryId.
   struct GeoBuffers {
     BufferHandle vertexBuffer{};
     BufferHandle indexBuffer{};
     std::uint32_t vertexCount{0};
     std::uint32_t indexCount{0};
-    std::uint64_t vtxVersion{0};
-    std::uint64_t idxVersion{0};
-    bool built{false};
   };
   std::vector<std::pair<std::uint32_t, GeoBuffers>> geoBuffers_;
-
-  void buildGeoBuffers(GpuDevice& device, const Scene& scene,
-                       CpuBufferStore& gpu, std::uint32_t geometryId,
-                       GeoBuffers& gb);
 
   GeoBuffers& ensureGeoBuffers(GpuDevice& device, const Scene& scene,
                                CpuBufferStore& gpu, std::uint32_t geometryId);
