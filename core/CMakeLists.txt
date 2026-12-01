@@ -1218,9 +1218,9 @@ if (DC_BUILD_TESTS)
     )
     add_test(NAME dc_enc1810_sdf_text_aa COMMAND dc_enc1810_sdf_text_aa)
     add_test(NAME dc_enc1810_sdf_text_aa_legacy COMMAND dc_enc1810_sdf_text_aa --legacy)
+    # Asserts WHAT failed, not that something did (ENC-1432): the AA check.
     set_tests_properties(dc_enc1810_sdf_text_aa_legacy PROPERTIES
-      WILL_FAIL TRUE
-      PASS_REGULAR_EXPRESSION "FAIL: every glyph anti-aliased")
+      PASS_REGULAR_EXPRESSION "FAIL: every glyph anti-aliased \\(partial-pixel share >= [0-9.]+ of the reference's\\): [1-9]")
   endif()
 
   # (ENC-501) GL render tests removed — coverage is carried by the Dawn render
