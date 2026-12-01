@@ -216,7 +216,7 @@ bool Manifest::runFits(const BufferByteSource& src) {
       }
     }
     double lo = 0.0, hi = 0.0;
-    const ManifestModel::FitInput in{model_.tables, src, f.series};
+    const ManifestModel::FitInput in{model_.tables, src, f.series, fitRescan_};
     if (!f.compute(in, lo, hi)) continue;  // nothing to fit: hold the last fit
     for (const auto& mod : f.modify) mod(lo, hi);
     openDegenerate(lo, hi);
@@ -241,6 +241,7 @@ bool Manifest::runFits(const BufferByteSource& src) {
     }
     s.transform = fitTransform(s, entry.scale->range());
   }
+  fitRescan_ = false;  // ENC-1717: every policy has now seen the whole table
   return reanchored;
 }
 
@@ -338,9 +339,12 @@ void Manifest::updateView(const BufferByteSource& src, bool rescan) {
       rows = 0;
     }
     // follow.live@1 resumes following on an append (the rows grew).
-    if (rows > input_.rows && model_.follow.declared && model_.follow.resumeOnAppend)
+    // ENC-1717: rows that arrived out of order (a region) are not an append.
+    if (rows > input_.rows && !rowsNotAppend_ && model_.follow.declared &&
+        model_.follow.resumeOnAppend)
       input_.following = true;
     input_.rows = rows;
+    rowsNotAppend_ = false;
   }
 
   // The window's width: the user's (after a pan / zoom), else the X domain's.
@@ -696,6 +700,34 @@ ManifestResult Manifest::update(const BufferByteSource& src, CpuBufferStore& sto
   }
 
   return ManifestResult{};
+}
+
+// ===========================================================================
+// rowsChanged() — ENC-1717: a non-append change to one table (SPEC D10)
+// ===========================================================================
+void Manifest::rowsChanged(Id tableId, std::size_t fromRow, bool shrank, bool liveAppend) {
+  // The marks: keep the packed prefix [0, fromRow), so update() re-encodes only
+  // the rows that moved. A shrink leaves store bytes past the new end that a
+  // tail write would not overwrite, so that mark repacks.
+  for (const auto& md : model_.marks) {
+    if (md.tableId != tableId) continue;
+    auto it = packed_.find(md.id);
+    if (it == packed_.end()) continue;
+    if (shrank)
+      packed_.erase(it);
+    else
+      it->second.rows = std::min(it->second.rows, fromRow);
+  }
+  // The auto-domains over this table: refolded from row 0 by the next update.
+  for (auto& sd : model_.scales) {
+    if (sd.autodomain && sd.domainTable == tableId && sd.resetDomain) sd.resetDomain();
+  }
+  // The fit policies and the view's discovered extent: the same, for every
+  // table (they are cheap scans, and a fit or extent may span several tables).
+  fitRescan_ = true;
+  extentRows_.clear();
+  view_.hasExtent = false;
+  if (!liveAppend) rowsNotAppend_ = true;
 }
 
 // ===========================================================================

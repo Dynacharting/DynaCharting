@@ -193,6 +193,9 @@ still holds exactly 52 `add_test(`. No Dawn build was made.
 **Restamped** on the ENC-1721 branch (merged with `main` at `36ea9bd`), 2026-11-30 — ENC-1721
 added one default-build test (`dc_enc1721_consume_rule`), taking the pair to **213/265** with
 the gap UNCHANGED at **52**; default `ctest` 213/213 green. No Dawn build was made.
+**Restamped** on the ENC-1717 branch (merged with `main` at `d0b1d4b`), 2026-11-30 — ENC-1717
+added one default-build test (`dc_enc1717_discovered_space`), taking the pair to **214/266** with
+the gap UNCHANGED at **52**; default `ctest` 214/214 green. No Dawn build was made.
 
 ---
 
@@ -2021,6 +2024,66 @@ re-check above: 58/58, precision PASS at R = 8, 5,760,115 B.
 
 ---
 
+## DC-L-1717 — Discovered space is a mechanism with no caller: no policy, no wasm export, and the view still clamps to the rows 🟡
+
+**Claim.** ENC-1717 gave `ManifestSceneBinding` discovered space (SPEC
+`specs/2026-11-30-manifest-view-plan` D10, §2.3): `discoveredExtents(source)` (the half-open X
+intervals each `source.stream@1` source holds), `ingestRegion(stream, x0, x1, records)` (a region's
+D9 records inserted wherever in X they fall, re-encoding only the rows from the insertion point
+through `compileInto`) and `evictOutside(source, x0, x1)`. A region with no records is
+discovered-and-EMPTY. What it does not do:
+
+1. **Nothing calls it.** There is no `discover.*` unit deciding when to request or evict, no
+   `takeRegionRequests()` and no Embind export: that is ENC-1718. No transport carries a region
+   either; data-backed rediscovery waits on the krn data layer's chart fill (SPEC §2.3, Nick
+   2026-11-30). The shipped wasm carries only the live half: the census finds
+   `noteLiveAppend`, `mergeAppend`, `replaceRows` and `rowsChanged` PRESENT (a late live frame
+   is merged by x, (5)) and `ingestRegion`, `evictOutside` ABSENT (dead-stripped, ENC-984).
+   Size: **+143,715 B** (6,530,361 → 6,674,076, measured on the merge with `d0b1d4b`).
+2. **The view window still clamps to the ROWS, not to the discovered intervals.** DC-L-1698 (3)'s
+   clamp is `[min x, max x]` of the held rows: a gap between two held intervals can be panned
+   over (it draws nothing), and discovered-and-empty space past the last row cannot. Deciding
+   what a pan does at an extent's edge is the `discover.*` policy (ENC-1718).
+3. **Only a stream source has extents.** X is the record's x lane, the column `x` of a
+   `source.stream@1` source. A `source.columns@1` source has no declared x lane, so it reports no
+   extents and `evictOutside` refuses it by name.
+4. **A live append is assumed contiguous with the live data before it.** It discovers
+   `[min(new x, previous live end), max(new x)]`, so a reconnect after an outage marks the outage
+   discovered. The engine has no signal for an outage; a later region over it replaces nothing
+   (the region is authoritative only for the x values it carries) and so cannot clear it.
+5. **A late live append costs a merge, not a tail write.** A stream source's rows are always
+   sorted by x, so a live frame behind the held tail (after a region past the head, or a late
+   frame) is merged by x, re-encoding from the first moved row — and, like a region, it refolds
+   the streaming state from row 0 (7). An in-order live frame is still a pure tail write.
+   Under ENC-1721's `latestPerBucket` the frame's in-place rewrites are applied inside that
+   merge, and any reorder drops the x → row bucket index so it is rebuilt from row 0 (test H).
+6. **Eviction repacks; only an insert is incremental.** Dropping rows shrinks the table, and a
+   tail write cannot truncate the store, so the source's marks repack (eviction is not the live
+   hot path). An insert before the head re-encodes rows `[k, n)` — `[k-1, n)` for a line — unless
+   it widens an auto-domain, which repacks as any widening append does (DC-L-1710).
+7. **A non-append change refolds the streaming state from row 0.** The scales' auto-domains, the
+   `fit.lifetime@1` folds and the view extent drop their O(Δ) high-water marks and rescan the
+   table (a scan, not an encode). After an eviction the lifetime fit and the auto-domain forget
+   the evicted extremes, as "lifetime is the discovered extent" (ENC-1697) requires.
+
+**Re-check.**
+```bash
+cmake --build build --target dc_enc1717_discovered_space
+./build/core/dc_enc1717_discovered_space | tail -1    # -> OK (0 failures)
+./build/core/dc_enc1717_discovered_space | grep -c 'from byte'   # (6) tail-only re-encode: 8
+bash packages/dc-wasm/scripts/wasm-census.sh ingestRegion mergeAppend      # (1) ABSENT / PRESENT
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                     # 6674076 at ENC-1717
+```
+
+**Working around it.** (2) none until ENC-1718. (4) evict the outage span and re-ingest it as a
+region once there is a source for it.
+
+**Ticket.** ENC-1718 for (1) and (2). None for (3)–(7).
+
+**Verified at** the ENC-1717 branch merged with `main` at `d0b1d4b`, 2026-11-30 — the re-check above.
+
+---
+
 ## DC-L-1698 — The view window pans only over discovered space, needs ONE X scale, and liveness is known only once a schema arrives 🟡
 
 **Claim.** ENC-1698 added the `follow` section — `follow.live@1` and `follow.holdOnPan@1`
@@ -2045,7 +2108,8 @@ a sticky X reference, as a fit does). What it does not do:
    both by name, citing this entry. A band/point X scale has no window to pan.
 3. **No rediscovery.** The window is clamped to discovered space (the x range of the loaded
    rows); panning past it stops there. Requesting the space beyond is D10's `discover.*` units
-   (ENC-1717, ENC-1718).
+   (ENC-1718). ENC-1717 built the engine side a request lands in (`ingestRegion`,
+   DC-L-1717), and a region before the head does extend this clamp.
 4. **A re-anchor is a full re-encode,** exactly as for a fit (DC-L-1697 (3)): a zoom or pan that
    takes the window past `kFitMaxRatio` (8) of the X reference re-encodes once and the view
    transform returns to identity. Within it a pan, zoom or reset touches no byte, and an append

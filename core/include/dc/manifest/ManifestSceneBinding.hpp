@@ -180,6 +180,81 @@ class ManifestSceneBinding {
   std::uint64_t droppedUnboundFrames() const { return dropUnboundFrames_; }
   std::uint64_t droppedUnboundBytes() const { return dropUnboundBytes_; }
 
+  // ===== ENC-1717 — discovered space (SPEC D10, §2.3) ========================
+  //
+  // The view is a canvas of X space; a stream source holds a bounded DISCOVERED
+  // part of it. Each source.stream@1 source keeps a discovered-extent record:
+  // the half-open X intervals [x0, x1) it holds, sorted, disjoint, and merged
+  // where they touch. X is the record's x lane (the source's column `x`), in
+  // its units. A source.columns@1 source has no x lane, so it has no extents.
+  //
+  //   * A live append (ingestFrame / ingestColumns) is CONTIGUOUS with the live
+  //     data before it: it discovers [min(new x, previous live end), max(new x)]
+  //     (closed on the right, so stored as [lo, nextafter(hi))). Space between
+  //     a region and the live tail stays undiscovered until something covers it.
+  //   * A region (ingestRegion) discovers exactly [x0, x1) — also when it holds
+  //     no records: that space is discovered-and-EMPTY, never an error and never
+  //     filled with a guess (SPEC §2.3, Nick 2026-11-30).
+  //   * evictOutside drops every row, and every part of an extent, outside the
+  //     bound — and nothing inside it.
+  //
+  // Mechanism only: no policy decides when to request or evict (that is the
+  // discover.* units, ENC-1718), and nothing here knows a transport.
+  struct XInterval {
+    double x0{0.0};  // inclusive
+    double x1{0.0};  // exclusive
+    bool operator==(const XInterval& o) const { return x0 == o.x0 && x1 == o.x1; }
+  };
+
+  // The discovered extents of source `sourceId`, ascending. Empty for an
+  // unknown source, a source with no x lane, or one nothing has discovered.
+  std::vector<XInterval> discoveredExtents(const std::string& sourceId) const;
+
+  struct RegionResult {
+    ManifestResult result;
+    std::size_t ingestedRecords{0};  // region records ingested (per source bound)
+    std::size_t replacedRows{0};     // held rows the region superseded (per source)
+    // The first row index (of any source) whose bytes changed; every row before
+    // it was left as it was and is not re-encoded. SIZE_MAX when nothing moved.
+    std::size_t firstChangedRow{static_cast<std::size_t>(-1)};
+  };
+
+  // Ingest the data of region [x0, x1) of stream `stream` (the schema's name)
+  // into every loaded source bound to it, wherever in X it lies — before the
+  // head, after it, or into a gap. `records` is whole records in the stream's
+  // D9 layout [x][fields...], f32 LE, stride schema.strideBytes(), with NO
+  // 13-byte frame header: a region and a live frame carry the same records.
+  //
+  // The region is AUTHORITATIVE for the x values it carries: a held row at one
+  // of those x values is replaced by the region's row(s) at it. Held rows at
+  // every other x are kept, so re-ingesting a region adds nothing twice and an
+  // empty reply never deletes live data. Rows stay sorted by x (stable: rows
+  // of equal x keep their arrival order), and only the rows from the first one
+  // that moved are re-encoded (Manifest::rowsChanged). The result's draw items
+  // and store bytes equal ingesting the same rows in x order.
+  //
+  // A stream source's rows are ALWAYS sorted by x: a live append that is not
+  // a tail write (behind the held tail — e.g. after a region past the head — or
+  // out of order within itself) is merged by x too, after held rows of equal x.
+  //
+  // Refused, with nothing changed: no manifest; an unregistered stream or one
+  // no loaded source uses; a non-finite or empty span; a payload that is not
+  // whole records; a non-finite value; a record whose x is outside [x0, x1).
+  RegionResult ingestRegion(const std::string& stream, double x0, double x1,
+                            const std::uint8_t* records, std::size_t len);
+
+  struct EvictResult {
+    ManifestResult result;
+    std::size_t evictedRows{0};
+  };
+
+  // Keep only the rows of stream source `sourceId` whose x lies in [x0, x1),
+  // and clip its discovered extents to it. Rows dropped this way are re-encoded
+  // by a repack of that source's marks (a shrink); the view, fits and
+  // auto-domains forget them. Refused (nothing changed) with no manifest, an
+  // unknown source or one with no x lane, or a non-finite / empty bound.
+  EvictResult evictOutside(const std::string& sourceId, double x0, double x1);
+
   // ENC-1711 — the render surface size in pixels (the host's render(w,h)). A
   // manifest with `layout.pane@1` needs it to turn gutter reservations (pixels)
   // into a plot box (clip); with no reservation the plot box is the pane at any
@@ -280,7 +355,32 @@ class ManifestSceneBinding {
  private:
   struct Rows {
     std::size_t count{0};
+    // ENC-1717 — discovered space, for a source with an x lane (a stream).
+    std::vector<XInterval> extents;  // ascending, disjoint, non-touching
+    bool hasLiveEnd{false};
+    double liveEnd{0.0};  // exclusive end of the live data seen (never evicted)
   };
+
+  // ENC-1717 helpers.
+  // The x column's buffer id of a source with an x lane (0 when it has none).
+  Id xColumnOf(const ManifestModel::Source& src) const;
+  static void addExtent(std::vector<XInterval>& ext, XInterval iv);
+  // Record a live append of `n` rows whose x values are `xs` (after it is in).
+  void noteLiveAppend(Rows& rows, const float* xs, std::size_t n);
+  // Replace whole columns of the given sources, tell the manifest which rows
+  // moved, and rebuild; roll every column back and repair the view on failure.
+  struct Replacement {
+    const ManifestModel::Source* src{nullptr};
+    std::vector<std::vector<std::uint8_t>> cols;  // one per source column
+    std::size_t rows{0};
+    std::size_t fromRow{0};  // first row that differs from what is held
+  };
+  // `liveAppend`: the new rows are a live append (merged by x), so follow.live@1
+  // may resume on them; a region or an eviction is not.
+  ManifestResult replaceRows(std::vector<Replacement>& repl, bool liveAppend = false);
+  // Re-load the manifest and repack from the (restored) columns after a failed
+  // rebuild, keeping the user's view (shared with appendRows).
+  void recoverView(const ViewInputState& viewBefore);
 
   struct MarkIds {
     Id geometry{0};
@@ -307,6 +407,9 @@ class ManifestSceneBinding {
     std::vector<Rewrite> rewrites;
   };
   ManifestResult appendRows(std::vector<StagedRows>& staged);
+  // ENC-1717 — an append that is not a tail write (rows behind the held tail,
+  // or out of order among themselves): merged by x through replaceRows.
+  ManifestResult mergeAppend(std::vector<StagedRows>& staged);
 
   // ENC-1721 — a latestPerBucket source's index: bucket x (f32 bits, -0 folded
   // to +0) -> the row holding it. Built lazily from the x column, so rows that

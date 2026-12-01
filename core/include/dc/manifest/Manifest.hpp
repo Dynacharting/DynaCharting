@@ -262,6 +262,24 @@ class Manifest {
   // Forget what update() has packed: the next update() repacks every mark.
   void resetIncremental() { packed_.clear(); }
 
+  // ENC-1717 — the rows of `tableId` changed in a way that is NOT an append
+  // (SPEC D10: a region ingested out of order, rows evicted outside a bound).
+  // Rows [0, fromRow) are byte-for-byte what they were; everything from
+  // `fromRow` on may have moved. `shrank` is true when the table now holds
+  // fewer rows than before.
+  //
+  // The next update() then re-encodes ONLY rows [fromRow, n) of the table's
+  // marks through the incremental path (compileInto, ENC-1710) when the table
+  // did not shrink and no scale mapping moved; a shrink repacks them (eviction
+  // is not the hot path). The O(Δ) streaming state that assumed append-only
+  // columns — the scales' auto-domains, the fit policies' folds, the view's
+  // discovered extent — is dropped and refolded from row 0 (a scan, not an
+  // encode). And the change is not an append, so it does not make
+  // follow.live@1 resume following.
+  // `liveAppend`: the change IS a live append (merged by x because it was not a
+  // tail write), so follow.live@1 may resume on it as on any append.
+  void rowsChanged(Id tableId, std::size_t fromRow, bool shrank, bool liveAppend = false);
+
   // ----- accessors (post-load / post-build) ---------------------------------
 
   const std::string& id() const { return model_.manifestId; }
@@ -395,6 +413,9 @@ class Manifest {
   // discovered extent, so an append folds only its new rows (O(Δ), ENC-1710).
   std::unordered_map<std::string, std::size_t> extentRows_;
   std::string viewError_;  // why there is no view X scale ("" when there is one)
+  // ENC-1717 — set by rowsChanged(), consumed by the next runFits / updateView.
+  bool fitRescan_{false};     // the fit policies refold from row 0
+  bool rowsNotAppend_{false};  // the row growth since the last build is not an append
 };
 
 }  // namespace dc

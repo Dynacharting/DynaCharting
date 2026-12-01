@@ -200,6 +200,11 @@ struct ManifestModel {
     // Re-fold the auto-domain over the live columns (O(Δ)). Set by the scale's
     // unit when it binds a domainFrom; build() calls it and knows no scale class.
     std::function<void(const TableStore&, const BufferByteSource&)> refold;
+    // ENC-1717 — forget everything the auto-domain has folded (its domain goes
+    // back to empty), so the next refold folds every row from 0. `refold` assumes
+    // an append-only column; a region inserted before the head, or rows evicted,
+    // is not an append (Manifest::rowsChanged calls this). Set with `refold`.
+    std::function<void()> resetDomain;
 
     bool acceptsDType(DType d) const {
       for (DType a : accepts)
@@ -254,6 +259,10 @@ struct ManifestModel {
     const TableStore& tables;
     const BufferByteSource& src;
     const std::vector<FitSeries>& series;
+    // ENC-1717 — true when the rows a policy has seen were not only appended to
+    // (a region inserted before the head, rows evicted): a policy that keeps
+    // O(Δ) streaming state must drop it and fold every row again.
+    bool rescan{false};
   };
   // Returns false when the policy has nothing to fit yet (no rows / an empty
   // window); the previous fit is then held.
