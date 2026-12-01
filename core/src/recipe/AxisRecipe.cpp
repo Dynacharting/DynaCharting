@@ -268,29 +268,15 @@ RecipeBuildResult AxisRecipe::build() const {
   return result;
 }
 
-// Helper: build glyph instances for a text label at a given position
+// Helper: build glyph instances for a text label at a given position.
+// ENC-1810: through layoutText, so each quad carries the glyph's SDF margin
+// (the outer half of the AA ramp) like every other textSDF@1 run.
 static void buildLabelGlyphs(const GlyphAtlas& atlas, const char* text,
                                float startX, float baselineY, float fontSize,
                                float glyphPx, std::vector<float>& out, int& count) {
-  float cursorX = startX;
-  float scale = fontSize / glyphPx;
-
-  for (const char* p = text; *p; p++) {
-    const GlyphInfo* g = atlas.getGlyph(static_cast<std::uint32_t>(*p));
-    if (!g) continue;
-    if (g->w <= 0 || g->h <= 0) {
-      cursorX += g->advance * scale;
-      continue;
-    }
-    float x0 = cursorX + g->bearingX * scale;
-    float y1 = baselineY + g->bearingY * scale;
-    float y0 = y1 - g->h * scale;
-    float x1 = x0 + g->w * scale;
-    out.push_back(x0); out.push_back(y0); out.push_back(x1); out.push_back(y1);
-    out.push_back(g->u0); out.push_back(g->v0); out.push_back(g->u1); out.push_back(g->v1);
-    count++;
-    cursorX += g->advance * scale;
-  }
+  const TextLayoutResult r = layoutText(atlas, text, startX, baselineY, fontSize, glyphPx);
+  out.insert(out.end(), r.glyphInstances.begin(), r.glyphInstances.end());
+  count += r.glyphCount;
 }
 
 const char* AxisRecipe::chooseFormat(float step) {

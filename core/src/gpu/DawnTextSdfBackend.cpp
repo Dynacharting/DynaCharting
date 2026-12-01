@@ -50,7 +50,9 @@ constexpr std::uint32_t kGlyphStride = 32;
 //     parity). The position is transformed by the mat3 then y-flipped to NDC.
 //   * The fragment samples the R8 atlas at v_uv and turns it into coverage with
 //     DC_TEXTSDF_COVERAGE_WGSL (dc/text/SdfCoverage.hpp, ENC-1810): a linear ramp
-//     one SCREEN pixel wide, its width taken from dpdx/dpdy of the sample. It
+//     one SCREEN pixel wide, its width from dpdx/dpdy of the atlas UV times
+//     the encoding's fixed slope per texel (NOT of the sample, which cancels
+//     on ~1 px strokes; see the header). It
 //     replaced the GL-era smoothstep(0.45, 0.55, dist), a fixed band in field
 //     units that was ~0.65 px wide at 13 px text — effectively aliased. Output is
 //     vec4(u_color.rgb, u_color.a * a) under the default Normal alpha blend.
