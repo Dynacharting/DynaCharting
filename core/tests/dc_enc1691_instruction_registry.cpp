@@ -337,8 +337,9 @@ int main() {
   // includeZero). ENC-1695 added source.stream@1. ENC-1698 the 2 follow units
   // (live, holdOnPan); ENC-1696 axis.x@1 and axis.y@1. ENC-1718 the 2 discover
   // units (onEnter, bound). ENC-1796 font.resource@1. ENC-1786 discover.start@1.
-  check(reg.all().size() == 36u,
-        "C: 35 built-in units + the test unit are registered (got " +
+  // ENC-1795 play.frames@1.
+  check(reg.all().size() == 37u,
+        "C: 36 built-in units + the test unit are registered (got " +
             std::to_string(reg.all().size()) + ")");
 
   // Registration refuses a duplicate key, a bad major and a unit with no apply.
