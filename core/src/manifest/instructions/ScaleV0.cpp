@@ -43,6 +43,7 @@ ManifestResult applyV0Scale(const InstructionNode& node, ManifestModel& m,
   decl.instruction = node.def.key();
   decl.type = kind.type;
   decl.accepts = kind.accepts;
+  decl.acceptsStreamX = kind.acceptsStreamX;
   decl.scale = kind.make();
 
   // range
@@ -107,12 +108,12 @@ ManifestResult applyV0Scale(const InstructionNode& node, ManifestModel& m,
                 node.where + ": domainFrom field '" + f +
                     "' is not a column of source '" + dataId + "'"};
       }
-      // §6.1 #2: the column dtype must be accepted by the scale.
+      // §6.1 #2: the column dtype must be accepted by the scale (ENC-1748:
+      // scale.time@1 also takes a stream's ordinal x lane).
       const DType dt = src->columns[cit->second].dtype;
-      if (!decl.acceptsDType(dt)) {
-        return {ManifestStatus::DTypeMismatch,
-                node.where + " rejects field '" + f + "' of dtype '" +
-                    toString(dt) + "'"};
+      const std::string why = ManifestModel::bindColumnToScale(decl, *src, f, dt);
+      if (!why.empty()) {
+        return {ManifestStatus::DTypeMismatch, node.where + " " + why};
       }
     }
     decl.domainTable = src->tableId;
@@ -125,10 +126,12 @@ ManifestResult applyV0Scale(const InstructionNode& node, ManifestModel& m,
     // the scale exactly as a fresh load would (refold skips a column with no
     // rows). The scale object outlives `decl` (it moves into the model).
     decl.resetDomain = [bind = kind.bind, s = decl.scale.get(), tid = decl.domainTable,
-                        fields, nice = decl.nice, target = decl.niceTarget]() {
+                        fields, nice = decl.nice, target = decl.niceTarget,
+                        stream = decl.ordinalStream]() {
       ManifestModel::ScaleEntry e;
       e.nice = nice;
       e.niceTarget = target;
+      e.ordinalStream = stream;
       bind(s, tid, fields, e);
       s->setDomain(Domain{});
     };

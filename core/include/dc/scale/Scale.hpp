@@ -364,6 +364,14 @@ class TimeScale : public Scale {
   void bindColumn(Id tableId, std::string columnName);
   bool hasBoundColumn() const { return bound_; }
 
+  // ENC-1748 — bind a stream's f32 ORDINAL x lane instead (a bar number; the
+  // wall-clock time is t = baseMs + x * periodMs from the stream schema's time
+  // basis, which the manifest layer holds). The domain is then in the lane's
+  // own units (bars), so it folds f32 like LinearScale; the time basis is
+  // applied where time is presented (axis ticks), never to the domain.
+  void bindOrdinalColumn(Id tableId, std::string columnName);
+  bool ordinalBound() const { return bound_ && ordinal_; }
+
   // Fold the bound Timestamp column's NEW tail rows (O(Δ)), adopt the running
   // [min,max] (epoch-ms, f64) as the domain, and re-pin the base epoch to the
   // domain min. Returns false if no column is bound, the column is missing/not a
@@ -378,6 +386,7 @@ class TimeScale : public Scale {
   Id boundTable_{kInvalidId};
   std::string boundColumn_;
   bool bound_{false};
+  bool ordinal_{false};  // ENC-1748: the bound column is an f32 bar ordinal
 };
 
 // ===========================================================================

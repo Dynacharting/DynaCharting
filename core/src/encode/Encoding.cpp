@@ -50,10 +50,15 @@ std::optional<double> Encoding::resolve(Channel ch, std::size_t rowIndex,
   // base-relative offset (range position depends only on the difference) yields
   // the identical range value with NO epoch-ms→f32 narrowing anywhere. This is the
   // minimal, additive wiring of the timestamp→encode path (the ENC-605 gap).
-  if (b->scale && b->scale->type() == ScaleType::Time) {
+  //
+  // ENC-1748: a TimeScale may instead map a stream's f32 ORDINAL x lane (a bar
+  // number; its domain is in bars). That column is not a timestamp, so it takes
+  // the f32 path below, exactly as a linear scale would.
+  ColumnView<std::int64_t> tcol;
+  if (b->scale && b->scale->type() == ScaleType::Time &&
+      (tcol = tables.viewTimestamp(tableId, b->field, src)).valid()) {
     const auto* ts = static_cast<const TimeScale*>(b->scale);
-    ColumnView<std::int64_t> tcol = tables.viewTimestamp(tableId, b->field, src);
-    if (!tcol.valid() || rowIndex >= tcol.count) return std::nullopt;
+    if (rowIndex >= tcol.count) return std::nullopt;
     const double epochMs = static_cast<double>(tcol[rowIndex]);  // i64 -> f64 lossless
     const float offsetF32 = ts->normalizedOffsetF32(epochMs);    // small relative f32
     // map(base + offset) == map(epochMs): map() subtracts the domain min (== base),
