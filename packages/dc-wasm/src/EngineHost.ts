@@ -12,7 +12,7 @@
  *   applyDataBatch(buffer)  -> DcEngineHost.applyDataBatch(bytes)
  *   enqueueData(buffer)     -> queue, drained into applyDataBatch on render
  *   render frame            -> DcEngineHost.render(w,h) + blit framebuffer -> canvas
- *   pick(x,y)               -> DcEngineHost.pick(w,h,x,y) -> { drawItemId } | null
+ *   pick(x,y)               -> DcEngineHost.pick(w,h,x,y) -> { drawItemId, instanceIndex, rowId } | null
  *   getStats()              -> DcEngineHost.stats() + JS-queue counters
  *
  * CANVAS BINDING: the WASM renderer renders OFFSCREEN and reads the framebuffer
@@ -47,8 +47,23 @@ import {
 } from "./thumbnail";
 import { EventSurface, type EventSurfaceOptions } from "./interaction/EventSurface";
 
-// ---- Public types: re-exported to MATCH @repo/engine-host exactly ----------
-export type PickResult = { drawItemId: number } | null;
+// ---- Public types: re-exported to match @repo/engine-host (retired), except ----
+// ---- PickResult, which since ENC-1881 also carries the row ------------------
+/**
+ * A hit, or null for a miss. Mirrors the C++ `dc::DawnPickResult` (ENC-1881):
+ *   - `drawItemId` — the hit DrawItem's full id (a manifest mark's id included).
+ *   - `instanceIndex` — the hit instance within that DrawItem; for a manifest mark
+ *     it is the hit ROW, in the source's shown rows in their sorted order. null
+ *     (C++ -1) where the pick has no per-instance pass: line, candle and
+ *     points@1 marks resolve the mark but not the row.
+ *   - `rowId` — the durable source row id from the PickInstanceTable; null (C++
+ *     -1) when none is registered, which is always the case for a manifest mark.
+ */
+export type PickResult = {
+  drawItemId: number;
+  instanceIndex: number | null;
+  rowId: number | null;
+} | null;
 
 export type EngineStats = {
   /** CPU wall-clock inside DawnSceneRenderer::render — the scene walk, the
@@ -335,7 +350,7 @@ export class EngineHost {
   private readonly MAX_QUEUE = 512;
 
   private lastErrors: EngineError[] = [];
-  private lastPick: number | null = null;
+  private lastPick: PickResult = null;
 
   // The interaction event surface (ENC-634/D4), created lazily by
   // attachInteraction() and torn down on shutdown().
@@ -1310,12 +1325,13 @@ export class EngineHost {
       // Fire-and-forget async refresh through the single-flight gate
       // (ENC-1873); pickAsync updates lastPick when it resolves.
       this.pickAsync(x, y)
-        .then(() => this.hud?.setPick?.(this.lastPick))
+        .then(() => this.hud?.setPick?.(this.lastPick?.drawItemId ?? null))
         .catch(() => {
           /* ignore transient pick failures */
         });
     }
-    return this.lastPick !== null ? { drawItemId: this.lastPick } : null;
+    // A copy: the caller may keep or change it without touching lastPick.
+    return this.lastPick ? { ...this.lastPick } : null;
   }
 
   // -------------------- interaction event surface (ENC-634/D4) --------------
@@ -1411,16 +1427,31 @@ export class EngineHost {
     const generation = this.generation;
     this.rendering = true;
     let id: number;
+    let instanceIndex = -1;
+    let rowId = -1;
     try {
       id = await core.pick(w, h, px, row);
+      // ENC-1881: the rest of the result, read while the gate is still held so
+      // no other pick can overwrite it. Neither call suspends.
+      if (generation === this.generation && id > 0) {
+        instanceIndex = core.pickInstanceIndex();
+        rowId = core.pickRowId();
+      }
     } finally {
       // A pick that outlived a shutdown releases nothing: the gate, the queues
       // and lastPick now belong to whatever core came after it.
       if (generation === this.generation) this.releaseAsync(true);
     }
     if (generation !== this.generation) return null;
-    this.lastPick = id > 0 ? id : null;
-    return this.lastPick !== null ? { drawItemId: this.lastPick } : null;
+    this.lastPick =
+      id > 0
+        ? {
+            drawItemId: id,
+            instanceIndex: instanceIndex >= 0 ? instanceIndex : null,
+            rowId: rowId >= 0 ? rowId : null,
+          }
+        : null;
+    return this.lastPick;
   }
 
   /** Release the single-flight gate a suspending core call held (render or

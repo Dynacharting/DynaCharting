@@ -2899,6 +2899,23 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858; item 5 — every browser pick trapped — RETIRED by ENC-1873)* 🟠
 
+> **ENC-1881 (2026-12-02): the row now crosses the wasm boundary.** `pick` keeps returning the id;
+> the rest of the `DawnPickResult` is kept from the last pick and read with `pickInstanceIndex()` /
+> `pickRowId()`, which do not suspend, and `EngineHost.pickAsync` reads them while it still holds
+> the single-flight gate, so `PickResult` is `{ drawItemId, instanceIndex, rowId }` with the C++
+> semantics (−1 → `null`). For a manifest mark `instanceIndex` is the row in the source's shown,
+> sorted rows; `rowId` is `null` (item 2's note: no `PickInstanceTable` rows are registered). The
+> row resolves only where the C++ pick has a per-instance pass — `mark.rect` (`instancedRect@1`)
+> and the colour rect/point pipelines; a `mark.line` (`lineAA@1`), `mark.candle` or `mark.point`
+> (`points@1`) reports the mark with `instanceIndex` `null`, exactly as natively. `EventSurface`'s
+> hover/selection signals still carry the DrawItem id only. Proved in Chrome 158 on nvidia / ampere
+> (`isFallbackAdapter` false, the harness's flags) on `manifest-play.html?play=0&region=0&mark=rect`
+> — 20 bars located from a canvas-only capture by colour, not by the pick — at DPR 1 and 2: real
+> CDP clicks on bars 0, 1, 7, 13, 18, 19 (and 13 near its top) report `1879048209` with
+> `instanceIndex` equal to the bar, the gap between bars 7 and 8 reports `null`; the same run
+> with `origin/main`'s `EngineHost.ts` and wasm reports the id only (7 failures).
+> `EngineHost.pick.test.ts`'s ENC-1881 block is 4 of its first 5 red against `origin/main`'s `EngineHost.ts`; a read of the row after the gate opens turns its gate-order case red.
+
 > **ENC-1873 (2026-12-02):** item (5) is **RETIRED**, and it was three bugs on one path, all in
 > TypeScript — the wasm is unchanged. (a) **The trap.** `core.pick()` suspends under ASYNCIFY exactly
 > as `core.render()` does, but only `renderOnce` took `EngineHost`'s single-flight gate
@@ -2931,8 +2948,8 @@ frames; (6) literal domains or `fit.fixed@1`.
 > the line's mirror resolves `null`, 20 concurrent `pickAsync` calls all resolve to the line — at
 > DPR 1 (900×565) and DPR 2 (1800×1304). The same run with `origin/main`'s `EngineHost.ts` traps as
 > the ticket describes. `EngineHost.pick.test.ts` (5 of 6 red on `origin/main`) and the DPR case in
-> `EventSurface.test.ts` (red on `origin/main`) hold it. What a click still does **not** carry is
-> the row: the browser `pick` returns the DrawItem id only, so `instanceIndex` (item 2) is native-only.
+> `EventSurface.test.ts` (red on `origin/main`) hold it. What a click still did **not** carry was
+> the row: the browser `pick` returned the DrawItem id only — fixed by ENC-1881 (above).
 
 > **ENC-1858 (2026-12-01):** item (2) is **RETIRED**. The id pass no longer writes a DrawItem's
 > id into the pixel; it writes the item's **1-based ordinal in that pass's walk** and maps the
@@ -3001,11 +3018,16 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
 grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 7 (0 before ENC-1858; item 2)
 grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
 grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
-npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 6 passed (5 red before ENC-1873; item 5)
+npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 15 passed (5 red before ENC-1873; item 5;
+                                                             # the ENC-1881 block 4 of 5 red before it)
+node packages/dc-wasm/scripts/validate-node.mjs | grep pickInstanceIndex  # PASS (ENC-1881 export)
 # item 5, live: showcase dev server + Chrome with the harness's three hardware flags, then in the
 # page's console on /manifest-play.html?play=0&region=0, with (x, y) a pixel on the drawn line:
 #   const s = __engine.attachInteraction()  // click the line, then: s.store.get('selection').rows
-#   await __engine.pickAsync(x, y)          // { drawItemId: 1879048209 } (trapped before ENC-1873)
+#   await __engine.pickAsync(x, y)          // { drawItemId: 1879048209, instanceIndex: null, rowId: null }
+#                                           //   (trapped before ENC-1873; a line has no row)
+# ENC-1881, live: /manifest-play.html?play=0&region=0&mark=rect, click bar p (p-th from the left):
+#   __manifestPlay.clicks.at(-1).hit        // { drawItemId: 1879048209, instanceIndex: p, rowId: null }
 ```
 Falsification, run once by hand: restoring `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at
 `49d189d`) turns `dc_enc1846_pick_redraw` red — 7 failures. Building ENC-1858's extended test
@@ -3503,6 +3525,10 @@ above as shown, plus `pnpm test` 520/520 and `validate-node.mjs` PASS.
 > subsystems, EncodePass/LinearScale PRESENT, serializeScene/Recipe ABSENT. The gate was seen
 > to fail: with the -O0 artifact put back in place it exits **2**. The `--profiling-funcs`
 > wording further down is the ENC-1112 mechanism, kept as history.
+>
+> **Restamped by ENC-1881 (2026-12-02):** `pickInstanceIndex` and `pickRowId` bring the surface to
+> **46 methods**; the census still reads **87 of 199** members extracted, probe == committed artifact
+> byte for byte (sha256 `ad7c13bd…`), the zero-code subsystem list unchanged.
 >
 > **Restamped by ENC-1795 (2026-12-01):** `setPlayInput` and `playState` bring the surface to
 > **44 methods**; the census reads **87 of 199** members extracted (`PlayFrames.cpp` added), probe

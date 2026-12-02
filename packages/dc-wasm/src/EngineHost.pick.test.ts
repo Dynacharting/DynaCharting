@@ -13,16 +13,26 @@
 // suspending call is in flight, and the test decides when each one resolves.
 // It also checks the pick's row: the presented canvas is the readback
 // row-flipped (DC-L05), so a pick at presented (x, y) must read row h-1-y.
+//
+// ENC-1881: a pick reports the rest of the C++ DawnPickResult — the hit
+// instance (a manifest mark's row) and the durable row id — read from the core
+// after the pick resolves, while the gate is still held.
 
 import { describe, it, expect } from "vitest";
 import { EngineHost } from "./EngineHost";
 
 type Pending = { resolve: (v: number) => void; reject: (e: unknown) => void };
+type PickPending = Pending & {
+  /** Resolve the pick with the instance and row id the core then reports. */
+  hit: (id: number, instanceIndex: number, rowId: number) => void;
+};
 
 function harness(w = 300, h = 200) {
   let inFlight = 0;
   const reentries: string[] = [];
-  const picks: Array<{ args: number[] } & Pending> = [];
+  const picks: Array<{ args: number[] } & PickPending> = [];
+  // The core's last pick result: `pick` overwrites it, a miss included.
+  const last = { instanceIndex: -1, rowId: -1 };
   const renders: Pending[] = [];
   const guard = (name: string) => {
     if (inFlight > 0) reentries.push(name);
@@ -44,7 +54,29 @@ function harness(w = 300, h = 200) {
     });
   };
   const fakeCore = {
-    pick: (...args: number[]) => suspend("pick", (p) => picks.push({ args, ...p })),
+    pick: (...args: number[]) => {
+      last.instanceIndex = -1;
+      last.rowId = -1;
+      return suspend("pick", (p) =>
+        picks.push({
+          args,
+          ...p,
+          hit: (id, instanceIndex, rowId) => {
+            last.instanceIndex = instanceIndex;
+            last.rowId = rowId;
+            p.resolve(id);
+          },
+        }),
+      );
+    },
+    pickInstanceIndex: () => {
+      guard("pickInstanceIndex");
+      return last.instanceIndex;
+    },
+    pickRowId: () => {
+      guard("pickRowId");
+      return last.rowId;
+    },
     render: () => suspend("render", (p) => renders.push(p)),
     playState: () => {
       guard("playState");
@@ -91,7 +123,7 @@ describe("EngineHost: a pick holds the single-flight gate (ENC-1873)", () => {
     expect(t.reentries).toEqual([]);
 
     t.picks[0].resolve(1879048209);
-    await expect(p).resolves.toEqual({ drawItemId: 1879048209 });
+    await expect(p).resolves.toEqual({ drawItemId: 1879048209, instanceIndex: null, rowId: null });
     // The gate is open again.
     expect(t.host.playState()).toEqual({ frame: 0 });
     void t.host.renderOnce();
@@ -125,7 +157,7 @@ describe("EngineHost: a pick holds the single-flight gate (ENC-1873)", () => {
       t.picks[i].resolve(100 + i);
     }
     const got = await Promise.all(ps);
-    expect(got).toEqual([{ drawItemId: 100 }, { drawItemId: 101 }, { drawItemId: 102 }]);
+    expect(got).toEqual([100, 101, 102].map((drawItemId) => ({ drawItemId, instanceIndex: null, rowId: null })));
     expect(t.picks.map((p) => p.args[2])).toEqual([1, 2, 3]);
     expect(t.reentries).toEqual([]);
   });
@@ -180,13 +212,14 @@ describe("EngineHost: picks do not starve the chart's frames (ENC-1873)", () => 
     // The gate is open for a re-init at once, not held by the orphaned pick.
     expect(t.hp.rendering).toBe(false);
     t.hp.ready = true;
-    t.hp.core = { pick: () => Promise.resolve(5) };
+    t.hp.core = { pick: () => Promise.resolve(5), pickInstanceIndex: () => 2, pickRowId: () => -1 };
     t.hp.canvas = { width: 300, height: 200 };
-    await expect(t.host.pickAsync(1, 1)).resolves.toEqual({ drawItemId: 5 });
+    const fresh = { drawItemId: 5, instanceIndex: 2, rowId: null };
+    await expect(t.host.pickAsync(1, 1)).resolves.toEqual(fresh);
     // The old pick settles late: it neither answers nor overwrites lastPick.
     t.picks[0].resolve(99);
     await expect(p).resolves.toBeNull();
-    expect(t.hp.lastPick).toBe(5);
+    expect(t.hp.lastPick).toEqual(fresh);
   });
 });
 
@@ -204,5 +237,86 @@ describe("EngineHost: a pick reads the row under the presented pixel (ENC-1873)"
     expect(t.picks[1].args).toEqual([300, 200, 299, 0]);
     t.picks[1].resolve(0);
     await q;
+  });
+});
+
+describe("EngineHost: a pick reports the row, not just the mark (ENC-1881)", () => {
+  it("a hit carries the core's instance index and row id", async () => {
+    const t = harness();
+    const p = t.host.pickAsync(10, 20);
+    await flush();
+    t.picks[0].hit(1879048209, 7, 42);
+    await expect(p).resolves.toEqual({ drawItemId: 1879048209, instanceIndex: 7, rowId: 42 });
+    expect(t.reentries).toEqual([]);
+    // The sync pick() hands back the same last-known result.
+    expect(t.host.pick(10, 20)).toEqual({ drawItemId: 1879048209, instanceIndex: 7, rowId: 42 });
+  });
+
+  it("a manifest mark's row: instance index set, no durable row id (-1 -> null)", async () => {
+    const t = harness();
+    const p = t.host.pickAsync(10, 20);
+    await flush();
+    t.picks[0].hit(1879048209, 0, -1);
+    await expect(p).resolves.toEqual({ drawItemId: 1879048209, instanceIndex: 0, rowId: null });
+  });
+
+  it("a mark with no per-instance pass reports the mark and no row", async () => {
+    const t = harness();
+    const p = t.host.pickAsync(10, 20);
+    await flush();
+    t.picks[0].hit(1879048209, -1, -1);
+    await expect(p).resolves.toEqual({ drawItemId: 1879048209, instanceIndex: null, rowId: null });
+  });
+
+  it("concurrent picks each report their own row", async () => {
+    const t = harness();
+    const ps = [1, 2, 3].map((i) => t.host.pickAsync(i, i));
+    for (let i = 0; i < 3; i++) {
+      await flush();
+      t.picks[i].hit(100 + i, 10 + i, -1);
+    }
+    expect(await Promise.all(ps)).toEqual(
+      [0, 1, 2].map((i) => ({ drawItemId: 100 + i, instanceIndex: 10 + i, rowId: null })),
+    );
+    expect(t.reentries).toEqual([]);
+  });
+
+  it("the row is read before the gate opens, not under the frame that takes it", async () => {
+    // Releasing a pick starts a due frame at once (ENC-1873), and core.render()
+    // suspends: a read of the row after the release would enter the core
+    // mid-render, the corruption the gate exists to prevent.
+    const t = harness();
+    t.hp.running = true;
+    const p = t.host.pickAsync(10, 20);
+    await flush();
+    t.hp.frameDirty = true; // data arrived while the pick was suspended
+    t.picks[0].hit(1879048209, 5, -1);
+    await expect(p).resolves.toEqual({ drawItemId: 1879048209, instanceIndex: 5, rowId: null });
+    expect(t.renders).toHaveLength(1); // the frame did take the gate on release
+    expect(t.reentries).toEqual([]);
+  });
+
+  it("the sync pick() hands out a copy, not the host's own result", async () => {
+    const t = harness();
+    const p = t.host.pickAsync(10, 20);
+    await flush();
+    t.picks[0].hit(9, 3, -1);
+    await p;
+    const a = t.host.pick(10, 20)!;
+    a.instanceIndex = 99;
+    expect(t.host.pick(10, 20)).toEqual({ drawItemId: 9, instanceIndex: 3, rowId: null });
+  });
+
+  it("a miss is null, whatever the core held from an earlier hit", async () => {
+    const t = harness();
+    const a = t.host.pickAsync(1, 1);
+    await flush();
+    t.picks[0].hit(9, 4, 4);
+    await a;
+    const b = t.host.pickAsync(2, 2);
+    await flush();
+    t.picks[1].resolve(0);
+    await expect(b).resolves.toBeNull();
+    expect(t.host.pick(2, 2)).toBeNull();
   });
 });

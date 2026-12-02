@@ -19,7 +19,9 @@
  * the instance buffer you uploaded". So this class hit-tests the SAME instance
  * geometry it would upload to the engine, resolves the durable rowId, and threads it
  * through the SAME `HoverState.rowId` / selection lanes SignalStore already reserves
- * for the day the wasm gains per-instance pick. The value/brush channel needs no
+ * for the day the wasm gains per-instance pick. (ENC-1881: it now has — `pickAsync`
+ * reports `instanceIndex` and `rowId` — but this proof predates that and still
+ * hit-tests on the CPU; EventSurface does not yet route the row.) The value/brush channel needs no
  * pick at all — it rides the real EventSurface interval predicate end-to-end.
  *
  * Pure + DOM-free at its core (every behaviour is a plain method over data-space
@@ -208,7 +210,7 @@ export class InteractionProof {
    * Resolve the instance under a DATA-space point, or null. Iterates in reverse so
    * the LAST-drawn (topmost) instance wins on overlap — the CPU analogue of the
    * pick pass's front-to-back id resolution. This is the per-instance decode the
-   * shipped wasm cannot do (pick → drawItemId only, see file header).
+   * wasm pick lacked when this was written (it has it since ENC-1881 — see file header).
    */
   resolveInstanceAt(dataX: number, dataY: number): InstanceDatum | null {
     const inst = this.view.instances;
