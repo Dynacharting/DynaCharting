@@ -2636,6 +2636,18 @@ if (DC_BUILD_TESTS)
     target_link_libraries(dc_enc1830_points_redraw PRIVATE dc_gpu)
     add_test(NAME dc_enc1830_points_redraw COMMAND dc_enc1830_points_redraw)
 
+    # ENC-1846 — the pick pass gets the same rule: a mark whose rows are
+    # rewritten in place (a keyed per-key merge on a manifest mark.rect; an
+    # in-place triSolid buffer rewrite for the flat path) must hit-test its NEW
+    # rows. Picks once to warm the cache, rewrites, then requires a hit at the
+    # new position and a miss at the old one, with controls that frame 1 is the
+    # opposite. No adapter / Null backend is exit 3. LIMITATIONS.md DC-L-1846.
+    add_executable(dc_enc1846_pick_redraw
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1846_pick_redraw.cpp"
+    )
+    target_link_libraries(dc_enc1846_pick_redraw PRIVATE dc_gpu)
+    add_test(NAME dc_enc1846_pick_redraw COMMAND dc_enc1846_pick_redraw)
+
     # ENC-490 (P2.7) — lineAA@1 (anti-aliased thick lines) + dash patterns
     # (D28.1) on Dawn. Quad-expands each segment into a thick AA quad in the
     # vertex shader and does AA coverage falloff + dash on/off in the fragment
