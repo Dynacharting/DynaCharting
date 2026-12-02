@@ -2709,6 +2709,9 @@ remembered-empty space from (SPEC D-g, history = live). What it does not do:
    the fold knows nothing of kinds. treaty's `KeyRange` calls a range over a categorical key
    malformed in a *request*, so a consumer must not send one of these back as a request range.
 5. **One extent per stream per call**, folding all its frames; nothing accumulates across calls.
+   **`ok: false` can carry extents**: when the records went in and the discover step after them
+   failed (an eviction), the call reports the failure and the records it took. A consumer that
+   skips failed outcomes under-reports (independent review).
 6. **Size: +9,583 B of `.wasm`** (2,008,702 → 2,018,285). No new Embind method (46) and no new
    translation unit: one field on the `ingestFrame` result.
 

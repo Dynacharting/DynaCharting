@@ -425,6 +425,18 @@ int main() {
     check(dc::ManifestSceneBinding::extentsJson({q}) ==
               R"([{"stream":"a\"b\\c\u000a","ranges":[]}])",
           "G: a stream name is escaped");
+    // Review finding: a schema accepts a key name with control characters, and
+    // the JSON must still be valid (they were emitted raw).
+    dc::KeyRange kr;
+    kr.name = std::string("a\x07") + "b\n\"";
+    kr.dtype = dc::StreamKey::Dtype::Int64;
+    kr.lo.i = kr.hi.i = 1;
+    const std::string kj = dc::ManifestSceneBinding::extentsJson({{"s", {kr}}});
+    check(kj == R"([{"stream":"s","ranges":[{"key":"a\u0007b\u000a\"","lo":{"int64Value":"1"},"hi":{"int64Value":"1"}}]}])",
+          "G: a key name's control characters are escaped: " + kj);
+    bool raw = false;
+    for (unsigned char ch : kj) raw = raw || ch < 0x20;
+    check(!raw, "G: no raw control character in the JSON");
   }
 
   std::printf("H. the pure fold\n");
