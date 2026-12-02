@@ -59,7 +59,7 @@ const control = params.get('play') === '0';
 // `?mark=point` (ENC-1830): a dot chart instead of a line.
 const dots = params.get('mark') === 'point';
 // `?mark=rect` (ENC-1881): one bar per row, price +/- 0.02 wide, from the
-// bottom of the plot up to its size. The bar edges are formula columns over
+// bottom of the plot up to its size. The bar edges and base are formula columns over
 // the source, so the stream is unchanged. A frame's rows are sorted by
 // (time, price, level), so within the one frame shown row p is price p:
 // a click on bar p picks instanceIndex p.
@@ -82,7 +82,10 @@ const manifest: Record<string, unknown> = {
     ? {
         transforms: [
           { id: 'lo', in: 'book', op: 'formula', formula: { expr: `price-${BAR_HALF}`, as: 'x0' } },
-          { id: 'edges', in: 'lo', op: 'formula', formula: { expr: `price+${BAR_HALF}`, as: 'x1' } },
+          { id: 'hi', in: 'lo', op: 'formula', formula: { expr: `price+${BAR_HALF}`, as: 'x1' } },
+          // Every y of a fitted mark binds the fitted scale (DC-L-1697), so the
+          // bar's base is a column too: size*0, the bottom of the fixed 0..18.
+          { id: 'edges', in: 'hi', op: 'formula', formula: { expr: 'size*0', as: 'base' } },
         ],
       }
     : {}),
@@ -90,7 +93,7 @@ const manifest: Record<string, unknown> = {
     ? [
         { id: 'depth', type: 'rect', from: 'edges',
           encoding: { x: { scale: 'sx', field: 'x0' }, x2: { scale: 'sx', field: 'x1' },
-            y: { value: -1 }, y2: { scale: 'sy', field: 'size' }, color: { value: '#4fc3f7' } } },
+            y: { scale: 'sy', field: 'base' }, y2: { scale: 'sy', field: 'size' }, color: { value: '#4fc3f7' } } },
       ]
     : [
         // A line by default. `?mark=point` draws the same rows as a dot chart
