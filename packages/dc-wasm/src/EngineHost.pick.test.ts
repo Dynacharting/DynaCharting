@@ -19,7 +19,7 @@
 // after the pick resolves, while the gate is still held.
 
 import { describe, it, expect } from "vitest";
-import { EngineHost } from "./EngineHost";
+import { EngineHost, pointerCell } from "./EngineHost";
 
 type Pending = { resolve: (v: number) => void; reject: (e: unknown) => void };
 type PickPending = Pending & {
@@ -228,13 +228,14 @@ describe("EngineHost: a pick reads the row under the presented pixel (ENC-1873)"
     const t = harness(300, 200);
     const p = t.host.pickAsync(10.4, 0);
     await flush();
-    expect(t.picks[0].args).toEqual([300, 200, 10, 199]);
+    // ENC-1859: then the cell, x0 y0 x1 y1 — one pixel here (no layout size).
+    expect(t.picks[0].args).toEqual([300, 200, 10, 199, 10, 199, 10, 199]);
     t.picks[0].resolve(7);
     await p;
 
     const q = t.host.pickAsync(299.7, 199.6); // the last half-pixel is still the last pixel
     await flush();
-    expect(t.picks[1].args).toEqual([300, 200, 299, 0]);
+    expect(t.picks[1].args).toEqual([300, 200, 299, 0, 299, 0, 299, 0]);
     t.picks[1].resolve(0);
     await q;
   });
