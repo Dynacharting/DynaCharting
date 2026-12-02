@@ -2688,6 +2688,45 @@ real-Chrome zooms (NVIDIA ampere, DPR 1 and 2, Liberation Sans) in the ENC-1810 
 
 ---
 
+## DC-L-1890 — Only a LIVE keyed batch reports its per-key extent, and it reports every record it decoded 🟡
+
+**Claim.** ENC-1890 makes `ingestFrame` report, per KEYED stream, each declared key's `[min, max]`
+over the records the call took in (`FrameResult::extents`; on the browser `ManifestOutcome.extents`,
+protojson `KeyRange`s, INT64 as exact decimal strings). The bounds are the engine's own decode, so
+a COMPACT key reports `base + n * step` exactly as a FULL one reports itself (chart-fill SPEC D-m),
+and an event-time key past 2^53 stays exact (ENC-1838). It is what customer-layer ENC-1889 clears
+remembered-empty space from (SPEC D-g, history = live). What it does not do:
+
+1. **Live frames only.** `ingestRegion` / `ingestRegionRanges` report no extent: the caller already
+   holds the ranges it asked for, and a region reply is not live data landing.
+2. **Every decoded record counts, merge winner or not.** A record that LOSES the per-key merge
+   (lower or equal watermark, ENC-1784) still widens the extent, because its key has data. So the
+   extent can be wider than what the call changed — over-reporting, never under-reporting.
+3. **Nothing for the `[x][fields]` layout** (no declared keys), nor for a frame dropped as
+   unregistered or unbound, nor for a refused call or one whose keyed merge failed (nothing was
+   taken in).
+4. **A CATEGORICAL key is reported too**, over its label indices, because it is a declared key and
+   the fold knows nothing of kinds. treaty's `KeyRange` calls a range over a categorical key
+   malformed in a *request*, so a consumer must not send one of these back as a request range.
+5. **One extent per stream per call**, folding all its frames; nothing accumulates across calls.
+6. **Size: +9,583 B of `.wasm`** (2,008,702 → 2,018,285). No new Embind method (46) and no new
+   translation unit: one field on the `ingestFrame` result.
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1890_batch_extents --output-on-failure   # passes, "ALL PASS (0 failures)"
+pnpm exec vitest run packages/dc-wasm/src/EngineHost.manifest.test.ts -t ENC-1890   # 2 passed
+```
+
+**Working around it.** (2) none needed by ENC-1889 (over-forgetting only costs a re-ask). (4) skip
+keys a consumer cannot range over.
+
+**Ticket.** None.
+
+**Verified at** `81f9059`+ENC-1890, 2026-12-02 — both re-checks above as shown.
+
+---
+
 ## DC-L-1838 — A full-form event-time key is held as grid steps from the first value its stream delivers 🟡
 
 **Claim.** ENC-1838 makes the FULL form of a keyed stream's **event-time key** (INT64 ns, the
