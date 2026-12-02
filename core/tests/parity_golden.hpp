@@ -475,14 +475,14 @@ inline GoldenFrame renderDawn(const char* name, const SceneBuilder& builder, int
 struct PickProbe {
   int x{0};
   int y{0};
-  std::uint32_t expectId{0};
+  Id expectId{0};
 };
 
 struct PickResultRow {
   int x{0}, y{0};
   int queriedY{0};  // y actually handed to renderPick (mirrored under the knob)
-  std::uint32_t expectId{0};
-  std::uint32_t gotId{0};
+  Id expectId{0};
+  Id gotId{0};
   bool match{false};
 };
 

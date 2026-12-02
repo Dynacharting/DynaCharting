@@ -154,9 +154,9 @@ int main() {
                       res.rowId == expectRow;
       if (!ok) {
         std::fprintf(stderr,
-                     "  cell(c=%d,r=%d) px(%d,%d): id=%u inst=%d row=%d "
+                     "  cell(c=%d,r=%d) px(%d,%d): id=%llu inst=%d row=%d "
                      "(expect id=5 inst=%d row=%d)\n",
-                     c, r, px, py, res.drawItemId, res.instanceIndex, res.rowId,
+                     c, r, px, py, static_cast<unsigned long long>(res.drawItemId), res.instanceIndex, res.rowId,
                      idx, expectRow);
       }
       check(ok, "grid cell round-trip");
@@ -169,8 +169,8 @@ int main() {
 
   // A border-gap / corner click is background: no DrawItem, no instance, no row.
   auto bg = pick.renderPick(dev, scene, store, W, H, 2, 2);
-  std::printf("  corner (2,2): id=%u inst=%d row=%d (expect 0, -1, -1)\n",
-              bg.drawItemId, bg.instanceIndex, bg.rowId);
+  std::printf("  corner (2,2): id=%llu inst=%d row=%d (expect 0, -1, -1)\n",
+              static_cast<unsigned long long>(bg.drawItemId), bg.instanceIndex, bg.rowId);
   check(bg.drawItemId == 0, "corner -> no DrawItem");
   check(bg.instanceIndex == -1, "corner -> no instance");
   check(bg.rowId == -1, "corner -> no row id");
