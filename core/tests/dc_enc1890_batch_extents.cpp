@@ -139,7 +139,7 @@ std::string manifest(const std::vector<std::pair<std::string, std::vector<std::s
       keys += (k ? "," : "") + std::string("\"") + srcs[i].second[k] + "\"";
     sources += (i ? "," : "") + std::string(R"({"id":")") + id +
                R"(","type":"stream","stream":")" + srcs[i].first + R"(","keys":[)" + keys +
-               R"(],"fields":["v"],"keyForm":{"time":")" +
+               R"(],"fields":["v"],"consume":"latestPerBucket","keyForm":{"time":")" +
                (compactTime ? "compact" : "full") + R"("}})";
     scales += (i ? "," : "") + std::string(R"({"id":"sx)") + id +
               R"(","type":"linear","domainFrom":{"data":")" + id +
@@ -228,7 +228,7 @@ int main() {
   {
     Host h;
     check(h.mb.registerStreamSchema(schema("s", 7, {timeKey(false)})).ok() &&
-              loadOk(h, manifest({{"s", T}}, false)).ok(),
+              loadOk(h, manifest({{"s", T}}, false)),
           "A: schema + manifest load");
     const std::int64_t a = kBase + 7, b = kBase + 120 * kStep + 1, c = kBase + 60 * kStep + 3;
     const auto r = ingest(h, frame(7, recs({{c}, {b}, {a}}, T, false)));
@@ -249,9 +249,9 @@ int main() {
   {
     Host full, comp;
     check(full.mb.registerStreamSchema(schema("s", 7, {timeKey(false)})).ok() &&
-              loadOk(full, manifest({{"s", T}}, true)).ok() &&
+              loadOk(full, manifest({{"s", T}}, true)) &&
               comp.mb.registerStreamSchema(schema("s", 7, {timeKey(true)})).ok() &&
-              loadOk(comp, manifest({{"s", T}}, true)).ok(),
+              loadOk(comp, manifest({{"s", T}}, true)),
           "B: both hosts load (column held compact in both)");
     const std::vector<Rec> rs{{t0}, {t1}, {t2}};
     const auto rf = ingest(full, frame(7, recs(rs, T, false)));
@@ -264,7 +264,7 @@ int main() {
     // A compact key held FULL in the column (keyForm full) reports the same.
     Host cf;
     check(cf.mb.registerStreamSchema(schema("s", 7, {timeKey(true)})).ok() &&
-              loadOk(cf, manifest({{"s", T}}, false)).ok(),
+              loadOk(cf, manifest({{"s", T}}, false)),
           "B: compact wire, keyForm full loads");
     const auto rcf = ingest(cf, frame(7, recs(rs, T, true)));
     check(rcf.result.ok() && rcf.extents.size() == 1 && spanI(rcf.extents[0], "time", t0, t1),
@@ -277,7 +277,7 @@ int main() {
     Host h;
     check(h.mb.registerStreamSchema(schema("q", 9, {timeKey(compact), priceKey(compact)}))
                   .ok() &&
-              loadOk(h, manifest({{"q", TP}}, true)).ok(),
+              loadOk(h, manifest({{"q", TP}}, true)),
           tag + "schema + manifest load");
     const std::vector<Rec> rs{{t1, 101.0}, {t0, 103.25}, {t2, 100.75}, {t0, 100.5}};
     const auto r = ingest(h, frame(9, recs(rs, TP, compact)));
@@ -300,7 +300,7 @@ int main() {
     check(h.mb.registerStreamSchema(schema("s", 7, {timeKey(false)})).ok() &&
               h.mb.registerStreamSchema(schema("q", 9, {timeKey(false), priceKey(false)}))
                   .ok() &&
-              loadOk(h, manifest({{"s", T}, {"q", TP}}, false)).ok(),
+              loadOk(h, manifest({{"s", T}, {"q", TP}}, false)),
           "D: two streams load");
     auto bytes = cat(frame(9, recs({{t2, 104.0}}, TP, false)),
                      frame(7, recs({{t1}}, T, false)));
@@ -325,7 +325,7 @@ int main() {
   {
     Host h;
     check(h.mb.registerStreamSchema(schema("s", 7, {timeKey(true)})).ok() &&
-              loadOk(h, manifest({{"s", T}}, true)).ok(),
+              loadOk(h, manifest({{"s", T}}, true)),
           "E: load");
     check(ingest(h, frame(7, recs({{t0, 0, 0, 1.0f, 50}, {t1, 0, 0, 2.0f, 50}}, T, true)))
               .result.ok(),
@@ -352,7 +352,7 @@ int main() {
     Host h;
     check(h.mb.registerStreamSchema(schema("s", 7, {timeKey(false)})).ok() &&
               h.mb.registerStreamSchema(schema("u", 11, {timeKey(false)})).ok() &&
-              loadOk(h, manifest({{"s", T}}, false)).ok(),
+              loadOk(h, manifest({{"s", T}}, false)),
           "F: load (stream u registered, bound by nothing)");
     const auto good = frame(7, recs({{t0}}, T, false));
     auto bad = good;
@@ -375,7 +375,7 @@ int main() {
     check(x.mb.registerStreamSchema(
                   R"({"name":"bars","fields":[{"name":"v","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],"bufferId":3})")
                   .ok() &&
-              x.mb.load(R"({"version":"dc-manifest/1","id":"x","data":{"sources":[{"id":"b","type":"stream","stream":"bars","fields":["v"]}]},
+              x.mb.load(R"({"version":"dc-manifest/1","id":"x","data":{"sources":[{"id":"b","type":"stream","stream":"bars","fields":["v"],"consume":"append"}]},
 "scales":[{"id":"sx","type":"linear","domainFrom":{"data":"b","field":"x"},"range":"width"},{"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"m","type":"line","from":"b","pipeline":"line2d@1","encoding":{"x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"v"}}}],
 "fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":10}]})")
@@ -392,7 +392,7 @@ int main() {
     Host c;
     const std::vector<std::string> TS{"time", "side"};
     check(c.mb.registerStreamSchema(schema("c", 5, {timeKey(false), sideKey()})).ok() &&
-              loadOk(c, manifest({{"c", TS}}, false)).ok(),
+              loadOk(c, manifest({{"c", TS}}, false)),
           "F: time + categorical side loads");
     const auto cr = ingest(c, frame(5, recs({{t0, 0, 2}, {t1, 0, 1}}, TS, false)));
     check(cr.result.ok() && cr.extents.size() == 1 && cr.extents[0].ranges.size() == 2 &&
