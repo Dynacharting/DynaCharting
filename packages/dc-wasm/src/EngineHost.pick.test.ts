@@ -1,0 +1,168 @@
+// ENC-1873: every browser pick trapped ("memory access out of bounds").
+//
+// core.pick() suspends under ASYNCIFY exactly as core.render() does, and while
+// ANY suspending call is in flight nothing may enter the core: Embind hands
+// every call made in that window Asyncify.whenDone(), which steals the
+// suspended call's promise, and a second suspending call corrupts the rewind.
+// The host's single-flight gate (`rendering`) was taken by render() only, so a
+// pick let the rAF tick start a render and the page call playState() mid-pick.
+// In Chrome the page's tick got a Promise back from playState() and the pick's
+// rewind trapped.
+//
+// The fake core models that rule: every method throws if it is entered while a
+// suspending call is in flight, and the test decides when each one resolves.
+// It also checks the pick's row: the presented canvas is the readback
+// row-flipped (DC-L05), so a pick at presented (x, y) must read row h-1-y.
+
+import { describe, it, expect } from "vitest";
+import { EngineHost } from "./EngineHost";
+
+type Pending = { resolve: (v: number) => void; reject: (e: unknown) => void };
+
+function harness(w = 300, h = 200) {
+  let inFlight = 0;
+  const reentries: string[] = [];
+  const picks: Array<{ args: number[] } & Pending> = [];
+  const renders: Pending[] = [];
+  const guard = (name: string) => {
+    if (inFlight > 0) reentries.push(name);
+  };
+  const suspend = (name: string, push: (p: Pending) => void) => {
+    guard(name);
+    inFlight++;
+    return new Promise<number>((resolve, reject) => {
+      push({
+        resolve: (v) => {
+          inFlight--;
+          resolve(v);
+        },
+        reject: (e) => {
+          inFlight--;
+          reject(e);
+        },
+      });
+    });
+  };
+  const fakeCore = {
+    pick: (...args: number[]) => suspend("pick", (p) => picks.push({ args, ...p })),
+    render: () => suspend("render", (p) => renders.push(p)),
+    playState: () => {
+      guard("playState");
+      return { frame: 0 };
+    },
+    renderMessage: () => "",
+    framebufferWidth: () => 0,
+    framebufferHeight: () => 0,
+    framebuffer: () => new Uint8Array(0),
+    stats: () => ({
+      renderCpuMs: 0,
+      readbackMs: 0,
+      drawCalls: 0,
+      ingestedBytesThisFrame: 0,
+      uploadedBytesThisFrame: 0,
+      activeBuffers: 0,
+    }),
+    dispose: () => {},
+    delete: () => {},
+  };
+  const host = new EngineHost();
+  const hp = host as unknown as Record<string, unknown>;
+  hp.core = fakeCore;
+  hp.ready = true;
+  hp.canvas = { width: w, height: h } as HTMLCanvasElement;
+  hp.ctx2d = { putImageData: () => {}, drawImage: () => {} };
+  return { host, hp, picks, renders, reentries };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe("EngineHost: a pick holds the single-flight gate (ENC-1873)", () => {
+  it("nothing enters the core while a pick is suspended", async () => {
+    const t = harness();
+    const p = t.host.pickAsync(10, 20);
+    await flush();
+    expect(t.picks).toHaveLength(1);
+
+    // The rAF tick's render and the page's sync reads must all stay out.
+    await t.host.renderOnce();
+    expect(t.renders).toHaveLength(0);
+    expect(t.hp.frameDirty).toBe(true);
+    expect(t.host.playState()).toBeNull();
+    expect(t.reentries).toEqual([]);
+
+    t.picks[0].resolve(1879048209);
+    await expect(p).resolves.toEqual({ drawItemId: 1879048209 });
+    // The gate is open again.
+    expect(t.host.playState()).toEqual({ frame: 0 });
+    void t.host.renderOnce();
+    expect(t.renders).toHaveLength(1);
+    expect(t.reentries).toEqual([]);
+  });
+
+  it("a pick asked for mid-render waits for the render", async () => {
+    const t = harness();
+    const r = t.host.renderOnce();
+    expect(t.renders).toHaveLength(1);
+    const p = t.host.pickAsync(10, 20);
+    await flush();
+    expect(t.picks).toHaveLength(0);
+
+    t.renders[0].resolve(1);
+    await r;
+    await flush();
+    expect(t.picks).toHaveLength(1);
+    t.picks[0].resolve(0);
+    await expect(p).resolves.toBeNull();
+    expect(t.reentries).toEqual([]);
+  });
+
+  it("concurrent picks run one at a time, each with its own answer", async () => {
+    const t = harness();
+    const ps = [1, 2, 3].map((i) => t.host.pickAsync(i, i));
+    for (let i = 0; i < 3; i++) {
+      await flush();
+      expect(t.picks).toHaveLength(i + 1);
+      t.picks[i].resolve(100 + i);
+    }
+    const got = await Promise.all(ps);
+    expect(got).toEqual([{ drawItemId: 100 }, { drawItemId: 101 }, { drawItemId: 102 }]);
+    expect(t.picks.map((p) => p.args[2])).toEqual([1, 2, 3]);
+    expect(t.reentries).toEqual([]);
+  });
+
+  it("a failed pick releases the gate", async () => {
+    const t = harness();
+    const p = t.host.pickAsync(1, 1);
+    await flush();
+    t.picks[0].reject(new Error("boom"));
+    await expect(p).rejects.toThrow("boom");
+    expect(t.host.playState()).toEqual({ frame: 0 });
+  });
+
+  it("a pick waiting for the gate resolves null on shutdown", async () => {
+    const t = harness();
+    void t.host.renderOnce();
+    const p = t.host.pickAsync(1, 1);
+    await flush();
+    t.host.shutdown();
+    await expect(p).resolves.toBeNull();
+    expect(t.picks).toHaveLength(0);
+  });
+});
+
+describe("EngineHost: a pick reads the row under the presented pixel (ENC-1873)", () => {
+  it("presented (x, y) picks readback row h-1-y (DC-L05)", async () => {
+    const t = harness(300, 200);
+    const p = t.host.pickAsync(10.4, 0);
+    await flush();
+    expect(t.picks[0].args).toEqual([300, 200, 10, 199]);
+    t.picks[0].resolve(7);
+    await p;
+
+    const q = t.host.pickAsync(0, 199);
+    await flush();
+    expect(t.picks[1].args).toEqual([300, 200, 0, 0]);
+    t.picks[1].resolve(0);
+    await q;
+  });
+});
