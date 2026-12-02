@@ -304,4 +304,41 @@ ManifestResult keyColumnValue(const StreamKey& key, const KeyedColumns::Key& k,
   return {};
 }
 
+// ENC-1890 — the per-key extent of decoded records. The values are the decoded
+// ones (KeyedColumns holds base + n * step for a COMPACT key), so the form on
+// the wire never shows; nothing here knows what any key means.
+void foldKeyExtents(const StreamSchema& schema, const KeyedColumns& c,
+                    std::vector<KeyRange>& io) {
+  if (c.count == 0) return;
+  if (io.empty()) {
+    io.resize(schema.keys.size());
+    for (std::size_t k = 0; k < schema.keys.size(); ++k) {
+      KeyRange& r = io[k];
+      r.key = static_cast<int>(k);
+      r.name = schema.keys[k].name;
+      r.dtype = schema.keys[k].dtype;
+      if (r.dtype == StreamKey::Dtype::Int64)
+        r.lo.i = r.hi.i = c.keys[k].i64[0];
+      else
+        r.lo.f = r.hi.f = c.keys[k].f64[0] == 0.0 ? 0.0 : c.keys[k].f64[0];
+    }
+  }
+  for (std::size_t k = 0; k < io.size() && k < c.keys.size(); ++k) {
+    KeyRange& r = io[k];
+    if (r.dtype == StreamKey::Dtype::Int64) {
+      for (std::size_t i = 0; i < c.count; ++i) {
+        const std::int64_t v = c.keys[k].i64[i];
+        if (v < r.lo.i) r.lo.i = v;
+        if (v > r.hi.i) r.hi.i = v;
+      }
+    } else {
+      for (std::size_t i = 0; i < c.count; ++i) {
+        const double v = c.keys[k].f64[i] == 0.0 ? 0.0 : c.keys[k].f64[i];  // -0.0 is 0.0
+        if (v < r.lo.f) r.lo.f = v;
+        if (v > r.hi.f) r.hi.f = v;
+      }
+    }
+  }
+}
+
 }  // namespace dc

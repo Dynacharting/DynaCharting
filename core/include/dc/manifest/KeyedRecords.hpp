@@ -109,4 +109,14 @@ ManifestResult keyColumnValue(const StreamKey& key, const KeyedColumns::Key& k,
                               std::size_t row, bool compact, float& out,
                               std::int64_t fullBase = 0);
 
+// ENC-1890 — widen `io` to the min and max of every key of `c`'s records: one
+// KeyRange per schema key, in schema order, INCLUSIVE and in the key's own
+// units and dtype — the DECODED value, so a COMPACT key reports base + n * step,
+// exactly as a FULL one reports itself, and an INT64 key stays exact (ENC-1838).
+// `io` empty starts from `c`'s first record; `c` with no records leaves it as it
+// is. -0.0 is reported as +0.0 (one key, as keyTupleOf). Generic over the
+// schema: every key is folded, a CATEGORICAL one over its label indices.
+void foldKeyExtents(const StreamSchema& schema, const KeyedColumns& c,
+                    std::vector<KeyRange>& io);
+
 }  // namespace dc

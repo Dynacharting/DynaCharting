@@ -131,6 +131,10 @@ struct DcFrameResult {
   double droppedFrames{0};
   double droppedUnregisteredFrames{0};
   double droppedUnboundFrames{0};
+  // ENC-1890 — per KEYED stream, each declared key's [min, max] over the
+  // records this call took in, as JSON (ManifestSceneBinding::extentsJson):
+  // [{"stream":"…","ranges":[protojson KeyRange…]}…], INT64 as decimal strings.
+  std::string extents{"[]"};
 };
 
 // ENC-1718 — result of ingestRegion: { ok, error } plus the region records
@@ -904,6 +908,7 @@ public:
     out.droppedFrames = static_cast<double>(r.droppedFrames);
     out.droppedUnregisteredFrames = static_cast<double>(manifest_.droppedUnregisteredFrames());
     out.droppedUnboundFrames = static_cast<double>(manifest_.droppedUnboundFrames());
+    out.extents = dc::ManifestSceneBinding::extentsJson(r.extents);
     return out;
   }
 
@@ -1082,7 +1087,8 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .field("ingestedRecords", &DcFrameResult::ingestedRecords)
       .field("droppedFrames", &DcFrameResult::droppedFrames)
       .field("droppedUnregisteredFrames", &DcFrameResult::droppedUnregisteredFrames)
-      .field("droppedUnboundFrames", &DcFrameResult::droppedUnboundFrames);
+      .field("droppedUnboundFrames", &DcFrameResult::droppedUnboundFrames)
+      .field("extents", &DcFrameResult::extents);
 
   em::value_object<DcRegionResult>("DcRegionResult")
       .field("ok", &DcRegionResult::ok)

@@ -224,6 +224,11 @@ export interface DcEngineHostInstance {
     droppedFrames: number;
     droppedUnregisteredFrames: number;
     droppedUnboundFrames: number;
+    /**
+     * ENC-1890 — JSON `[{"stream","ranges":[KeyRange…]}…]`: per KEYED stream,
+     * each declared key's min and max over the records this call took in.
+     */
+    extents: string;
   };
   /**
    * Remove the manifest view (ENC-1743): its scene objects, the manifest, the
