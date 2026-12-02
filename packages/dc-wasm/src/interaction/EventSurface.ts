@@ -221,21 +221,31 @@ export class EventSurface {
    *  the canvas's BACKING pixels (canvas.width × canvas.height), which are CSS
    *  px × devicePixelRatio on a high-density screen, so scale by the backing
    *  size over the laid-out size — or every click at DPR 2 picks the point at
-   *  half its coordinates (ENC-1873). A target with no backing size (not a
-   *  canvas) or no layout box keeps CSS px. */
-  private pickPx(p: { x: number; y: number }): { x: number; y: number } {
-    const t = this.target as ListenTarget & { width?: unknown; height?: unknown };
-    const rect = t.getBoundingClientRect?.();
-    if (
-      !rect ||
-      typeof t.width !== "number" ||
-      typeof t.height !== "number" ||
-      !(rect.width > 0) ||
-      !(rect.height > 0)
-    ) {
-      return p;
+   *  half its coordinates (ENC-1873). The laid-out size is the one the point
+   *  was measured in: offsetX/Y are untransformed padding-box px, so they divide
+   *  by clientWidth/Height (a CSS transform does not change those); a point
+   *  derived from clientX/Y minus the bounding rect divides by that rect. A
+   *  target with no backing size (not a canvas) or no layout size keeps CSS px. */
+  private pickPx(e: PointerLike, p: { x: number; y: number }): { x: number; y: number } {
+    const t = this.target as ListenTarget & {
+      width?: unknown;
+      height?: unknown;
+      clientWidth?: unknown;
+      clientHeight?: unknown;
+    };
+    if (typeof t.width !== "number" || typeof t.height !== "number") return p;
+    let lw: unknown;
+    let lh: unknown;
+    if (typeof e.offsetX === "number" && typeof e.offsetY === "number" && typeof t.clientWidth === "number") {
+      lw = t.clientWidth;
+      lh = t.clientHeight;
+    } else {
+      const rect = t.getBoundingClientRect?.();
+      lw = rect?.width;
+      lh = rect?.height;
     }
-    return { x: (p.x * t.width) / rect.width, y: (p.y * t.height) / rect.height };
+    if (typeof lw !== "number" || typeof lh !== "number" || !(lw > 0) || !(lh > 0)) return p;
+    return { x: (p.x * t.width) / lw, y: (p.y * t.height) / lh };
   }
 
   // ---- hover (HoverManager) ----------------------------------------------
@@ -245,7 +255,7 @@ export class EventSurface {
       this.updateDrag(e);
       return;
     }
-    const at = this.pickPx(this.localPx(e));
+    const at = this.pickPx(e, this.localPx(e));
     const seq = ++this.hoverSeq;
     // One hover pick in flight at a time; a move made meanwhile replaces the
     // one waiting (ENC-1873). Every pick is a GPU render + readback that holds
@@ -343,7 +353,7 @@ export class EventSurface {
     }
     // No drag → a click: pick under the release point and update selection.
     const seq = ++this.hoverSeq; // a click also refreshes hover context
-    const at = this.pickPx(px);
+    const at = this.pickPx(e, px);
     void this.engine
       .pickAsync(at.x, at.y)
       .then((res) => {
