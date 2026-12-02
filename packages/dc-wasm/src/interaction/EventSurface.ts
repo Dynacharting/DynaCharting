@@ -142,6 +142,9 @@ export class EventSurface {
   private hoveredId: number | null = null;
   // Monotonic token so a slow async pick can't clobber a newer hover result.
   private hoverSeq = 0;
+  // The hover pick in flight, and the latest move waiting behind it (ENC-1873).
+  private hoverInFlight = false;
+  private nextHover: { x: number; y: number; seq: number } | null = null;
 
   private detached = false;
   private readonly bound: Array<{ type: string; fn: (ev: Event) => void }> = [];
@@ -242,17 +245,34 @@ export class EventSurface {
       this.updateDrag(e);
       return;
     }
-    const { x, y } = this.pickPx(this.localPx(e));
+    const at = this.pickPx(this.localPx(e));
     const seq = ++this.hoverSeq;
+    // One hover pick in flight at a time; a move made meanwhile replaces the
+    // one waiting (ENC-1873). Every pick is a GPU render + readback that holds
+    // the engine, so one per pointermove queued them without bound and starved
+    // the chart's own frames while the pointer moved.
+    this.nextHover = { ...at, seq };
+    if (!this.hoverInFlight) this.runHoverPick();
+  }
+
+  private runHoverPick(): void {
+    const next = this.nextHover;
+    this.nextHover = null;
+    if (!next || this.detached) return;
+    this.hoverInFlight = true;
     void this.engine
-      .pickAsync(x, y)
+      .pickAsync(next.x, next.y)
       .then((res) => {
         // Drop stale results (a newer move already superseded this pick).
-        if (seq !== this.hoverSeq || this.detached) return;
+        if (next.seq !== this.hoverSeq || this.detached) return;
         this.applyHover(res ? res.drawItemId : null);
       })
       .catch(() => {
         /* transient pick failure: leave hover unchanged */
+      })
+      .finally(() => {
+        this.hoverInFlight = false;
+        this.runHoverPick();
       });
   }
 
