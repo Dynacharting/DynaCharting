@@ -234,8 +234,11 @@ int main() {
   using Ex = dc::ManifestSceneBinding;
 
   Host h;
-  check(h.mb.registerStreamSchema(schema()).ok() && h.mb.load(manifest(kBook)).ok(),
-        "schema + manifest load");
+  {
+    const auto rs = h.mb.registerStreamSchema(schema());
+    const auto rl = h.mb.load(manifest(kBook));
+    check(rs.ok() && rl.ok(), "schema + manifest load " + rs.message + rl.message);
+  }
   Ref ref, arrival;
   arrival.arrival = true;
   {
