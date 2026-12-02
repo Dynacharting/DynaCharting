@@ -28,6 +28,17 @@ import {
   type MultiSelection,
 } from "./SignalStore";
 
+/** Run `fn` once the next animation frame's callbacks have all run: a
+ *  macrotask queued from inside a rAF callback runs after every other callback
+ *  of that frame (the engine's tick, a page's own tick). Where there is no
+ *  requestAnimationFrame (node), just the macrotask (ENC-1873). */
+function afterNextFrame(fn: () => void): void {
+  const raf = (globalThis as { requestAnimationFrame?: (cb: () => void) => unknown })
+    .requestAnimationFrame;
+  if (typeof raf === "function") raf(() => setTimeout(fn, 0));
+  else setTimeout(fn, 0);
+}
+
 /** The minimal engine surface EventSurface needs: fresh async pick. EngineHost
  *  satisfies this (pickAsync). Kept tiny so tests inject a fake. */
 export interface PickEngine {
@@ -144,6 +155,7 @@ export class EventSurface {
   private hoverSeq = 0;
   // The hover pick in flight, and the latest move waiting behind it (ENC-1873).
   private hoverInFlight = false;
+  private hoverScheduled = false;
   private nextHover: { x: number; y: number; seq: number } | null = null;
 
   private detached = false;
@@ -257,12 +269,26 @@ export class EventSurface {
     }
     const at = this.pickPx(e, this.localPx(e));
     const seq = ++this.hoverSeq;
-    // One hover pick in flight at a time; a move made meanwhile replaces the
-    // one waiting (ENC-1873). Every pick is a GPU render + readback that holds
-    // the engine, so one per pointermove queued them without bound and starved
-    // the chart's own frames while the pointer moved.
+    // Hover picks are paced by the display, not by the pointer (ENC-1873).
+    // Every pick is a GPU render + readback that holds the engine, and while it
+    // is held the chart's own frame work (a render, a page's play step) cannot
+    // run. One pick per pointermove queued them without bound; one in flight
+    // with the next started the moment it settled still held the engine nearly
+    // all the time — measured in Chrome: 0 frames in 2 s of hovering a playing
+    // chart, 20 with the pointer still. So: at most one hover pick per
+    // animation frame, started after that frame's callbacks have run, at the
+    // latest position (a move made meanwhile replaces the one waiting).
     this.nextHover = { ...at, seq };
-    if (!this.hoverInFlight) this.runHoverPick();
+    this.scheduleHoverPick();
+  }
+
+  private scheduleHoverPick(): void {
+    if (this.hoverInFlight || this.hoverScheduled || !this.nextHover || this.detached) return;
+    this.hoverScheduled = true;
+    afterNextFrame(() => {
+      this.hoverScheduled = false;
+      this.runHoverPick();
+    });
   }
 
   private runHoverPick(): void {
@@ -282,7 +308,7 @@ export class EventSurface {
       })
       .finally(() => {
         this.hoverInFlight = false;
-        this.runHoverPick();
+        this.scheduleHoverPick();
       });
   }
 
