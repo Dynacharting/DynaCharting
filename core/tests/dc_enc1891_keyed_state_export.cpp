@@ -33,6 +33,7 @@
 #include "dc/scene/ResourceRegistry.hpp"
 #include "dc/scene/Scene.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
