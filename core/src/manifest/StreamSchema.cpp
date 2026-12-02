@@ -612,6 +612,24 @@ ManifestResult parseKeyRanges(const std::string& json, const StreamSchema& schem
   return {};
 }
 
+std::string jsonEscape(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (unsigned char c : s) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += static_cast<char>(c);
+    } else if (c < 0x20) {
+      char buf[8];
+      std::snprintf(buf, sizeof buf, "\\u%04x", c);
+      out += buf;
+    } else {
+      out += static_cast<char>(c);
+    }
+  }
+  return out;
+}
+
 std::string keyRangesJson(const std::vector<KeyRange>& ranges) {
   auto scalar = [](StreamKey::Dtype d, const StreamKey::Scalar& v) {
     if (d == StreamKey::Dtype::Int64)
@@ -624,13 +642,9 @@ std::string keyRangesJson(const std::vector<KeyRange>& ranges) {
   for (const KeyRange& r : ranges) {
     const StreamKey::Dtype d = r.dtype;
     if (out.size() > 1) out += ",";
-    // Key names come from a validated schema; escape the two JSON metacharacters.
-    std::string name;
-    for (char c : r.name) {
-      if (c == '"' || c == '\\') name += '\\';
-      name += c;
-    }
-    out += R"({"key":")" + name + R"(","lo":)" + scalar(d, r.lo) + R"(,"hi":)" +
+    // A schema accepts any non-empty key name, control characters included
+    // (ENC-1890 review), so escape it fully.
+    out += R"({"key":")" + jsonEscape(r.name) + R"(","lo":)" + scalar(d, r.lo) + R"(,"hi":)" +
            scalar(d, r.hi) + "}";
   }
   return out + "]";

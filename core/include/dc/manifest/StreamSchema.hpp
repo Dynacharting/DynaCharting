@@ -214,5 +214,8 @@ ManifestResult parseKeyRanges(const std::string& json, const StreamSchema& schem
 // The protojson form of `ranges` (int64 as decimal strings, float64 exact), the
 // form parseKeyRanges reads back unchanged.
 std::string keyRangesJson(const std::vector<KeyRange>& ranges);
+// The body of a JSON string for `s`: `"` and `\` escaped, every control
+// character as \u00XX (ENC-1890: names are not restricted by a schema).
+std::string jsonEscape(const std::string& s);
 
 }  // namespace dc

@@ -583,6 +583,96 @@ describe("EngineHost keyed rediscovery (ENC-1785) — real wasm", () => {
     expect(bad.error).toContain("ingestRegionRanges");
     host.shutdown();
   });
+
+  // ENC-1890 — each ingestFrame reports, per keyed stream, every declared key's
+  // [min, max] over the batch: decoded (the compact time as base + n * step),
+  // int64 exact as a string, float64 as a number. ENC-1889 clears its
+  // remembered-empty memo from it.
+  it("ingestFrame reports the batch's per-key extent, immediate and deferred (ENC-1890)", async () => {
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    expect(host.registerStreamSchema(JSON.stringify(tpSchema)).ok).toBe(true);
+    expect(host.loadManifest(JSON.stringify(tpManifest)).error).toBe("");
+    const r = host.ingestFrame(keyedFrame(100, 120));
+    expect(r).toMatchObject({ ok: true, deferred: false, ingestedRecords: 20 });
+    expect(r.extents).toEqual([
+      {
+        stream: "tp",
+        ranges: [
+          { key: "time", lo: { int64Value: (BASE + 100n * STEP).toString() }, hi: { int64Value: (BASE + 119n * STEP).toString() } },
+          { key: "price", lo: { float64Value: 100 }, hi: { float64Value: 100.75 } },
+        ],
+      },
+    ]);
+    // Queued mid-render: no extent yet; the deferred outcome carries it.
+    setRendering(host, true);
+    const q = host.ingestFrame(keyedFrame(130, 131));
+    expect(q).toMatchObject({ ok: true, deferred: true });
+    expect(q.extents).toBeUndefined();
+    setRendering(host, false);
+    drain(host);
+    const d = outcomes.find((o) => o.op === "ingestFrame");
+    expect(d?.extents).toEqual([
+      {
+        stream: "tp",
+        ranges: [
+          { key: "time", lo: { int64Value: (BASE + 130n * STEP).toString() }, hi: { int64Value: (BASE + 130n * STEP).toString() } },
+          { key: "price", lo: { float64Value: 100.5 }, hi: { float64Value: 100.5 } },
+        ],
+      },
+    ]);
+    // A frame on a buffer no schema names reports nothing.
+    const none = new Uint8Array(13);
+    new DataView(none.buffer).setUint32(1, 42, true);
+    none[0] = 1;
+    expect(host.ingestFrame(none)).toMatchObject({ ok: true, droppedFrames: 1, extents: [] });
+    host.shutdown();
+  });
+
+  it("a time-only FULL int64 key is reported exact past 2^53 (ENC-1890)", async () => {
+    const host = await readyHost();
+    const tSchema = {
+      name: "t",
+      fields: [{ name: "v", dtype: "STREAM_FIELD_DTYPE_FLOAT32" }],
+      bufferId: 5,
+      recordLayout: "STREAM_RECORD_LAYOUT_KEYED",
+      keys: [{ name: "time", dtype: "STREAM_KEY_DTYPE_INT64", kind: "STREAM_KEY_KIND_ORDERED", eventTime: true, encoding: {} }],
+    };
+    const tManifest = {
+      version: "dc-manifest/1",
+      id: "enc1890-t",
+      data: { sources: [{ id: "d", type: "stream", stream: "t", keys: ["time"], fields: ["v"], consume: "latestPerBucket" }] },
+      scales: [
+        { id: "sx", type: "linear", domainFrom: { data: "d", field: "time" }, range: "width" },
+        { id: "sy", type: "linear", range: "height" },
+      ],
+      marks: [{ id: "m", type: "line", from: "d", pipeline: "line2d@1", encoding: { x: { scale: "sx", field: "time" }, y: { scale: "sy", field: "v" } } }],
+      fit: [{ type: "fit.fixed@1", scale: "sy", min: 0, max: 10 }],
+    };
+    expect(host.registerStreamSchema(JSON.stringify(tSchema)).ok).toBe(true);
+    expect(host.loadManifest(JSON.stringify(tManifest)).error).toBe("");
+    // [time i64][v f32][watermark i64]; odd nanoseconds, out of order.
+    const ts = [BASE + 7n * STEP + 3n, BASE + 1n, BASE + 2n * STEP + 999n];
+    const stride = 8 + 4 + 8;
+    const f = new Uint8Array(13 + ts.length * stride);
+    const dv = new DataView(f.buffer);
+    dv.setUint8(0, 1);
+    dv.setUint32(1, 5, true);
+    dv.setUint32(9, ts.length * stride, true);
+    ts.forEach((t, i) => {
+      dv.setBigInt64(13 + i * stride, t, true);
+      dv.setFloat32(13 + i * stride + 8, 1, true);
+      dv.setBigInt64(13 + i * stride + 12, 1n, true);
+    });
+    const r = host.ingestFrame(f);
+    expect(r).toMatchObject({ ok: true, ingestedRecords: 3 });
+    expect(r.extents).toEqual([
+      { stream: "t", ranges: [{ key: "time", lo: { int64Value: (BASE + 1n).toString() }, hi: { int64Value: (BASE + 7n * STEP + 3n).toString() } }] },
+    ]);
+    // Control: the bound is not exact as a JS number.
+    expect(BigInt(Number(BASE + 1n))).not.toBe(BASE + 1n);
+    host.shutdown();
+  });
 });
 
 // ENC-1748 — scale.time@1 over the stream's ordinal x, through the schema's

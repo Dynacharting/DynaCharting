@@ -143,12 +143,32 @@ class ManifestSceneBinding {
   // One ingestFrame call's outcome. A "frame" is one 13-byte-header record unit
   // [1B op][4B bufferId LE][4B offset LE][4B payloadBytes LE][payload]; a call
   // may carry several, concatenated, as applyDataBatch takes them.
+  // ENC-1890 — the per-key extent of one KEYED stream's records in one call.
+  struct StreamExtent {
+    std::string stream;            // the schema's name
+    std::vector<KeyRange> ranges;  // one per declared key, schema order (foldKeyExtents)
+  };
   struct FrameResult {
     ManifestResult result;
     std::size_t ingestedRecords{0};  // stream records appended (per source bound)
     std::size_t droppedFrames{0};    // frames counted and dropped by this call
     std::size_t ingestedBytes{0};    // payload bytes of the frames ingested
+    // ENC-1890 (chart-fill SPEC D-g, D-m): per KEYED stream this call took
+    // records of, in first-seen order, the min and max of each declared key
+    // over every record it took in — decoded by the declared encoding (a
+    // COMPACT key as base + n * step), INT64 exact (ENC-1838). Every record
+    // counts, one that lost the per-key merge too: its key has data. Empty when
+    // the call was refused, when its keyed merge failed (nothing was taken in),
+    // and for frames dropped (unregistered or unbound) or in the [x][fields]
+    // layout (no declared keys). NOT tied to `result`: when the records went in
+    // and a later step failed (the discover step, e.g. an eviction), `result`
+    // is a failure and `extents` still reports them — read it on failure too.
+    // The engine's own decode is the only reader.
+    std::vector<StreamExtent> extents;
   };
+  // ENC-1890 — `extents` as JSON: [{"stream":"…","ranges":[protojson KeyRange…]}…]
+  // (keyRangesJson's form: INT64 bounds as decimal strings, FLOAT64 exact).
+  static std::string extentsJson(const std::vector<StreamExtent>& extents);
 
   // Ingest binary frames. A frame on a buffer id no schema names is COUNTED AND
   // DROPPED, never guessed (droppedUnregistered*()); so is one whose stream no

@@ -276,6 +276,18 @@ export type RegionRequest = {
   ranges?: KeyRange[];
 };
 
+/**
+ * ENC-1890 — what one ingestFrame call took in on one KEYED stream: per
+ * declared key (schema order), the min and max over its records, INCLUSIVE, in
+ * the key's own units and dtype. A key carried COMPACT (base + n * step) is
+ * reported decoded, like a FULL one; an INT64 bound is a decimal string, exact
+ * (ENC-1838). Every record counts, one that lost the per-key merge too.
+ */
+export type BatchExtent = {
+  stream: string;
+  ranges: KeyRange[];
+};
+
 /** The outcome of one manifest-path call. */
 export type ManifestOutcome = {
   op: ManifestOp;
@@ -287,6 +299,15 @@ export type ManifestOutcome = {
   /** ingestFrame only: records appended, and frames counted-and-dropped. */
   ingestedRecords?: number;
   droppedFrames?: number;
+  /**
+   * ingestFrame only (ENC-1890): per KEYED stream the call took records of, the
+   * per-key extent of what it took in (first-seen order). Empty when the call
+   * was refused or took no keyed records; absent when it never ran (queued, or
+   * dropped by a full queue) — a queued call's comes with its deferred outcome.
+   * Read it even when `ok` is false: records can be in when a later step (the
+   * discover step) failed, and then `extents` reports them.
+   */
+  extents?: BatchExtent[];
   /** ingestRegion / ingestRegionRanges only: held rows the region superseded. */
   replacedRows?: number;
   /** manifestFont only: the `src` it concerns. */
@@ -816,6 +837,7 @@ export class EngineHost {
           deferred,
           ingestedRecords: r.ingestedRecords,
           droppedFrames: r.droppedFrames,
+          extents: JSON.parse(r.extents || "[]") as BatchExtent[],
         };
         break;
       }

@@ -827,6 +827,14 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1838_keyed_exact PRIVATE dc)
   add_test(NAME dc_enc1838_keyed_exact COMMAND dc_enc1838_keyed_exact)
+  # ENC-1890 — ingestFrame reports, per KEYED stream, each declared key's min and
+  # max over the batch (decoded, int64 exact), for ENC-1889's remembered-empty
+  # clearing: full and compact keys, time-only and time-plus-price, merge.
+  add_executable(dc_enc1890_batch_extents
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1890_batch_extents.cpp"
+  )
+  target_link_libraries(dc_enc1890_batch_extents PRIVATE dc)
+  add_test(NAME dc_enc1890_batch_extents COMMAND dc_enc1890_batch_extents)
   # ENC-1721 — source.stream@1's `consume` rule (manifest-view-plan SPEC D13):
   # latestPerBucket rewrites a repeated bucket's row in place (no stale mixed
   # bar, through the ENC-1710 incremental path), append keeps every record, and
