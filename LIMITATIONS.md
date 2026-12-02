@@ -2922,8 +2922,9 @@ frames; (6) literal domains or `fit.fixed@1`.
    them — the pick footprint is not the drawn footprint. Found by reading the code while writing the
    test; not yet measured.
 4. **Two visible backends still cache forever.** `DawnTriAABackend` and `DawnTexturedQuadBackend`
-   have no version check, so a rewritten `triAA@1` / `texturedQuad@1` draws its first bytes. No
-   manifest mark reaches either pipeline.
+   have no version check, so a rewritten `triAA@1` / `texturedQuad@1` draws its first bytes —
+   and since ENC-1846 the pick pass hit-tests the NEW bytes, so for these two the mismatch now
+   runs the other way (picked where it is not yet drawn). No manifest mark reaches either pipeline.
 
 **Re-check.**
 ```bash
