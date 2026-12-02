@@ -1116,7 +1116,7 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
       for (int x = cx0; x <= cx1; ++x) {
         if (x == pickX && y == pickY) continue;
         const std::uint32_t o = readOrdinal(device, x, y);
-        if (false && o > ordinal && hairline(o)) {
+        if (o > ordinal) {
           ordinal = o;
           hitX = x;
           hitY = y;
