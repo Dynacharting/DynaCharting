@@ -114,13 +114,7 @@ export interface DcEngineHostInstance {
     glyphPx: number;
   };
   render(w: number, h: number): number | Promise<number>;
-  /** ENC-1859: (x0, y0)-(x1, y1) is the pointer's cell, inclusive, in the same
-   *  (readback) pixels as (x, y): a 1 px mark (points@1 / line2d@1) lit anywhere
-   *  in it is hit; every other mark only at (x, y). */
-  pick(
-    w: number, h: number, x: number, y: number,
-    x0: number, y0: number, x1: number, y1: number,
-  ): number | Promise<number>;
+  pick(w: number, h: number, x: number, y: number): number | Promise<number>;
   /** ENC-1881: the last pick's DawnPickResult::instanceIndex (-1 == none). For a
    *  manifest mark it is the hit row, in the source's shown, sorted rows. Does not
    *  suspend; read it right after `pick` resolves. */

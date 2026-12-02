@@ -65,24 +65,6 @@ export type PickResult = {
   rowId: number | null;
 } | null;
 
-/**
- * ENC-1859: the canvas pixels, along one axis, that the CSS pixel holding
- * backing coordinate `v` covers — inclusive `[lo, hi]`, clamped to
- * `[0, size-1]`, always containing `floor(v)`. `size` is the canvas's backing
- * size and `cssSize` its layout size; with no layout size (0, or a canvas not
- * in a document) the ratio is 1 and the cell is the one pixel. At ratio 2 a
- * CSS pixel is two canvas pixels, at 1.5 one or two.
- */
-export function pointerCell(v: number, size: number, cssSize: number): { lo: number; hi: number } {
-  const p = Math.min(Math.max(Math.floor(v), 0), size - 1);
-  const r = cssSize > 0 ? size / cssSize : 1;
-  if (!(r > 0) || !Number.isFinite(r)) return { lo: p, hi: p };
-  const c = Math.floor(v / r);
-  const lo = Math.max(0, Math.min(p, Math.floor(c * r)));
-  const hi = Math.min(size - 1, Math.max(p, Math.ceil((c + 1) * r) - 1));
-  return { lo, hi };
-}
-
 export type EngineStats = {
   /** CPU wall-clock inside DawnSceneRenderer::render — the scene walk, the
    *  per-pipeline draw encoding and the render-pass submit. It is NOT the frame
@@ -1442,20 +1424,13 @@ export class EngineHost {
     // pixel of the canvas is still that pixel, never one past the edge.
     const px = Math.floor(x);
     const row = h - 1 - Math.floor(y);
-    // ENC-1859: the pointer's cell — the canvas pixels the CSS pixel holding
-    // (x, y) covers (a 2x2 block at devicePixelRatio 2). A pointer cannot name
-    // one canvas pixel inside it, so a 1 px mark (points@1 / line2d@1) lit
-    // anywhere in the cell is hit; every other mark still needs (px, row).
-    const cx = pointerCell(x, w, canvas.clientWidth);
-    const cy = pointerCell(y, h, canvas.clientHeight);
     const generation = this.generation;
     this.rendering = true;
     let id: number;
     let instanceIndex = -1;
     let rowId = -1;
     try {
-      // Presented rows [cy.lo, cy.hi] are readback rows [h-1-cy.hi, h-1-cy.lo].
-      id = await core.pick(w, h, px, row, cx.lo, h - 1 - cy.hi, cx.hi, h - 1 - cy.lo);
+      id = await core.pick(w, h, px, row);
       // ENC-1881: the rest of the result, read while the gate is still held so
       // no other pick can overwrite it. Neither call suspends.
       if (generation === this.generation && id > 0) {
