@@ -8,7 +8,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { EventSurface } from "./EventSurface";
 import { SignalStore, type HoverState, type MultiSelection, type BrushRect } from "./SignalStore";
-import { EngineHost } from "../EngineHost";
+import { EngineHost, type PickResult } from "../EngineHost";
 
 /** A fake DOM target: records listeners and lets tests dispatch synthetic events. */
 function makeTarget() {
@@ -44,7 +44,7 @@ function makeEngine(ids: Array<number | null>) {
   const pickAsync = vi.fn(async (_x: number, _y: number) => {
     const id = ids[Math.min(i, ids.length - 1)];
     i++;
-    return id === null ? null : { drawItemId: id };
+    return id === null ? null : { drawItemId: id, instanceIndex: null, rowId: null };
   });
   return { engine: { pickAsync }, pickAsync };
 }
@@ -315,10 +315,10 @@ describe("EventSurface — picks in canvas backing pixels (ENC-1873)", () => {
 describe("EventSurface — hover picks are paced and coalesced (ENC-1873)", () => {
   it("moves between frames collapse to one pick at the latest position", async () => {
     const t = makeTarget();
-    const resolvers: Array<(v: { drawItemId: number } | null) => void> = [];
+    const resolvers: Array<(v: PickResult) => void> = [];
     const pickAsync = vi.fn(
       (_x: number, _y: number) =>
-        new Promise<{ drawItemId: number } | null>((r) => resolvers.push(r)),
+        new Promise<PickResult>((r) => resolvers.push(r)),
     );
     const s = new EventSurface(t.target, { pickAsync }, {});
     for (let i = 1; i <= 10; i++) t.dispatch("pointermove", { offsetX: i, offsetY: i });
@@ -331,13 +331,13 @@ describe("EventSurface — hover picks are paced and coalesced (ENC-1873)", () =
     for (let i = 11; i <= 20; i++) t.dispatch("pointermove", { offsetX: i, offsetY: i });
     await flush();
     expect(pickAsync).toHaveBeenCalledTimes(1);
-    resolvers[0]({ drawItemId: 3 }); // stale: a newer move superseded it
+    resolvers[0]({ drawItemId: 3, instanceIndex: null, rowId: null }); // stale: a newer move superseded it
     await flush();
     await flush();
     expect(pickAsync).toHaveBeenCalledTimes(2);
     expect(pickAsync).toHaveBeenLastCalledWith(20, 20);
     expect((s.store.getAs("hover", "hover") as HoverState).drawItemId).toBeNull();
-    resolvers[1]({ drawItemId: 9 });
+    resolvers[1]({ drawItemId: 9, instanceIndex: null, rowId: null });
     await flush();
     await flush();
     expect(pickAsync).toHaveBeenCalledTimes(2);
