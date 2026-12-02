@@ -26,30 +26,31 @@ and corrected them.
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
 **Claim.** `cmake -B build && ctest --test-dir build` runs **228** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **54 render
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **55 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
 **Why it bites.** "228/228 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 54 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 55 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 282  — all tests that exist
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 283  — all tests that exist
 grep -c '^add_test('  build/core/CTestTestfile.cmake     # 228  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **54** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2302-2977` — verified by counting, not assumed: 54 `add_test(` inside that
-one block, 228 outside, 282 total — restamped by ENC-1846 on 2026-12-01 at `49d189d`+ENC-1846,
-which added the Dawn-only `dc_enc1846_pick_redraw` and so moved the **gap** from 53 to 54 with the
-registered half unchanged (this restamp also corrects the Claim's "227", stale since ENC-1838).
-(It was `2302-2965`, 228/281, at ENC-1838's stamp, which added the default-build
-`dc_enc1838_keyed_exact` (the gap stayed 53); `2294-2957`,
+All **55** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2302-2990` — verified by counting, not assumed: 55 `add_test(` inside that
+one block, 228 outside, 283 total — restamped by ENC-1859 on 2026-12-02 at `aabf3cf`+ENC-1859,
+which added the Dawn-only `dc_enc1859_pick_footprint` and so moved the **gap** from 54 to 55 with
+the registered half unchanged. (It was `2302-2977`, 228/282, at ENC-1846's stamp, which added the
+Dawn-only `dc_enc1846_pick_redraw` (gap 53 → 54) and corrected the Claim's "227", stale since
+ENC-1838; `2302-2965`, 228/281, at ENC-1838's stamp, which added the default-build
+`dc_enc1838_keyed_exact` (the gap stayed 53)); `2294-2957`,
 227/280, at ENC-1830's stamp, which added the Dawn-only `dc_enc1830_points_redraw` and so moved the
 **gap** from 52 to 53 with the registered half unchanged; `2294-2944`, 227/279, at ENC-1795's stamp; `2285-2935`, 226/278, at ENC-1786's stamp; `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
@@ -124,7 +125,7 @@ number changed nothing about what the default build proves.
 **And ENC-1249 is the case that shows why the gap matters rather than merely being untidy.** The
 tier-0 check (`scripts/tier0.sh` -> `dc_enc1249_tier0_truthful`) is the one that asserts a chart
 depicts its data — that a rising series rises. It is a claim about pixels, so it needs the
-renderer, so it is inside the 54. A green default `ctest` therefore proves nothing about tier 0
+renderer, so it is inside the 55. A green default `ctest` therefore proves nothing about tier 0
 either. The check exits **3** (never 0) when no adapter comes up, and `scripts/tier0.sh` turns
 that into exit 2 "CANNOT RUN", precisely so it cannot join the class of things this entry is
 about.
@@ -2897,7 +2898,17 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ---
 
-## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858; item 5 — every browser pick trapped — RETIRED by ENC-1873)* 🟠
+## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858; item 3 — points/lines picked as triangles — RETIRED by ENC-1859; item 5 — every browser pick trapped — RETIRED by ENC-1873)* 🟠
+
+> **ENC-1859 (2026-12-02): item (3) is RETIRED**, and the footprint it left open is decided —
+> see **DC-L-1859** below. The flat pick pass now draws `line2d@1` as a LineList and `points@1`
+> as a PointList (the visible backends' topologies), and a pointer's pick covers the CSS pixel
+> it names. Measuring it found item (3) was worse than recorded for a manifest line: a
+> polyline's LineList (`p0 p1 p1 p2 …`) makes every vertex triple degenerate, so a `line2d@1`
+> `mark.line` was **not pickable at all**, not even on its own pixels (0 of 60 in
+> `dc_enc1859_pick_footprint`; 0 of 15 clicks in Chrome), while a dot chart was picked on the
+> triangles between its dots and **missed on the dots themselves** (3 dots, 0 hit, 336 undrawn
+> pixels hit).
 
 > **ENC-1881 (2026-12-02): the row now crosses the wasm boundary.** `pick` keeps returning the id;
 > the rest of the `DawnPickResult` is kept from the last pick and read with `pickInstanceIndex()` /
@@ -2987,11 +2998,10 @@ frames; (6) literal domains or `fit.fixed@1`.
    id's low 24 bits — the mark's DrawItem `0x70000011` picked as `17`. `scene.getDrawItem(17)` was
    null, so the per-instance pass never ran (`instanceIndex` −1), `rowId` was −1, and
    `GeometryClicked` carried the wrong target.
-3. **`points@1` and `line2d@1` are picked as filled triangles.** Every flat pipeline goes through
-   one `pickFlat` pipeline created with `PrimitiveTopology::Triangles`, while the visible backends
-   draw a PointList / LineList, so consecutive vertex triples are hit-tested as the triangle between
-   them — the pick footprint is not the drawn footprint. Found by reading the code while writing the
-   test; not yet measured.
+3. ~~**`points@1` and `line2d@1` are picked as filled triangles.**~~ RETIRED by ENC-1859 (above;
+   DC-L-1859). Every flat pipeline went through one `pickFlat` pipeline created with
+   `PrimitiveTopology::Triangles`, while the visible backends draw a PointList / LineList, so
+   consecutive vertex triples were hit-tested as the triangle between them.
 4. **Two visible backends still cache forever.** `DawnTriAABackend` and `DawnTexturedQuadBackend`
    have no version check, so a rewritten `triAA@1` / `texturedQuad@1` draws its first bytes —
    and since ENC-1846 the pick pass hit-tests the NEW bytes, so for these two the mismatch now
@@ -3016,7 +3026,7 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
   ctest --test-dir build-dawn -R dc_enc1846_pick_redraw --output-on-failure  # passes; part A picks
                                                                   # id=1879048209 (0x70000011) instance=0 (item 2, retired)
 grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 7 (0 before ENC-1858; item 2)
-grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
+grep -c 'PrimitiveTopology::\(Lines\|Points\)' core/src/gpu/DawnPickBackend.cpp  # 6 (0 before ENC-1859; item 3)
 grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
 npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 15 passed (5 red before ENC-1873; item 5;
                                                              # the ENC-1881 block 4 of 5 red before it)
