@@ -3087,9 +3087,15 @@ ManifestSceneBinding::KeyedStateExport ManifestSceneBinding::diagnosticKeyedStat
     const KeyedState& st = ks == keyed_.end() ? kNone : ks->second;
     KeyedStateExport::Source s;
     s.source = src.id;
+    // The keys the held rows were merged under; with no rows held, the schema
+    // registered now (a schema may redeclare the keys while nothing is held).
     s.keys = st.declared;
-    if (s.keys.empty())
-      if (const StreamSchema* sch = streamSchemaByName(stream)) s.keys = sch->keys;
+    if (st.keys.empty() || s.keys.empty()) {
+      if (const StreamSchema* sch = streamSchemaByName(stream))
+        s.keys = sch->keys;
+      else if (st.keys.empty())
+        s.keys.clear();
+    }
     // The bound field columns: every column that is not a declared key.
     std::vector<std::size_t> fieldCols;
     for (std::size_t c = 0; c < src.columns.size(); ++c) {
@@ -3113,7 +3119,7 @@ ManifestSceneBinding::KeyedStateExport ManifestSceneBinding::diagnosticKeyedStat
         auto hit = columns_.find(src.columns[c].bufferId);
         if (hit != columns_.end()) v = &hit->second;
       }
-      if (n > 0 && (!v || v->size() < 4 * n)) {
+      if ((v ? v->size() : 0) != 4 * n) {
         s.error = "source '" + src.id + "': column '" + src.columns[c].name + "' holds " +
                   std::to_string(v ? v->size() / 4 : 0) + " rows, the merge " +
                   std::to_string(n);
