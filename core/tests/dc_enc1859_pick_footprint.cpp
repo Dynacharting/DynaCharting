@@ -339,7 +339,7 @@ void rawLine2d(dc::DawnSceneRenderer& r) {
 //   D2. A dot drawn ABOVE a full-frame fill: a cell whose exact pixel is the
 //       fill and that holds the dot picks the DOT.
 //   D3. The same dot drawn BELOW the fill (hidden): that cell picks the FILL.
-std::unique_ptr<dc::DawnSceneRenderer> makeRenderer(int& rc);
+//   Scene order follows both insertion and id here (fill 5 / dot 6 / fill 7).
 
 struct Raw {
   dc::Scene scene;
@@ -416,20 +416,26 @@ void partD() {
     auto r = makeRenderer(rc);
     if (!r) { check(false, "renderer for D2/D3"); return; }
     Raw s;
+    const dc::Id fillId = order == 0 ? 5 : 7;
     if (order == 0) { s.item(5, 100, 10, "triSolid@1", fill); s.item(6, 101, 11, "points@1", dot); }
-    else            { s.item(6, 101, 11, "points@1", dot); s.item(5, 100, 10, "triSolid@1", fill); }
+    else            { s.item(6, 101, 11, "points@1", dot); s.item(7, 100, 10, "triSolid@1", fill); }
     check(s.ok, "D2/D3 scene builds");
     const auto exact = r->renderPick(s.scene, s.store, W, H, ex, ey);
+    const auto onDot = r->renderPick(s.scene, s.store, W, H, dx, dy);
     const auto inCell = r->renderPick(s.scene, s.store, W, H, ex, ey, cell);
-    std::printf("  %s: exact pixel (%d,%d) -> %llu, with the cell -> %llu\n",
+    std::printf("  %s: exact pixel (%d,%d) -> %llu, the dot's pixel -> %llu, with the cell -> %llu\n",
                 order == 0 ? "D2 dot above fill" : "D3 dot below fill", ex, ey,
                 static_cast<unsigned long long>(exact.drawItemId),
+                static_cast<unsigned long long>(onDot.drawItemId),
                 static_cast<unsigned long long>(inCell.drawItemId));
-    check(exact.drawItemId == 5, "CONTROL: the exact pixel alone is the fill");
-    if (order == 0)
+    check(exact.drawItemId == fillId, "CONTROL: the exact pixel alone is the fill");
+    if (order == 0) {
+      check(onDot.drawItemId == 6, "CONTROL: D2: the dot is on top at its own pixel");
       check(inCell.drawItemId == 6, "ACCEPTANCE: D2: the dot above the fill wins its cell");
-    else
-      check(inCell.drawItemId == 5, "ACCEPTANCE: D3: a hidden dot does not steal its cell");
+    } else {
+      check(onDot.drawItemId == fillId, "CONTROL: D3: the fill covers the dot's pixel");
+      check(inCell.drawItemId == fillId, "ACCEPTANCE: D3: a hidden dot does not steal its cell");
+    }
   }
 }
 
