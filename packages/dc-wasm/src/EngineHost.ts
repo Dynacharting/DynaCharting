@@ -288,6 +288,29 @@ export type BatchExtent = {
   ranges: KeyRange[];
 };
 
+/**
+ * ENC-1891 — DIAGNOSTIC / TEST ONLY: one KEYED source's merged state (the
+ * ENC-1784 per-key merge, chart-fill SPEC D-g, D-h), as the engine holds it.
+ * Rows are one per held key tuple, in tuple order. `key` has one value per
+ * declared key (schema order): a `bigint` for an INT64 key (exact, e.g. ns
+ * time past 2^53, or a categorical label index), a `number` for a FLOAT64 key.
+ * `fields` are the f32 values of the source's bound field columns, in
+ * `fields` order. A played source reports every frame's rows. `error` is set,
+ * with no rows, only if the binding's own bookkeeping disagrees with itself.
+ */
+export type DiagnosticKeyedSource = {
+  source: string;
+  keys: Array<{ name: string; dtype: "INT64" | "FLOAT64" }>;
+  fields: string[];
+  rows: Array<{ key: Array<bigint | number>; watermark: bigint; fields: number[] }>;
+  error?: string;
+};
+/** ENC-1891 — DIAGNOSTIC / TEST ONLY: every KEYED source of one stream. */
+export type DiagnosticKeyedState = {
+  stream: string;
+  sources: DiagnosticKeyedSource[];
+};
+
 /** The outcome of one manifest-path call. */
 export type ManifestOutcome = {
   op: ManifestOp;
@@ -691,6 +714,22 @@ export class EngineHost {
   playState(): string | null {
     if (!this.ready || !this.core || this.rendering || this.pendingManifest.length > 0) return null;
     return this.core.playState();
+  }
+
+  /**
+   * ENC-1891 — DIAGNOSTIC / TEST ONLY; never build a view on it. A read-only
+   * copy of the merged keyed state of every KEYED source of `stream`: per held
+   * key, the exact key tuple, the winning watermark and the field values
+   * (chart-fill SPEC D-g; for ENC-1791's conformance sweep, SPEC D-n). It
+   * changes nothing and asks for no render. Only committed state is reported,
+   * so it returns null when the core cannot be read right now — not ready, a
+   * render in flight, or manifest calls still queued (they have not happened
+   * yet; read again once they have). `sources` is empty with no manifest or no
+   * KEYED source of `stream`.
+   */
+  diagnosticKeyedState(stream: string): DiagnosticKeyedState | null {
+    if (!this.ready || !this.core || this.rendering || this.pendingManifest.length > 0) return null;
+    return parseDiagnosticKeyedState(this.core.diagnosticKeyedState(stream));
   }
 
   /**
