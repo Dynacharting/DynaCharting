@@ -2261,6 +2261,7 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
   };
   std::vector<Gather> gathers;  // in first-seen order (deterministic)
   std::vector<KeyedIn> keyedIns;  // ENC-1784: keyed sources, first-seen order
+  std::vector<StreamExtent> extents;  // ENC-1890: reported only once committed
   std::uint64_t unregFrames = 0, unregBytes = 0, unboundFrames = 0, unboundBytes = 0;
   std::uint64_t boundBytes = 0;
   std::size_t pos = 0;
@@ -2323,6 +2324,16 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
       if (ManifestResult r = decodeKeyedRecords(schema, body, payload, kc); !r.ok())
         return refuse(ManifestStatus::BadParam, where + ": " + r.message);
       boundBytes += payload;
+      if (kc.count > 0) {  // ENC-1890: per stream, from this one decode
+        StreamExtent* e = nullptr;
+        for (auto& x : extents)
+          if (x.stream == schema.name) e = &x;
+        if (!e) {
+          extents.push_back(StreamExtent{schema.name, {}});
+          e = &extents.back();
+        }
+        foldKeyExtents(schema, kc, e->ranges);
+      }
       for (const auto& src : manifest_->model().sources) {
         if (src.stream != schema.name) continue;
         KeyedIn* in = nullptr;
