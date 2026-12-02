@@ -2919,17 +2919,17 @@ frames; (6) literal domains or `fit.fixed@1`.
    `width`) — which its catalogue doc says "sets the point size" — draws nothing different on the
    Dawn renderer or in the browser. On a 1200 px canvas the dots are single pixels (the ENC-1830
    proof shots are dilated for viewing).
-3. **Picking still sees the first bytes.** `DawnPickBackend::ensureGeoBuffers`
-   (`core/src/gpu/DawnPickBackend.cpp`) has the same cache-forever shape item (1) had, and the pick
-   pass handles `points@1`, `line2d@1` and `triSolid@1`: a rewritten mark draws its new rows and
-   hit-tests its old ones. Found by ENC-1830's review; ENC-1846.
+3. ~~**Picking still sees the first bytes.**~~ RETIRED by ENC-1846 (DC-L-1846 below).
+   `DawnPickBackend::ensureGeoBuffers` (`core/src/gpu/DawnPickBackend.cpp`) had the same
+   cache-forever shape item (1) had, so a rewritten mark drew its new rows and hit-tested its old
+   ones. Found by ENC-1830's review.
 
 **Re-check.**
 ```bash
 grep -c getCpuDataVersion core/src/gpu/DawnPointsBackend.cpp     # 4 (0 before ENC-1830)
 ctest --test-dir build-dawn -R dc_enc1830_points_redraw --output-on-failure   # passes
 grep -n 'pointSize' core/src/gpu/DawnPointsBackend.cpp            # 3 lines, every one a comment
-grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 0 (item 3)
+grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 4 (0 before ENC-1846; item 3)
 ```
 Falsification, run once by hand: restoring `origin/main`'s `DawnPointsBackend.{hpp,cpp}` (at
 `13be3dc`) turns `dc_enc1830_points_redraw` red — the warm redraw equals frame 1, the cold one does
@@ -2937,9 +2937,9 @@ not.
 
 **Working around it.** (2) In a manifest, draw sized dots as small `mark.rect` boxes
 (`instancedRect@1`); `instancedPointColor@1` has per-point size but no manifest mark unit reaches
-it. (3) None short of re-creating the renderer.
+it. (3) Retired.
 
-**Ticket.** ENC-490 for (2); ENC-1846 for (3).
+**Ticket.** ENC-490 for (2); ENC-1846 retired (3).
 
 **Verified at** `13be3dc` + the ENC-1830 branch, 2026-12-01 — the re-checks above as shown; the
 render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
