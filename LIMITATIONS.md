@@ -2688,7 +2688,7 @@ real-Chrome zooms (NVIDIA ampere, DPR 1 and 2, Liberation Sans) in the ENC-1810 
 
 ---
 
-## DC-L-1891 — The merged keyed state is readable only as a diagnostic, and only what a source binds 🟢
+## DC-L-1891 — The merged keyed state is readable only as a diagnostic, and only what a source binds 🟡
 
 **Claim.** ENC-1891 adds a **diagnostic / test-only**, read-only export of the per-key merge
 (ENC-1784, chart-fill SPEC D-g): `ManifestSceneBinding::diagnosticKeyedState(stream)`, on the
