@@ -11,7 +11,8 @@
 // Served by the showcase dev server at /manifest-play.html. `?region=0` skips
 // the region reply; `?play=1` starts playing; `?mark=point` draws dots
 // (ENC-1830); `?mark=rect` draws one bar per price (ENC-1881: a click reports
-// the bar's row); `?play=0&rewrite=<ms>` rewrites the one frame held, with no play. State for a driver:
+// the bar's row); `?mark=line2d` draws the line at 1 px on line2d@1 (ENC-1859);
+// `?play=0&rewrite=<ms>` rewrites the one frame held, with no play. State for a driver:
 // window.__manifestPlay; the host is window.__engine.
 import { EngineHost, type ManifestOutcome, type PickResult } from '@repo/dc-wasm';
 import type { DcEngineHostInstance } from '@repo/dc-wasm';
@@ -62,6 +63,9 @@ const schema = {
 const control = params.get('play') === '0';
 // `?mark=point` (ENC-1830): a dot chart instead of a line.
 const dots = params.get('mark') === 'point';
+// `?mark=line2d` (ENC-1859): the line pinned to the 1 px line2d@1 pipeline
+// instead of the default lineAA@1.
+const line2d = params.get('mark') === 'line2d';
 // `?mark=rect` (ENC-1881): one bar per row, price +/- 0.02 wide, from the
 // bottom of the plot up to its size. The bar's edges and base ride the stream
 // as three more fields (Manifest::build executes no transforms, so a formula
@@ -93,6 +97,7 @@ const manifest: Record<string, unknown> = {
         // (points@1), which until ENC-1830 never re-uploaded a changed vertex
         // buffer and so showed its first frame forever.
         { id: 'depth', type: dots ? 'point' : 'line', from: 'book',
+          ...(line2d ? { pipeline: 'line2d@1' } : {}),
           encoding: { x: { scale: 'sx', field: 'price' }, y: { scale: 'sy', field: 'size' },
             color: { value: '#4fc3f7' } } },
       ],
@@ -155,7 +160,7 @@ type State = {
   rewritten: boolean; // ENC-1830: the ?rewrite=<ms> rewrite has landed
   steps: number;
   ready: boolean;
-  clicks: Array<{ x: number; y: number; hit: PickResult }>; // ENC-1881, ?mark=rect
+  clicks: Array<{ x: number; y: number; hit: PickResult }>; // ENC-1881; every mark since ENC-1859
 };
 const state: State = { outcomes: [], playing: params.get('play') === '1', regionIn: false, rewritten: false, steps: 0, ready: false, clicks: [] };
 (window as unknown as { __manifestPlay: State }).__manifestPlay = state;
@@ -205,15 +210,14 @@ if (params.get('region') !== '0' && !control) {
   }, 1500);
 }
 
-// ENC-1881: with `?mark=rect`, every click on the canvas is picked and its
-// result kept in state.clicks — the mark's id and the row under the cursor.
-if (bars) {
-  canvas.addEventListener('click', (e) => {
-    const x = (e.offsetX * canvas.width) / canvas.clientWidth;
-    const y = (e.offsetY * canvas.height) / canvas.clientHeight;
-    void host.pickAsync(x, y).then((hit) => state.clicks.push({ x, y, hit }));
-  });
-}
+// ENC-1881: every click on the canvas is picked and its result kept in
+// state.clicks — the mark's id and the row under the cursor. (Rect-only until
+// ENC-1859, which clicks dots and a 1 px line2d@1 line the same way.)
+canvas.addEventListener('click', (e) => {
+  const x = (e.offsetX * canvas.width) / canvas.clientWidth;
+  const y = (e.offsetY * canvas.height) / canvas.clientHeight;
+  void host.pickAsync(x, y).then((hit) => state.clicks.push({ x, y, hit }));
+});
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const scrub = $('scrub') as HTMLInputElement;

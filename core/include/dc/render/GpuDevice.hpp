@@ -532,6 +532,20 @@ public:
   /// can block via the native instance). `outRgba` must point to >= 4 bytes.
   virtual void readPixel(std::int32_t x, std::int32_t y,
                          std::uint8_t* outRgba) = 0;
+
+  /// ENC-1859: read the RGBA8 rectangle [x, x+w) x [y, y+h) of the active/last
+  /// target into `outRgba` (w*h*4 bytes, row-major from row y, tightly packed).
+  /// The rectangle must lie inside the target; pixels outside it read as 0.
+  /// The default reads pixel by pixel; DawnDevice overrides it with ONE copy and
+  /// ONE map of just the rectangle, which is what a pick over a pointer's cell
+  /// needs (a readPixel is a whole GPU round trip).
+  virtual void readPixelRect(std::int32_t x, std::int32_t y, std::int32_t w,
+                             std::int32_t h, std::uint8_t* outRgba) {
+    for (std::int32_t j = 0; j < h; ++j)
+      for (std::int32_t i = 0; i < w; ++i)
+        readPixel(x + i, y + j,
+                  outRgba + (static_cast<std::size_t>(j) * w + i) * 4);
+  }
 };
 
 }  // namespace dc

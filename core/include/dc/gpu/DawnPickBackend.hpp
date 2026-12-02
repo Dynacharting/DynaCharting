@@ -20,7 +20,17 @@
 // DawnDevice::createBindGroup), so no scene state is mutated.
 //
 // PICKABLE PIPELINES (matches the GL pickable set exactly):
-//   pickFlat       — triSolid@1, line2d@1, points@1, triAA@1, triGradient@1
+//   pickFlat       — triSolid@1, triAA@1, triGradient@1   (TriangleList)
+//   pickFlatLines  — line2d@1                              (LineList)
+//   pickFlatPoints — points@1                              (PointList)
+//     ENC-1859: the three flat pipelines share one shader and differ only in
+//     topology, which is the VISIBLE backend's — so a 1 px line or dot lands in
+//     the pick target on exactly the pixels it draws (the ENC-1257 rule). They
+//     used to share one TriangleList pipeline, which filled every three vertices
+//     of a line or dot chart as a triangle (LIMITATIONS.md DC-L-1846 item 3).
+//     Its pick footprint is then that drawn pixel set widened to the pointer's
+//     cell — one CSS pixel (DawnPickCell) — so a mark 1 canvas px wide can be
+//     clicked at any device pixel ratio. No hover / snap tolerance is added.
 //   pickInstRect   — instancedRect@1, texturedQuad@1
 //   pickInstCandle — instancedCandle@1
 //   pickLineAA     — lineAA@1
@@ -42,6 +52,7 @@
 #include "dc/render/PickInstanceTable.hpp"
 
 #include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -70,10 +81,26 @@ struct DawnPickResult {
   std::int32_t rowId{-1};
 };
 
+/// ENC-1859: the pixels a pointer position addresses, inclusive, in the pick
+/// target's (readback) coordinates. A pointer reports positions in CSS pixels,
+/// so at a device pixel ratio d one position covers a d x d block of canvas
+/// pixels; the host passes that block. A hairline mark (points@1 / line2d@1,
+/// drawn 1 px wide — isHairlinePipeline) is hit if it lights ANY pixel of the
+/// cell; every other mark only at the exact pick pixel. Of the candidates the
+/// topmost (latest in scene order) wins. A cell of one pixel is the old pick.
+struct DawnPickCell {
+  int x0{0}, y0{0}, x1{0}, y1{0};
+};
+
+/// ENC-1859: pipelines drawn 1 px wide on Dawn (no point size / line width,
+/// DC-L-1830 item 2), whose pick widens to the pointer's cell (DawnPickCell).
+bool isHairlinePipeline(const std::string& pipeline);
+
 class DawnPickBackend {
  public:
-  /// Build the four pick pipelines (flat / instRect / instCandle / lineAA) on the
-  /// (Normal, None) variant. Returns false if any pipeline failed to compile.
+  /// Build the pick pipelines (flat triangles / lines / points, instRect,
+  /// instCandle, lineAA, and the colour/index variants) on the (Normal, None)
+  /// variant. Returns false if any pipeline failed to compile.
   bool init(GpuDevice& device);
 
   /// ENC-627 (C1): the per-DrawItem row-id side table. Register a DrawItem's
@@ -96,6 +123,21 @@ class DawnPickBackend {
   DawnPickResult renderPick(GpuDevice& device, const Scene& scene,
                             CpuBufferStore& gpu, int viewW, int viewH,
                             int pickX, int pickY, EventBus* bus = nullptr);
+
+  /// ENC-1859: the same pick, with the pointer's cell (DawnPickCell): a hairline
+  /// mark lit anywhere in `cell` is hit too. The cell is intersected with the
+  /// view; if it does not contain (pickX, pickY) it is ignored (an exact pick);
+  /// then it is capped at kMaxPickCellSide per side, keeping the pick pixel. It
+  /// is read with one readback (GpuDevice::readPixelRect), and only when the
+  /// pass drew a hairline.
+  DawnPickResult renderPick(GpuDevice& device, const Scene& scene,
+                            CpuBufferStore& gpu, int viewW, int viewH,
+                            int pickX, int pickY, const DawnPickCell& cell,
+                            EventBus* bus = nullptr);
+
+  /// A cell side longer than this is clipped to it (keeping the pick pixel); no
+  /// real device pixel ratio comes near it.
+  static constexpr int kMaxPickCellSide = 8;
 
  private:
   // The pick render-target id (distinct from the main target 0). Reused so the
@@ -125,7 +167,9 @@ class DawnPickBackend {
                              int viewH);
 
   // One pick pipeline per geometry kind (see header comment).
-  PipelineHandle pickFlat_{};
+  PipelineHandle pickFlat_{};        // TriangleList
+  PipelineHandle pickFlatLines_{};   // LineList  (line2d@1, ENC-1859)
+  PipelineHandle pickFlatPoints_{};  // PointList (points@1, ENC-1859)
   PipelineHandle pickInstRect_{};
   PipelineHandle pickInstCandle_{};
   PipelineHandle pickLineAA_{};

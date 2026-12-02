@@ -1731,6 +1731,72 @@ void DawnDevice::readPixel(std::int32_t x, std::int32_t y,
   }
 }
 
+// ENC-1859 — the pick over a pointer's cell. readPixel's machinery, but the copy
+// covers only [x, x+w) x [y, y+h), so a 2x2 cell costs one small round trip, not
+// four whole-target ones. Out-of-target or empty rectangles read as zeros.
+void DawnDevice::readPixelRect(std::int32_t x, std::int32_t y, std::int32_t w,
+                               std::int32_t h, std::uint8_t* outRgba) {
+  if (w <= 0 || h <= 0) return;
+  std::memset(outRgba, 0, static_cast<std::size_t>(w) * h * 4);
+  RenderTarget* rt = targetAt(activeTarget_);
+  if (!rt || !rt->colorTexture) return;
+  if (x < 0 || y < 0 || static_cast<std::uint32_t>(x + w) > targetW_ ||
+      static_cast<std::uint32_t>(y + h) > targetH_)
+    return;
+
+  const std::uint32_t kBytesPerPixel = 4;
+  const std::uint32_t unpaddedRow = static_cast<std::uint32_t>(w) * kBytesPerPixel;
+  const std::uint32_t kAlign = 256;  // WebGPU bytesPerRow alignment
+  const std::uint32_t paddedRow = (unpaddedRow + (kAlign - 1)) & ~(kAlign - 1);
+  const std::uint64_t bufSize = static_cast<std::uint64_t>(paddedRow) * h;
+
+  wgpu::BufferDescriptor bd = {};
+  bd.label = "dc_readback_rect";
+  bd.size = bufSize;
+  bd.usage = wgpu::BufferUsage::CopyDst | wgpu::BufferUsage::MapRead;
+  wgpu::Buffer readback = device_.CreateBuffer(&bd);
+
+  wgpu::CommandEncoder enc = device_.CreateCommandEncoder();
+  wgpu::TexelCopyTextureInfo src = {};
+  src.texture = rt->colorTexture;
+  src.mipLevel = 0;
+  src.origin = {static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y), 0};
+  src.aspect = wgpu::TextureAspect::All;
+  wgpu::TexelCopyBufferInfo dst = {};
+  dst.buffer = readback;
+  dst.layout.offset = 0;
+  dst.layout.bytesPerRow = paddedRow;
+  dst.layout.rowsPerImage = static_cast<std::uint32_t>(h);
+  wgpu::Extent3D copySize = {static_cast<std::uint32_t>(w),
+                             static_cast<std::uint32_t>(h), 1};
+  enc.CopyTextureToBuffer(&src, &dst, &copySize);
+  wgpu::CommandBuffer cmd = enc.Finish();
+  queue_.Submit(1, &cmd);
+
+  struct MapState {
+    bool done = false;
+    bool ok = false;
+  } mapState;
+  readback.MapAsync(
+      wgpu::MapMode::Read, 0, bufSize, wgpu::CallbackMode::AllowProcessEvents,
+      [](wgpu::MapAsyncStatus status, wgpu::StringView, MapState* st) {
+        st->ok = (status == wgpu::MapAsyncStatus::Success);
+        st->done = true;
+      },
+      &mapState);
+  waitUntil(&mapState.done);
+  if (mapState.ok) {
+    const auto* base =
+        static_cast<const std::uint8_t*>(readback.GetConstMappedRange(0, bufSize));
+    if (base) {
+      for (std::int32_t j = 0; j < h; ++j)
+        std::memcpy(outRgba + static_cast<std::size_t>(j) * unpaddedRow,
+                    base + static_cast<std::size_t>(j) * paddedRow, unpaddedRow);
+    }
+    readback.Unmap();
+  }
+}
+
 // ENC-503 (P6.2) — full-framebuffer readback for the browser harness canvas blit.
 // Same CopyTextureToBuffer + async-map machinery as readPixel, but copies the
 // whole active target out (de-padding the 256-byte-aligned rows into a tight

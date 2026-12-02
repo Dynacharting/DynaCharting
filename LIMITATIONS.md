@@ -26,30 +26,31 @@ and corrected them.
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
 **Claim.** `cmake -B build && ctest --test-dir build` runs **228** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **54 render
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **55 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
 **Why it bites.** "228/228 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 54 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 55 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 282  — all tests that exist
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 283  — all tests that exist
 grep -c '^add_test('  build/core/CTestTestfile.cmake     # 228  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **54** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2302-2977` — verified by counting, not assumed: 54 `add_test(` inside that
-one block, 228 outside, 282 total — restamped by ENC-1846 on 2026-12-01 at `49d189d`+ENC-1846,
-which added the Dawn-only `dc_enc1846_pick_redraw` and so moved the **gap** from 53 to 54 with the
-registered half unchanged (this restamp also corrects the Claim's "227", stale since ENC-1838).
-(It was `2302-2965`, 228/281, at ENC-1838's stamp, which added the default-build
-`dc_enc1838_keyed_exact` (the gap stayed 53); `2294-2957`,
+All **55** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2302-2990` — verified by counting, not assumed: 55 `add_test(` inside that
+one block, 228 outside, 283 total — restamped by ENC-1859 on 2026-12-02 at `aabf3cf`+ENC-1859,
+which added the Dawn-only `dc_enc1859_pick_footprint` and so moved the **gap** from 54 to 55 with
+the registered half unchanged. (It was `2302-2977`, 228/282, at ENC-1846's stamp, which added the
+Dawn-only `dc_enc1846_pick_redraw` (gap 53 → 54) and corrected the Claim's "227", stale since
+ENC-1838; `2302-2965`, 228/281, at ENC-1838's stamp, which added the default-build
+`dc_enc1838_keyed_exact` (the gap stayed 53)); `2294-2957`,
 227/280, at ENC-1830's stamp, which added the Dawn-only `dc_enc1830_points_redraw` and so moved the
 **gap** from 52 to 53 with the registered half unchanged; `2294-2944`, 227/279, at ENC-1795's stamp; `2285-2935`, 226/278, at ENC-1786's stamp; `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
@@ -124,7 +125,7 @@ number changed nothing about what the default build proves.
 **And ENC-1249 is the case that shows why the gap matters rather than merely being untidy.** The
 tier-0 check (`scripts/tier0.sh` -> `dc_enc1249_tier0_truthful`) is the one that asserts a chart
 depicts its data — that a rising series rises. It is a claim about pixels, so it needs the
-renderer, so it is inside the 54. A green default `ctest` therefore proves nothing about tier 0
+renderer, so it is inside the 55. A green default `ctest` therefore proves nothing about tier 0
 either. The check exits **3** (never 0) when no adapter comes up, and `scripts/tier0.sh` turns
 that into exit 2 "CANNOT RUN", precisely so it cannot join the class of things this entry is
 about.
@@ -2897,7 +2898,17 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ---
 
-## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858; item 5 — every browser pick trapped — RETIRED by ENC-1873)* 🟠
+## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858; item 3 — points/lines picked as triangles — RETIRED by ENC-1859; item 5 — every browser pick trapped — RETIRED by ENC-1873)* 🟠
+
+> **ENC-1859 (2026-12-02): item (3) is RETIRED**, and the footprint it left open is decided —
+> see **DC-L-1859** below. The flat pick pass now draws `line2d@1` as a LineList and `points@1`
+> as a PointList (the visible backends' topologies), and a pointer's pick covers the CSS pixel
+> it names. Measuring it found item (3) was worse than recorded for a manifest line: a
+> polyline's LineList (`p0 p1 p1 p2 …`) makes every vertex triple degenerate, so a `line2d@1`
+> `mark.line` was **not pickable at all**, not even on its own pixels (0 of 60 in
+> `dc_enc1859_pick_footprint`; 0 of 15 clicks in Chrome), while a dot chart was picked on the
+> triangles between its dots and **missed on the dots themselves** (3 dots, 0 hit, 336 undrawn
+> pixels hit).
 
 > **ENC-1881 (2026-12-02): the row now crosses the wasm boundary.** `pick` keeps returning the id;
 > the rest of the `DawnPickResult` is kept from the last pick and read with `pickInstanceIndex()` /
@@ -2987,11 +2998,10 @@ frames; (6) literal domains or `fit.fixed@1`.
    id's low 24 bits — the mark's DrawItem `0x70000011` picked as `17`. `scene.getDrawItem(17)` was
    null, so the per-instance pass never ran (`instanceIndex` −1), `rowId` was −1, and
    `GeometryClicked` carried the wrong target.
-3. **`points@1` and `line2d@1` are picked as filled triangles.** Every flat pipeline goes through
-   one `pickFlat` pipeline created with `PrimitiveTopology::Triangles`, while the visible backends
-   draw a PointList / LineList, so consecutive vertex triples are hit-tested as the triangle between
-   them — the pick footprint is not the drawn footprint. Found by reading the code while writing the
-   test; not yet measured.
+3. ~~**`points@1` and `line2d@1` are picked as filled triangles.**~~ RETIRED by ENC-1859 (above;
+   DC-L-1859). Every flat pipeline went through one `pickFlat` pipeline created with
+   `PrimitiveTopology::Triangles`, while the visible backends draw a PointList / LineList, so
+   consecutive vertex triples were hit-tested as the triangle between them.
 4. **Two visible backends still cache forever.** `DawnTriAABackend` and `DawnTexturedQuadBackend`
    have no version check, so a rewritten `triAA@1` / `texturedQuad@1` draws its first bytes —
    and since ENC-1846 the pick pass hit-tests the NEW bytes, so for these two the mismatch now
@@ -3015,11 +3025,12 @@ grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 4 (0 before 
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
   ctest --test-dir build-dawn -R dc_enc1846_pick_redraw --output-on-failure  # passes; part A picks
                                                                   # id=1879048209 (0x70000011) instance=0 (item 2, retired)
-grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 7 (0 before ENC-1858; item 2)
-grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
+grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 8 (7 before ENC-1859; 0 before ENC-1858; item 2)
+grep -c 'PrimitiveTopology::\(Lines\|Points\)' core/src/gpu/DawnPickBackend.cpp  # 6 (0 before ENC-1859; item 3)
 grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
-npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 15 passed (5 red before ENC-1873; item 5;
-                                                             # the ENC-1881 block 4 of 5 red before it)
+npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 18 passed (15 before ENC-1859; 5 red before
+                                                             # ENC-1873, item 5; the ENC-1881 block 4 of 5
+                                                             # red before it)
 node packages/dc-wasm/scripts/validate-node.mjs | grep pickInstanceIndex  # PASS (ENC-1881 export)
 # item 5, live: showcase dev server + Chrome with the harness's three hardware flags, then in the
 # page's console on /manifest-play.html?play=0&region=0, with (x, y) a pixel on the drawn line:
@@ -3034,15 +3045,122 @@ Falsification, run once by hand: restoring `origin/main`'s `DawnPickBackend.{hpp
 against `22ce120`'s `DawnPickBackend.{hpp,cpp}` (the raw-id encoding) turns it red — 5 failures,
 all in part A.
 
-**Working around it.** (3) None. (4) Re-create the renderer after a rewrite. (5) Retired.
+**Working around it.** (3) Retired. (4) Re-create the renderer after a rewrite. (5) Retired.
 
-**Ticket.** ENC-1858 for (2) (done); ENC-1859 for (3); ENC-1860 for (4); ENC-1873 for (5) (done).
+**Ticket.** ENC-1858 for (2) (done); ENC-1859 for (3) (done); ENC-1860 for (4); ENC-1873 for (5) (done).
 
 **Verified at** `22ce120` + the ENC-1858 branch, 2026-12-01 — the re-checks above as shown; the
 render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
 (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`); item 5 in Chrome 149 on
 nvidia / ampere. Item 5's retirement verified at `f4f1a6e` + the ENC-1873 branch, 2026-12-02,
-in Chrome 158 on nvidia / ampere. (First verified at `49d189d` + the ENC-1846 branch.)
+in Chrome 158 on nvidia / ampere. (First verified at `49d189d` + the ENC-1846 branch.) Item 3's
+retirement verified at `aabf3cf` + the ENC-1859 branch, 2026-12-02 (DC-L-1859).
+
+---
+
+## DC-L-1859 — A 1 px dot or line is picked on its drawn pixels, widened to the pointer's CSS pixel — and no further 🟡
+
+**Claim.** The pick footprint of a **hairline** — a `points@1` dot or a `line2d@1` line, both
+drawn exactly 1 canvas px wide on Dawn (DC-L-1830 (2)) — is decided (ENC-1859, ruled by Nick
+2026-12-02): **its drawn pixels, widened to the CSS pixel the pointer names.** A pointer reports
+positions in CSS pixels, so at `devicePixelRatio` d one position is a d × d block of canvas
+pixels and cannot name one canvas pixel inside it; an exact-pixel pick made three dots in four
+unclickable at d = 2 (measured: 0 of 6 dots and 2 of 7 line points reachable in Chrome). So:
+
+- The pick pass draws each hairline with its visible topology (PointList / LineList), so it lands
+  in the pick target on exactly its drawn pixels (`DawnPickBackend::flatTopologyOf`).
+- `EngineHost.pickAsync` hands the core the pointer's cell (`pointerCell`: the canvas pixels the
+  CSS pixel holding (x, y) covers) with the exact pixel; `DcEngineHost.pick(w, h, x, y, x0, y0,
+  x1, y1)` and `DawnSceneRenderer::renderPick(…, DawnPickCell, …)` take it.
+- A hairline lit at **any** pixel of the cell is a candidate; every other mark only at the exact
+  pixel (its footprint is its drawn extent — a fill or a rect is not widened). The topmost
+  candidate (latest in scene order) wins, so a dot above a fill wins its cell and a dot hidden
+  under one does not.
+- **Cost.** The cell is read with ONE copy + map of just its rectangle
+  (`GpuDevice::readPixelRect`, Dawn override), and only when the pass drew a hairline; the
+  instance pass reads its one pixel the same way. `readPixel` copied the **whole target** per
+  call, so the first cut (one `readPixel` per cell pixel) cost 27 ms per pick at a 2 × 2 cell and
+  2.7 s at 8 × 8 on 1920 × 1080 (the independent review's bench). Now, same bench, Debug
+  `dc_gpu`, RTX 3070 Ti: **2–3 ms per pick for 1 × 1 through 8 × 8 cells**, with or without a
+  hairline — below the old exact pick's 7–9 ms.
+- **The cell's arithmetic is exact at fractional ratios.** `pointerCell` recovers the CSS pixel
+  with slack for the caller's floating-point scale (a v of `19 × 704 / 640` divided back gives
+  18.999999999999996) and spans it with integer products first; the vitest sweep (1.1, 1.25 with
+  rounded backing sizes, 1.5, 1.75, 2.5, 3, 2) requires every canvas pixel to be reachable and
+  every cell to be exactly the pixels its CSS pixel overlaps — red against the first cut, which
+  left 25 canvas pixels unreachable at 704 / 640.
+- A cell is intersected with the view; one that does not hold the pick pixel is ignored (the
+  pick is exact); then it is capped at `kMaxPickCellSide` = 8 per side, keeping the pick pixel.
+
+What it does **not** do:
+
+1. **No hover or snap tolerance.** A click one CSS pixel beside a hairline — a cell holding none
+   of its pixels — misses, as does a click between dots. A larger hit radius (snap to the nearest
+   dot, a hover halo) is a separate UX choice, **not made here**; it would be a declared policy,
+   not a change to this footprint.
+2. **Native callers get the exact pixel.** `renderPick` without a cell is a one-pixel cell, as
+   before; only a caller that passes the pointer's cell (the browser path) widens.
+3. **The cell is capped at `kMaxPickCellSide` = 8** canvas px per side; no real device pixel
+   ratio reaches it.
+4. **`points@1` / `line2d@1` still report no row** (`instanceIndex` −1 / `null`): the pick has no
+   per-instance pass for them (DC-L-1846, ENC-1881 note).
+5. **Every Dawn pick cache is keyed by (geometry id, buffer version), not by store** (found
+   writing the test, not changed): one renderer used across two `CpuBufferStore`s that hand out
+   the same ids at the same versions serves the second the first's bytes. One store bumps
+   versions monotonically, so a browser page cannot hit it; the test uses a renderer per scene.
+6. **When the canvas's layout width is not a whole number of CSS px, the host's CSS → canvas map
+   drifts, so a click one CSS pixel beside a hairline can hit** (open, **ENC-1887**).
+   `EventSurface.pickPx` and the showcase page scale by the canvas's **integer** `clientWidth`,
+   and `pointerCell` follows that ratio to stay consistent with the point it is handed; but the
+   real layout width can be fractional — at DPR 1.25 the showcase canvas is 1282.4 CSS px over
+   1603 canvas px, not 1282. The drift grows across the canvas to at most ½ CSS px (DPR / 2
+   canvas px) at the far edge; it can happen at any DPR, including 2, whenever the layout width
+   is fractional. Measured at DPR 1.25 in Chrome: every dot and line cell still hits (20/20,
+   15/15), but judged by the real geometry 5 of 8 clicks exactly one CSS pixel beside the
+   `line2d@1` line hit it, and 13 of 71 empty cells around the dots. Judged by the host's own
+   `clientWidth` model all 61 and 36 empty cells miss, so the cell rule is right and the ratio is
+   the error. Exact-pixel picks of every mark carry the same drift. A whole-number layout width
+   (the DPR 1 and 2 runs above) is unaffected. **Fix EventSurface and `pointerCell` together:**
+   moving only one to a fractional width makes them disagree again (the review measured 1 canvas
+   px unreachable at 640.4 / 640 / 704). Workaround: none.
+
+**Re-check.**
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+  ctest --test-dir build-dawn -R dc_enc1859_pick_footprint --output-on-failure  # passes
+grep -c 'isHairlinePipeline' core/src/gpu/DawnPickBackend.cpp      # 3 (0 before ENC-1859)
+npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-1859 block passes
+# live: showcase dev server + Chrome with the harness's three flags, at --force-device-scale-factor
+# 1 and 2, /manifest-play.html?play=0&region=0&mark=point (or mark=line2d): click the CSS pixel
+# holding a drawn dot / line pixel -> __manifestPlay.clicks.at(-1).hit.drawItemId 1879048209;
+# a CSS pixel holding none of them (beside it, or between dots) -> null.
+```
+`dc_enc1859_pick_footprint` picks **every** pixel of a manifest `mark.point`, a manifest
+`line2d@1` `mark.line` and a raw `line2d@1` and requires the hit set to equal the lit set; then
+every aligned 2 × 2 cell (d = 2) and requires a hit iff the cell holds a drawn pixel; then that a
+fill is not widened (with a far dot in the pass, so the cell is really scanned) and that the
+topmost candidate wins, each with a control, plus that a cell not holding the pick pixel is
+ignored and an oversized one is capped. Falsification, run
+once by hand: the test's first version (the whole-frame and probe checks, parts A–C, before the
+cell API existed) against `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at `aabf3cf`) — 7 failures
+(the dot triangle picks 336 undrawn pixels and none of the 3 dots; the manifest line picks 0 of
+its 60 pixels; the raw line 656 undrawn pixels); with the cell candidate disabled — 4 failures
+(every hairline cell check and D2); with the cell widening every pipeline — D1 fails (17 of 17
+edge cells pick the fill).
+
+**Ticket.** ENC-1859 (done). (6) ENC-1887. Hover / snap tolerance: none (not decided).
+
+**Verified at** `aabf3cf` + the ENC-1859 branch, 2026-12-02 — the native test on Vulkan / NVIDIA
+GeForce RTX 3070 Ti and on lavapipe; in Chrome 158 on nvidia / ampere
+(`adapter.info.isFallbackAdapter` false, the harness's three flags), at DPR 1 (1280 × 709) and
+DPR 2 (2560 × 1418), dots and line located by colour in a canvas-only capture, not by the pick:
+all 20 dots and 15 cells along the line hit; 97 (dots) and 56 / 51 (line, DPR 1 / 2) cells
+holding no drawn pixel miss, among them every cell exactly one CSS pixel beside a dot or the line.
+The same run with `origin/main`'s wasm and `EngineHost.ts`: 3 of 20 dots and 0 of 15 line cells
+hit, and 19 (DPR 1) / 15 (DPR 2) empty cells between dots hit. At DPR 1.25 (1603 × 889): every
+dot and line cell hits; for the empty cells see item (6). Re-run on the final branch, after the
+independent review's fixes (single-rectangle readback, exact `pointerCell`, the clamp): the
+counts above unchanged at DPR 1 and 2.
 
 ---
 

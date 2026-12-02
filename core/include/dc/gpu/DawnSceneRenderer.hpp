@@ -134,6 +134,11 @@ class DawnSceneRenderer {
   // the DawnPickBackend; renders pickable items' ids into the pick target (id 1)
   // and decodes the pixel under (pickX, pickY). 0 == no hit. Cheap to expose since
   // DawnPickBackend already exists (ENC-495).
+  // ENC-1859: with the pointer's cell (DawnPickCell) — a hairline mark lit
+  // anywhere in it is hit too. See DawnPickBackend.
+  DawnPickResult renderPick(const Scene& scene, CpuBufferStore& store,
+                            int viewW, int viewH, int pickX, int pickY,
+                            const DawnPickCell& cell, EventBus* bus = nullptr);
   DawnPickResult renderPick(const Scene& scene, CpuBufferStore& store,
                             int viewW, int viewH, int pickX, int pickY,
                             EventBus* bus = nullptr);

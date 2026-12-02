@@ -19,7 +19,7 @@
 // after the pick resolves, while the gate is still held.
 
 import { describe, it, expect } from "vitest";
-import { EngineHost } from "./EngineHost";
+import { EngineHost, pointerCell } from "./EngineHost";
 
 type Pending = { resolve: (v: number) => void; reject: (e: unknown) => void };
 type PickPending = Pending & {
@@ -228,13 +228,14 @@ describe("EngineHost: a pick reads the row under the presented pixel (ENC-1873)"
     const t = harness(300, 200);
     const p = t.host.pickAsync(10.4, 0);
     await flush();
-    expect(t.picks[0].args).toEqual([300, 200, 10, 199]);
+    // ENC-1859: then the cell, x0 y0 x1 y1 — one pixel here (no layout size).
+    expect(t.picks[0].args).toEqual([300, 200, 10, 199, 10, 199, 10, 199]);
     t.picks[0].resolve(7);
     await p;
 
     const q = t.host.pickAsync(299.7, 199.6); // the last half-pixel is still the last pixel
     await flush();
-    expect(t.picks[1].args).toEqual([300, 200, 299, 0]);
+    expect(t.picks[1].args).toEqual([300, 200, 299, 0, 299, 0, 299, 0]);
     t.picks[1].resolve(0);
     await q;
   });
@@ -318,5 +319,60 @@ describe("EngineHost: a pick reports the row, not just the mark (ENC-1881)", () 
     t.picks[1].resolve(0);
     await expect(b).resolves.toBeNull();
     expect(t.host.pick(2, 2)).toBeNull();
+  });
+});
+
+// ENC-1859: a pointer names a CSS pixel, which at devicePixelRatio d covers d x d
+// canvas pixels; the pick is handed that whole cell so a 1 px dot or line lit
+// anywhere in it can be clicked. (Which marks widen is the core's rule.)
+describe("EngineHost: a pick covers the pointer's CSS pixel (ENC-1859)", () => {
+  it("pointerCell: the canvas pixels one CSS pixel covers", () => {
+    expect(pointerCell(10, 300, 300)).toEqual({ lo: 10, hi: 10 }); // ratio 1
+    expect(pointerCell(10, 300, 0)).toEqual({ lo: 10, hi: 10 }); // no layout size
+    expect(pointerCell(358, 600, 300)).toEqual({ lo: 358, hi: 359 }); // ratio 2
+    expect(pointerCell(359, 600, 300)).toEqual({ lo: 358, hi: 359 }); // same CSS pixel
+    expect(pointerCell(360, 600, 300)).toEqual({ lo: 360, hi: 361 }); // the next one
+    expect(pointerCell(599.9, 600, 300)).toEqual({ lo: 598, hi: 599 }); // clamped to the edge
+    // ratio 1.5: CSS pixel 1 covers [1.5, 3) -> canvas pixels 1 and 2.
+    expect(pointerCell(1.5, 450, 300)).toEqual({ lo: 1, hi: 2 });
+    expect(pointerCell(3, 450, 300)).toEqual({ lo: 3, hi: 4 }); // CSS 2 covers [3, 4.5)
+  });
+
+  it("every canvas pixel is in some CSS pixel's cell, at fractional ratios too", () => {
+    // [css layout px, canvas backing px]: 1.1 and 1.25 with a rounded backing
+    // size were the independent review's counterexamples (25 and 14 canvas
+    // pixels no CSS pixel reached), plus 1.5, 1.75, 2.5, 3 and an exact 2.
+    const sizes: Array<[number, number]> = [
+      [640, 704], [1001, 1251], [1000, 1500], [997, 1745], [300, 750], [333, 999], [640, 1280],
+    ];
+    for (const [css, size] of sizes) {
+      const reached = new Uint8Array(size);
+      let wrong = 0;
+      for (let cssX = 0; cssX < css; cssX++) {
+        const v = (cssX * size) / css; // as EventSurface.pickPx scales offsetX
+        const { lo, hi } = pointerCell(v, size, css);
+        // Exactly the canvas pixels k overlapping [cssX, cssX + 1) CSS px, in
+        // integers: k*css < (cssX+1)*size and (k+1)*css > cssX*size.
+        const want0 = Math.floor((cssX * size) / css);
+        const want1 = Math.ceil(((cssX + 1) * size) / css) - 1;
+        if (lo !== want0 || hi !== Math.min(want1, size - 1)) wrong++;
+        for (let k = lo; k <= hi; k++) reached[k] = 1;
+      }
+      expect({ css, size, wrong }).toEqual({ css, size, wrong: 0 });
+      expect({ css, size, unreached: reached.indexOf(0) }).toEqual({ css, size, unreached: -1 });
+    }
+  });
+
+  it("at ratio 2 the cell is the 2x2 block, its rows in readback order", async () => {
+    const t = harness(600, 400);
+    (t.hp.canvas as { clientWidth: number; clientHeight: number }).clientWidth = 300;
+    (t.hp.canvas as { clientWidth: number; clientHeight: number }).clientHeight = 200;
+    // CSS (179, 50) -> canvas (358, 100): presented rows 100..101 are readback
+    // rows 299..298 (h-1-y), so the exact pixel is the cell's TOP readback row.
+    const p = t.host.pickAsync(358, 100);
+    await flush();
+    expect(t.picks[0].args).toEqual([600, 400, 358, 299, 358, 298, 359, 299]);
+    t.picks[0].resolve(0);
+    await p;
   });
 });

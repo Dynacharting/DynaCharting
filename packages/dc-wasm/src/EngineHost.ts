@@ -12,7 +12,8 @@
  *   applyDataBatch(buffer)  -> DcEngineHost.applyDataBatch(bytes)
  *   enqueueData(buffer)     -> queue, drained into applyDataBatch on render
  *   render frame            -> DcEngineHost.render(w,h) + blit framebuffer -> canvas
- *   pick(x,y)               -> DcEngineHost.pick(w,h,x,y) -> { drawItemId, instanceIndex, rowId } | null
+ *   pick(x,y)               -> DcEngineHost.pick(w,h,x,y, + the pointer's cell, ENC-1859)
+ *                              -> { drawItemId, instanceIndex, rowId } | null
  *   getStats()              -> DcEngineHost.stats() + JS-queue counters
  *
  * CANVAS BINDING: the WASM renderer renders OFFSCREEN and reads the framebuffer
@@ -64,6 +65,30 @@ export type PickResult = {
   instanceIndex: number | null;
   rowId: number | null;
 } | null;
+
+/**
+ * ENC-1859: the canvas pixels, along one axis, that the CSS pixel holding
+ * backing coordinate `v` covers — inclusive `[lo, hi]`, clamped to
+ * `[0, size-1]`, always containing `floor(v)`. `size` is the canvas's backing
+ * size and `cssSize` its layout size; with no layout size (0, or a canvas not
+ * in a document) the ratio is 1 and the cell is the one pixel. At ratio 2 a
+ * CSS pixel is two canvas pixels, at 1.5 one or two.
+ */
+export function pointerCell(v: number, size: number, cssSize: number): { lo: number; hi: number } {
+  const p = Math.min(Math.max(Math.floor(v), 0), size - 1);
+  if (!(cssSize > 0) || !(size > 0) || !Number.isFinite(size / cssSize)) return { lo: p, hi: p };
+  // The CSS pixel holding v. A caller's v is (cssX * size) / cssSize in floating
+  // point, which can land a hair below cssX (cssX 19 at 704 / 640 -> v / r =
+  // 18.999999999999996) and name the previous CSS pixel, leaving canvas pixels
+  // no CSS pixel reaches. A real pointer is never within 1e-6 CSS px of a
+  // boundary short of it, so that much slack only undoes the rounding.
+  const c = Math.floor((v * cssSize) / size + 1e-6);
+  // Its canvas pixels: [c, c+1) CSS px is [c*size/cssSize, (c+1)*size/cssSize)
+  // canvas px. Integer products first, so an exact boundary divides exactly.
+  const lo = Math.max(0, Math.min(p, Math.floor((c * size) / cssSize)));
+  const hi = Math.min(size - 1, Math.max(p, Math.ceil(((c + 1) * size) / cssSize) - 1));
+  return { lo, hi };
+}
 
 export type EngineStats = {
   /** CPU wall-clock inside DawnSceneRenderer::render — the scene walk, the
@@ -1424,13 +1449,20 @@ export class EngineHost {
     // pixel of the canvas is still that pixel, never one past the edge.
     const px = Math.floor(x);
     const row = h - 1 - Math.floor(y);
+    // ENC-1859: the pointer's cell — the canvas pixels the CSS pixel holding
+    // (x, y) covers (a 2x2 block at devicePixelRatio 2). A pointer cannot name
+    // one canvas pixel inside it, so a 1 px mark (points@1 / line2d@1) lit
+    // anywhere in the cell is hit; every other mark still needs (px, row).
+    const cx = pointerCell(x, w, canvas.clientWidth);
+    const cy = pointerCell(y, h, canvas.clientHeight);
     const generation = this.generation;
     this.rendering = true;
     let id: number;
     let instanceIndex = -1;
     let rowId = -1;
     try {
-      id = await core.pick(w, h, px, row);
+      // Presented rows [cy.lo, cy.hi] are readback rows [h-1-cy.hi, h-1-cy.lo].
+      id = await core.pick(w, h, px, row, cx.lo, h - 1 - cy.hi, cx.hi, h - 1 - cy.lo);
       // ENC-1881: the rest of the result, read while the gate is still held so
       // no other pick can overwrite it. Neither call suspends.
       if (generation === this.generation && id > 0) {
