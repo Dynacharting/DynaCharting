@@ -401,6 +401,9 @@ void partD() {
     std::printf("  D1: %d edge cells (exact pixel off, another pixel on); %d picked the fill\n",
                 found, wrongly);
     check(found > 0, "D1: the triangle has edge cells to test");
+    check(dotCells == 1,
+          "CONTROL: D1: the cell scan ran — the far dot is hit from its cell, off its pixel (" +
+              std::to_string(dotCells) + " cell)");
     check(wrongly == 0, "ACCEPTANCE: a fill is not widened to the cell (exact pixel only)");
   }
   const std::vector<float> fill = {-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1};
@@ -441,6 +444,19 @@ void partD() {
     if (order == 0) {
       check(onDot.drawItemId == 6, "CONTROL: D2: the dot is on top at its own pixel");
       check(inCell.drawItemId == 6, "ACCEPTANCE: D2: the dot above the fill wins its cell");
+      // A cell that does not contain the pick pixel is not the pointer's cell:
+      // it is ignored, so a pick far away does not reach the dot through it.
+      const auto far = r->renderPick(s.scene, s.store, W, H, 0, 0, cell);
+      check(far.drawItemId == 5,
+            "a cell not holding the pick pixel is ignored (got " +
+                std::to_string(far.drawItemId) + ")");
+      // An oversized cell is capped at kMaxPickCellSide around the pick pixel:
+      // the dot, more than 8 px from (0, 0), is out of reach.
+      const auto big = r->renderPick(s.scene, s.store, W, H, 0, 0,
+                                     dc::DawnPickCell{0, 0, W - 1, H - 1});
+      check(dx >= dc::DawnPickBackend::kMaxPickCellSide && big.drawItemId == 5,
+            "an oversized cell is capped at kMaxPickCellSide (got " +
+                std::to_string(big.drawItemId) + ")");
     } else {
       check(onDot.drawItemId == fillId, "CONTROL: D3: the fill covers the dot's pixel");
       check(inCell.drawItemId == fillId, "ACCEPTANCE: D3: a hidden dot does not steal its cell");
