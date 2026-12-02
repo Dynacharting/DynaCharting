@@ -28,6 +28,17 @@ import {
   type MultiSelection,
 } from "./SignalStore";
 
+/** Run `fn` once the next animation frame's callbacks have all run: a
+ *  macrotask queued from inside a rAF callback runs after every other callback
+ *  of that frame (the engine's tick, a page's own tick). Where there is no
+ *  requestAnimationFrame (node), just the macrotask (ENC-1873). */
+function afterNextFrame(fn: () => void): void {
+  const raf = (globalThis as { requestAnimationFrame?: (cb: () => void) => unknown })
+    .requestAnimationFrame;
+  if (typeof raf === "function") raf(() => setTimeout(fn, 0));
+  else setTimeout(fn, 0);
+}
+
 /** The minimal engine surface EventSurface needs: fresh async pick. EngineHost
  *  satisfies this (pickAsync). Kept tiny so tests inject a fake. */
 export interface PickEngine {
@@ -142,6 +153,10 @@ export class EventSurface {
   private hoveredId: number | null = null;
   // Monotonic token so a slow async pick can't clobber a newer hover result.
   private hoverSeq = 0;
+  // The hover pick in flight, and the latest move waiting behind it (ENC-1873).
+  private hoverInFlight = false;
+  private hoverScheduled = false;
+  private nextHover: { x: number; y: number; seq: number } | null = null;
 
   private detached = false;
   private readonly bound: Array<{ type: string; fn: (ev: Event) => void }> = [];
@@ -214,6 +229,37 @@ export class EventSurface {
     return rect ? { x: cx - rect.left, y: cy - rect.top } : { x: cx, y: cy };
   }
 
+  /** The pick's pixel for an element-local (CSS px) point. The engine picks in
+   *  the canvas's BACKING pixels (canvas.width × canvas.height), which are CSS
+   *  px × devicePixelRatio on a high-density screen, so scale by the backing
+   *  size over the laid-out size — or every click at DPR 2 picks the point at
+   *  half its coordinates (ENC-1873). The laid-out size is the one the point
+   *  was measured in: offsetX/Y are untransformed padding-box px, so they divide
+   *  by clientWidth/Height (a CSS transform does not change those); a point
+   *  derived from clientX/Y minus the bounding rect divides by that rect. A
+   *  target with no backing size (not a canvas) or no layout size keeps CSS px. */
+  private pickPx(e: PointerLike, p: { x: number; y: number }): { x: number; y: number } {
+    const t = this.target as ListenTarget & {
+      width?: unknown;
+      height?: unknown;
+      clientWidth?: unknown;
+      clientHeight?: unknown;
+    };
+    if (typeof t.width !== "number" || typeof t.height !== "number") return p;
+    let lw: unknown;
+    let lh: unknown;
+    if (typeof e.offsetX === "number" && typeof e.offsetY === "number" && typeof t.clientWidth === "number") {
+      lw = t.clientWidth;
+      lh = t.clientHeight;
+    } else {
+      const rect = t.getBoundingClientRect?.();
+      lw = rect?.width;
+      lh = rect?.height;
+    }
+    if (typeof lw !== "number" || typeof lh !== "number" || !(lw > 0) || !(lh > 0)) return p;
+    return { x: (p.x * t.width) / lw, y: (p.y * t.height) / lh };
+  }
+
   // ---- hover (HoverManager) ----------------------------------------------
 
   private onPointerMove(e: PointerLike): void {
@@ -221,17 +267,48 @@ export class EventSurface {
       this.updateDrag(e);
       return;
     }
-    const { x, y } = this.localPx(e);
+    const at = this.pickPx(e, this.localPx(e));
     const seq = ++this.hoverSeq;
+    // Hover picks are paced by the display, not by the pointer (ENC-1873).
+    // Every pick is a GPU render + readback that holds the engine, and while it
+    // is held the chart's own frame work (a render, a page's play step) cannot
+    // run. One pick per pointermove queued them without bound; one in flight
+    // with the next started the moment it settled still held the engine nearly
+    // all the time — measured in Chrome: 0 frames in 2 s of hovering a playing
+    // chart, 20 with the pointer still. So: at most one hover pick per
+    // animation frame, started after that frame's callbacks have run, at the
+    // latest position (a move made meanwhile replaces the one waiting).
+    this.nextHover = { ...at, seq };
+    this.scheduleHoverPick();
+  }
+
+  private scheduleHoverPick(): void {
+    if (this.hoverInFlight || this.hoverScheduled || !this.nextHover || this.detached) return;
+    this.hoverScheduled = true;
+    afterNextFrame(() => {
+      this.hoverScheduled = false;
+      this.runHoverPick();
+    });
+  }
+
+  private runHoverPick(): void {
+    const next = this.nextHover;
+    this.nextHover = null;
+    if (!next || this.detached) return;
+    this.hoverInFlight = true;
     void this.engine
-      .pickAsync(x, y)
+      .pickAsync(next.x, next.y)
       .then((res) => {
         // Drop stale results (a newer move already superseded this pick).
-        if (seq !== this.hoverSeq || this.detached) return;
+        if (next.seq !== this.hoverSeq || this.detached) return;
         this.applyHover(res ? res.drawItemId : null);
       })
       .catch(() => {
         /* transient pick failure: leave hover unchanged */
+      })
+      .finally(() => {
+        this.hoverInFlight = false;
+        this.scheduleHoverPick();
       });
   }
 
@@ -302,8 +379,9 @@ export class EventSurface {
     }
     // No drag → a click: pick under the release point and update selection.
     const seq = ++this.hoverSeq; // a click also refreshes hover context
+    const at = this.pickPx(e, px);
     void this.engine
-      .pickAsync(px.x, px.y)
+      .pickAsync(at.x, at.y)
       .then((res) => {
         if (this.detached) return;
         this.applyClick(res ? res.drawItemId : null, this.pressToggle);
