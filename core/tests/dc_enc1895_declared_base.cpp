@@ -172,6 +172,7 @@ dc::ManifestSceneBinding::FrameResult live(Host& h, const std::vector<Rec>& rs) 
   return h.mb.ingestFrame(f.data(), f.size());
 }
 std::vector<float> column(const Host& h, const char* col) {
+  if (!h.mb.manifest()) return {};  // refused at load: nothing held
   const auto id = h.mb.manifest()->columnBufferId("d", col);
   if (!id) return {};
   const auto cs = h.mb.columnSource();
