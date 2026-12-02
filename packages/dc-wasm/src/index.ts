@@ -7,7 +7,7 @@
  * do not conflict with the engine-host surface.
  */
 
-export { EngineHost, TextureFormat, fetchFont } from "./EngineHost";
+export { EngineHost, TextureFormat, fetchFont, parseDiagnosticKeyedState } from "./EngineHost";
 export type {
   EngineHostHudSink,
   EngineStats,
@@ -20,6 +20,8 @@ export type {
   RegionRequest,
   KeyRange,
   BatchExtent,
+  DiagnosticKeyedState,
+  DiagnosticKeyedSource,
 } from "./EngineHost";
 
 // ENC-778 (Canvas & Tabs Redesign): capture the current framebuffer as a

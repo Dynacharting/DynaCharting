@@ -714,3 +714,194 @@ describe("EngineHost stream time axis (ENC-1748) — real wasm", () => {
     second.shutdown();
   });
 });
+
+// ENC-1891 — DIAGNOSTIC / TEST ONLY: the merged keyed state, read back through
+// the real wasm, equals an independent model of the per-key merge (the higher
+// watermark wins; arrival order never decides) after an insert, a replace by a
+// higher watermark, a lower-watermark no-op and a region. Keys stay exact
+// (bigint) past 2^53; reading renders nothing and changes nothing.
+describe("EngineHost diagnosticKeyedState (ENC-1891) — real wasm", () => {
+  const BASE = 1764460800000000000n;
+  const STEP = 100000000n;
+  const BIG = (1n << 60n) + 1n; // odd: not representable as a double
+  const kSchema = {
+    name: "depth",
+    fields: [{ name: "size", dtype: "STREAM_FIELD_DTYPE_FLOAT32" }],
+    live: true,
+    bufferId: 11,
+    recordLayout: "STREAM_RECORD_LAYOUT_KEYED",
+    keys: [
+      {
+        name: "time",
+        dtype: "STREAM_KEY_DTYPE_INT64",
+        kind: "STREAM_KEY_KIND_ORDERED",
+        eventTime: true,
+        encoding: {
+          form: "STREAM_KEY_ENCODING_FORM_COMPACT",
+          compact: { base: { int64Value: BASE.toString() }, step: { int64Value: STEP.toString() }, countDtype: "STREAM_KEY_COUNT_DTYPE_INT32" },
+        },
+      },
+      { name: "price", dtype: "STREAM_KEY_DTYPE_FLOAT64", kind: "STREAM_KEY_KIND_ORDERED", encoding: {} },
+      { name: "level", dtype: "STREAM_KEY_DTYPE_INT64", kind: "STREAM_KEY_KIND_ORDERED", encoding: {} },
+    ],
+  };
+  const kManifest = {
+    version: "dc-manifest/1",
+    id: "enc1891",
+    data: {
+      sources: [
+        { id: "book", type: "stream", stream: "depth", keys: ["time", "price", "level"], fields: ["size"], consume: "latestPerBucket" },
+      ],
+    },
+    scales: [
+      { id: "sx", type: "linear", domain: [99, 101], range: "width" },
+      { id: "sy", type: "linear", range: "height" },
+    ],
+    marks: [{ id: "pts", type: "point", from: "book", encoding: { x: { scale: "sx", field: "price" }, y: { scale: "sy", field: "size" } } }],
+    fit: [{ type: "fit.fixed@1", scale: "sy", min: 0, max: 20 }],
+    follow: { type: "follow.live@1" },
+  };
+  type Rec = { n: number; price: number; level: bigint; size: number; wm: bigint };
+  // KEYED records: [time i32 step][price f64][level i64][size f32][watermark i64].
+  function records(rs: Rec[]): Uint8Array {
+    const stride = 4 + 8 + 8 + 4 + 8;
+    const b = new Uint8Array(rs.length * stride);
+    const dv = new DataView(b.buffer);
+    rs.forEach((r, i) => {
+      const o = i * stride;
+      dv.setInt32(o, r.n, true);
+      dv.setFloat64(o + 4, r.price, true);
+      dv.setBigInt64(o + 12, r.level, true);
+      dv.setFloat32(o + 20, r.size, true);
+      dv.setBigInt64(o + 24, r.wm, true);
+    });
+    return b;
+  }
+  function frame(rs: Rec[]): Uint8Array {
+    const p = records(rs);
+    const f = new Uint8Array(13 + p.length);
+    const dv = new DataView(f.buffer);
+    dv.setUint8(0, 1);
+    dv.setUint32(1, 11, true);
+    dv.setUint32(5, 0, true);
+    dv.setUint32(9, p.length, true);
+    f.set(p, 13);
+    return f;
+  }
+  // The reference: per (time ns, price, level) the record with the HIGHEST
+  // watermark (the first on a tie); `arrival` is the falsified rule.
+  class Ref {
+    m = new Map<string, { t: bigint; price: number; level: bigint; wm: bigint; size: number }>();
+    constructor(private arrival = false) {}
+    add(rs: Rec[]) {
+      for (const r of rs) {
+        const t = BASE + BigInt(r.n) * STEP;
+        const k = `${t}|${r.price}|${r.level}`;
+        const held = this.m.get(k);
+        if (!held || this.arrival || r.wm > held.wm) this.m.set(k, { t, price: r.price, level: r.level, wm: r.wm, size: Math.fround(r.size) });
+      }
+    }
+    // Tuple order: time, then price, then level.
+    rows() {
+      const cmp = (a: bigint, b: bigint) => (a < b ? -1 : a > b ? 1 : 0);
+      return [...this.m.values()]
+        .sort((a, b) => cmp(a.t, b.t) || a.price - b.price || cmp(a.level, b.level))
+        .map((v) => ({ key: [v.t, v.price, v.level], watermark: v.wm, fields: [v.size] }));
+    }
+  }
+  function rowsOf(host: EngineHost) {
+    const s = host.diagnosticKeyedState("depth");
+    expect(s).not.toBeNull();
+    expect(s!.sources).toHaveLength(1);
+    expect(s!.sources[0].error).toBeUndefined();
+    return s!.sources[0].rows;
+  }
+
+  it("matches the merge after insert, higher replace, lower no-op and region", async () => {
+    const host = await readyHost();
+    expect(host.registerStreamSchema(JSON.stringify(kSchema)).ok).toBe(true);
+    expect(host.loadManifest(JSON.stringify(kManifest)).error).toBe("");
+    const ref = new Ref();
+    const arrival = new Ref(true);
+    const empty = host.diagnosticKeyedState("depth")!;
+    expect(empty.sources[0]).toMatchObject({
+      source: "book",
+      keys: [{ name: "time", dtype: "INT64" }, { name: "price", dtype: "FLOAT64" }, { name: "level", dtype: "INT64" }],
+      fields: ["size"],
+      rows: [],
+    });
+
+    // Insert.
+    const a: Rec[] = [
+      { n: 2, price: 100.25, level: 7n, size: 3.5, wm: 10n },
+      { n: 1, price: 99.5, level: BIG, size: 1.1, wm: 10n },
+      { n: 1, price: 99.5, level: -BIG, size: 2, wm: 11n },
+    ];
+    expect(host.ingestFrame(frame(a)).ok).toBe(true);
+    ref.add(a);
+    arrival.add(a);
+    expect(rowsOf(host)).toEqual(ref.rows());
+    expect(rowsOf(host)[1].key[2]).toBe(BIG); // exact past 2^53
+    expect(typeof rowsOf(host)[0].watermark).toBe("bigint");
+
+    // Replace by a higher watermark.
+    const b: Rec[] = [{ n: 2, price: 100.25, level: 7n, size: 9, wm: 20n }];
+    expect(host.ingestFrame(frame(b)).ok).toBe(true);
+    ref.add(b);
+    arrival.add(b);
+    expect(rowsOf(host)).toEqual(ref.rows());
+
+    // A lower and an equal watermark change nothing.
+    const before = rowsOf(host);
+    const c: Rec[] = [
+      { n: 2, price: 100.25, level: 7n, size: 1, wm: 19n },
+      { n: 1, price: 99.5, level: BIG, size: 6, wm: 10n },
+    ];
+    expect(host.ingestFrame(frame(c)).ok).toBe(true);
+    ref.add(c);
+    arrival.add(c);
+    expect(rowsOf(host)).toEqual(before);
+    expect(rowsOf(host)).toEqual(ref.rows());
+    expect(rowsOf(host)).not.toEqual(arrival.rows()); // the comparison can fail
+
+    // A region merges the same way: new keys, a higher replace, a lower loser.
+    const d: Rec[] = [
+      { n: 0, price: 101, level: 1n, size: 8, wm: 5n },
+      { n: 1, price: 99.5, level: -BIG, size: 12, wm: 30n },
+      { n: 2, price: 100.25, level: 7n, size: 0.5, wm: 9n },
+      { n: 3, price: 99.75, level: 2n, size: 6.5, wm: 1n },
+    ];
+    expect(host.ingestRegionRanges("depth", [], records(d)).ok).toBe(true);
+    ref.add(d);
+    expect(rowsOf(host)).toEqual(ref.rows());
+    host.shutdown();
+  });
+
+  it("is read-only: renders nothing, changes nothing, and waits for queued calls", async () => {
+    const host = await readyHost();
+    expect(host.registerStreamSchema(JSON.stringify(kSchema)).ok).toBe(true);
+    expect(host.loadManifest(JSON.stringify(kManifest)).error).toBe("");
+    expect(host.ingestFrame(frame([{ n: 1, price: 100, level: 3n, size: 4, wm: 1n }])).ok).toBe(true);
+    const core = (host as unknown as { core: { render: (...a: unknown[]) => unknown } }).core;
+    let renders = 0;
+    const realRender = core.render.bind(core);
+    core.render = (...args: unknown[]) => {
+      renders++;
+      return realRender(...args);
+    };
+    const s1 = JSON.stringify(host.diagnosticKeyedState("depth"), (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+    const s2 = JSON.stringify(host.diagnosticKeyedState("depth"), (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+    expect(s1).toBe(s2);
+    expect(renders).toBe(0);
+    // Mid-render it cannot read, and a queued call is not yet state.
+    setRendering(host, true);
+    expect(host.diagnosticKeyedState("depth")).toBeNull();
+    expect(host.ingestFrame(frame([{ n: 2, price: 100, level: 3n, size: 5, wm: 1n }])).deferred).toBe(true);
+    setRendering(host, false);
+    expect(host.diagnosticKeyedState("depth")).toBeNull(); // still queued
+    drain(host);
+    expect(host.diagnosticKeyedState("depth")!.sources[0].rows).toHaveLength(2);
+    expect(host.diagnosticKeyedState("nope")).toEqual({ stream: "nope", sources: [] });
+    host.shutdown();
+  });
+});

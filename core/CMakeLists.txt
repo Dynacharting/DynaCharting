@@ -835,6 +835,14 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1890_batch_extents PRIVATE dc)
   add_test(NAME dc_enc1890_batch_extents COMMAND dc_enc1890_batch_extents)
+  # ENC-1891 — DIAGNOSTIC / TEST ONLY: the read-only export of the merged keyed
+  # state (key tuples exact, watermarks, fields) equals an independent model of
+  # the per-key merge after insert, higher/lower/equal watermark and region.
+  add_executable(dc_enc1891_keyed_state_export
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1891_keyed_state_export.cpp"
+  )
+  target_link_libraries(dc_enc1891_keyed_state_export PRIVATE dc)
+  add_test(NAME dc_enc1891_keyed_state_export COMMAND dc_enc1891_keyed_state_export)
   # ENC-1721 — source.stream@1's `consume` rule (manifest-view-plan SPEC D13):
   # latestPerBucket rewrites a repeated bucket's row in place (no stale mixed
   # bar, through the ENC-1710 incremental path), append keeps every record, and

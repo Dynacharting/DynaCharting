@@ -3073,6 +3073,136 @@ std::string ManifestSceneBinding::playJson() const {
 }
 
 // ===========================================================================
+// ENC-1891 — DIAGNOSTIC / TEST ONLY: a read-only copy of the merged keyed state
+// ===========================================================================
+ManifestSceneBinding::KeyedStateExport ManifestSceneBinding::diagnosticKeyedState(
+    const std::string& stream) const {
+  KeyedStateExport out;
+  out.stream = stream;
+  if (!manifest_) return out;
+  static const KeyedState kNone;
+  for (const ManifestModel::Source& src : manifest_->model().sources) {
+    if (src.stream != stream || !src.keyed()) continue;
+    auto ks = keyed_.find(src.id);
+    const KeyedState& st = ks == keyed_.end() ? kNone : ks->second;
+    KeyedStateExport::Source s;
+    s.source = src.id;
+    // The keys the held rows were merged under; with no rows held, the schema
+    // registered now (a schema may redeclare the keys while nothing is held).
+    s.keys = st.declared;
+    if (st.keys.empty() || s.keys.empty()) {
+      if (const StreamSchema* sch = streamSchemaByName(stream))
+        s.keys = sch->keys;
+      else if (st.keys.empty())
+        s.keys.clear();
+    }
+    // The bound field columns: every column that is not a declared key.
+    std::vector<std::size_t> fieldCols;
+    for (std::size_t c = 0; c < src.columns.size(); ++c) {
+      const bool isKey = std::any_of(s.keys.begin(), s.keys.end(), [&](const StreamKey& k) {
+        return k.name == src.columns[c].name;
+      });
+      if (isKey) continue;
+      fieldCols.push_back(c);
+      s.fields.push_back(src.columns[c].name);
+    }
+    const std::size_t n = st.keys.size();
+    // Where each field column's held bytes are: a played source's every-frame
+    // rows (`full`), else the source's own columns.
+    const bool pl = played(src.id);
+    std::vector<const std::uint8_t*> colBytes;
+    for (std::size_t c : fieldCols) {
+      const std::vector<std::uint8_t>* v = nullptr;
+      if (pl) {
+        if (c < st.full.size()) v = &st.full[c];
+      } else {
+        auto hit = columns_.find(src.columns[c].bufferId);
+        if (hit != columns_.end()) v = &hit->second;
+      }
+      if ((v ? v->size() : 0) != 4 * n) {
+        s.error = "source '" + src.id + "': column '" + src.columns[c].name + "' holds " +
+                  std::to_string(v ? v->size() / 4 : 0) + " rows, the merge " +
+                  std::to_string(n);
+        break;
+      }
+      colBytes.push_back(v ? v->data() : nullptr);
+    }
+    if (s.error.empty() && st.wm.size() != n) {
+      s.error = "source '" + src.id + "': " + std::to_string(n) + " key tuples but " +
+                std::to_string(st.wm.size()) + " watermarks";
+    }
+    if (s.error.empty()) {
+      s.rows.reserve(n);
+      for (std::size_t r = 0; r < n; ++r) {
+        KeyedStateExport::Row row;
+        const KeyTuple& t = st.keys[r];
+        row.key.resize(t.size());
+        // keyTupleOf's mapping, inverted (KeyedRecords.hpp): an INT64 key had
+        // its sign bit flipped; a FLOAT64 key took the IEEE total-order bits.
+        for (std::size_t k = 0; k < t.size(); ++k) {
+          const bool isF = k < s.keys.size() && s.keys[k].dtype == StreamKey::Dtype::Float64;
+          if (!isF) {
+            row.key[k].i = static_cast<std::int64_t>(t[k] ^ (std::uint64_t{1} << 63));
+          } else {
+            const std::uint64_t u =
+                (t[k] >> 63) ? (t[k] & ~(std::uint64_t{1} << 63)) : ~t[k];
+            std::memcpy(&row.key[k].f, &u, 8);
+          }
+        }
+        row.watermark = st.wm[r];
+        row.fields.resize(colBytes.size());
+        for (std::size_t f = 0; f < colBytes.size(); ++f)
+          std::memcpy(&row.fields[f], colBytes[f] + 4 * r, 4);
+        s.rows.push_back(std::move(row));
+      }
+    }
+    out.sources.push_back(std::move(s));
+  }
+  return out;
+}
+
+std::string ManifestSceneBinding::diagnosticKeyedStateJson(const KeyedStateExport& e) {
+  auto num = [](double v) {
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%.17g", v);  // exact: round-trips the double
+    return std::string(buf);
+  };
+  std::string out = R"({"stream":")" + jsonEscape(e.stream) + R"(","sources":[)";
+  for (std::size_t si = 0; si < e.sources.size(); ++si) {
+    const KeyedStateExport::Source& s = e.sources[si];
+    if (si) out += ",";
+    out += R"({"source":")" + jsonEscape(s.source) + R"(","keys":[)";
+    for (std::size_t k = 0; k < s.keys.size(); ++k) {
+      if (k) out += ",";
+      out += R"({"name":")" + jsonEscape(s.keys[k].name) + R"(","dtype":")" +
+             (s.keys[k].dtype == StreamKey::Dtype::Float64 ? "FLOAT64" : "INT64") + "\"}";
+    }
+    out += R"(],"fields":[)";
+    for (std::size_t f = 0; f < s.fields.size(); ++f)
+      out += (f ? ",\"" : "\"") + jsonEscape(s.fields[f]) + "\"";
+    out += R"(],"rows":[)";
+    for (std::size_t r = 0; r < s.rows.size(); ++r) {
+      const KeyedStateExport::Row& row = s.rows[r];
+      if (r) out += ",";
+      out += R"({"key":[)";
+      for (std::size_t k = 0; k < row.key.size(); ++k) {
+        if (k) out += ",";
+        const bool isF = k < s.keys.size() && s.keys[k].dtype == StreamKey::Dtype::Float64;
+        out += isF ? num(row.key[k].f) : "\"" + std::to_string(row.key[k].i) + "\"";
+      }
+      out += R"(],"watermark":")" + std::to_string(row.watermark) + R"(","fields":[)";
+      for (std::size_t f = 0; f < row.fields.size(); ++f)
+        out += (f ? "," : "") + num(static_cast<double>(row.fields[f]));
+      out += "]}";
+    }
+    out += "]";
+    if (!s.error.empty()) out += R"(,"error":")" + jsonEscape(s.error) + "\"";
+    out += "}";
+  }
+  return out + "]}";
+}
+
+// ===========================================================================
 // rebuild + sync
 // ===========================================================================
 BufferByteSource ManifestSceneBinding::columnSource() const {

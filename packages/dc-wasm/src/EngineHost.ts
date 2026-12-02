@@ -288,6 +288,64 @@ export type BatchExtent = {
   ranges: KeyRange[];
 };
 
+/**
+ * ENC-1891 — DIAGNOSTIC / TEST ONLY: one KEYED source's merged state (the
+ * ENC-1784 per-key merge, chart-fill SPEC D-g, D-h), as the engine holds it.
+ * Rows are one per held key tuple, in tuple order. `key` has one value per
+ * declared key (schema order): a `bigint` for an INT64 key (exact, e.g. ns
+ * time past 2^53, or a categorical label index), a `number` for a FLOAT64 key.
+ * `fields` are the f32 values of the source's bound field columns, in
+ * `fields` order. A played source reports every frame's rows. `error` is set,
+ * with no rows, only if the binding's own bookkeeping disagrees with itself.
+ */
+export type DiagnosticKeyedSource = {
+  source: string;
+  keys: Array<{ name: string; dtype: "INT64" | "FLOAT64" }>;
+  fields: string[];
+  rows: Array<{ key: Array<bigint | number>; watermark: bigint; fields: number[] }>;
+  error?: string;
+};
+/** ENC-1891 — DIAGNOSTIC / TEST ONLY: every KEYED source of one stream. */
+export type DiagnosticKeyedState = {
+  stream: string;
+  sources: DiagnosticKeyedSource[];
+};
+
+/**
+ * ENC-1891 — the core's diagnosticKeyedState JSON, with INT64 key values and
+ * watermarks (decimal strings on the wire) as exact `bigint`s.
+ */
+export function parseDiagnosticKeyedState(json: string): DiagnosticKeyedState {
+  type Wire = {
+    stream: string;
+    sources: Array<{
+      source: string;
+      keys: Array<{ name: string; dtype: "INT64" | "FLOAT64" }>;
+      fields: string[];
+      rows: Array<{ key: Array<string | number>; watermark: string; fields: number[] }>;
+      error?: string;
+    }>;
+  };
+  const w = JSON.parse(json) as Wire;
+  return {
+    stream: w.stream,
+    sources: w.sources.map((s) => {
+      const out: DiagnosticKeyedSource = {
+        source: s.source,
+        keys: s.keys,
+        fields: s.fields,
+        rows: s.rows.map((r) => ({
+          key: r.key.map((v, i) => (s.keys[i]?.dtype === "FLOAT64" ? Number(v) : BigInt(v))),
+          watermark: BigInt(r.watermark),
+          fields: r.fields,
+        })),
+      };
+      if (s.error !== undefined) out.error = s.error;
+      return out;
+    }),
+  };
+}
+
 /** The outcome of one manifest-path call. */
 export type ManifestOutcome = {
   op: ManifestOp;
@@ -691,6 +749,22 @@ export class EngineHost {
   playState(): string | null {
     if (!this.ready || !this.core || this.rendering || this.pendingManifest.length > 0) return null;
     return this.core.playState();
+  }
+
+  /**
+   * ENC-1891 — DIAGNOSTIC / TEST ONLY; never build a view on it. A read-only
+   * copy of the merged keyed state of every KEYED source of `stream`: per held
+   * key, the exact key tuple, the winning watermark and the field values
+   * (chart-fill SPEC D-g; for ENC-1791's conformance sweep, SPEC D-n). It
+   * changes nothing and asks for no render. Only committed state is reported,
+   * so it returns null when the core cannot be read right now — not ready, a
+   * render in flight, or manifest calls still queued (they have not happened
+   * yet; read again once they have). `sources` is empty with no manifest or no
+   * KEYED source of `stream`.
+   */
+  diagnosticKeyedState(stream: string): DiagnosticKeyedState | null {
+    if (!this.ready || !this.core || this.rendering || this.pendingManifest.length > 0) return null;
+    return parseDiagnosticKeyedState(this.core.diagnosticKeyedState(stream));
   }
 
   /**

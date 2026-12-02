@@ -422,6 +422,51 @@ class ManifestSceneBinding {
   // holding rows) | null}.
   std::string playJson() const;
 
+  // ===== ENC-1891 — DIAGNOSTIC / TEST ONLY: the merged keyed state ===========
+  //
+  // A read-only copy of what the per-key merge (ENC-1784, chart-fill SPEC D-g,
+  // D-h) holds for every KEYED source of `stream`, for conformance checks (the
+  // ENC-1791 Monte Carlo sweep, SPEC D-n) and diagnosis. NOT a data API: a
+  // view never needs it, and nothing here may be built on to draw.
+  //
+  // Per source (manifest order), one row per held key tuple, in tuple order:
+  //   - `key`: the exact decoded value of every declared key, schema order — an
+  //     INT64 key (time in ns past 2^53, a categorical label index) exact, a
+  //     FLOAT64 key exact (-0.0 is held as 0, one key);
+  //   - `watermark`: the watermark of the record that won that key;
+  //   - `fields`: the f32 value of each field the source binds (its columns
+  //     that are not keys, manifest column order) — what the merge holds; a
+  //     field the source does not bind is not held, so not reported.
+  // A played source (play.frames@1) reports every frame's rows, not only the
+  // frame shown. Only COMMITTED state is reported: a refused or rolled-back
+  // call never shows, and a host that queued a call has not made it yet.
+  //
+  // const: it changes nothing, asks for no render, and is valid at any time.
+  // `error` is set (and `rows` empty) when the held rows and the source's
+  // columns disagree in length, which would be a bug in the binding.
+  struct KeyedStateExport {
+    struct Row {
+      std::vector<StreamKey::Scalar> key;  // `keys[i].dtype` says which arm
+      std::int64_t watermark{0};
+      std::vector<float> fields;
+    };
+    struct Source {
+      std::string source;
+      std::vector<StreamKey> keys;      // as merged (else as registered)
+      std::vector<std::string> fields;  // the bound field columns, in order
+      std::vector<Row> rows;
+      std::string error;
+    };
+    std::string stream;
+    std::vector<Source> sources;  // empty: no manifest, or no keyed source of it
+  };
+  KeyedStateExport diagnosticKeyedState(const std::string& stream) const;
+  // As JSON: {"stream","sources":[{"source","keys":[{"name","dtype":"INT64"|
+  // "FLOAT64"}],"fields":[…],"rows":[{"key":[…],"watermark":"…","fields":[…]}],
+  // "error"?}]}. INT64 key values and watermarks are decimal strings (exact);
+  // FLOAT64 key values and fields are JSON numbers that round-trip exactly.
+  static std::string diagnosticKeyedStateJson(const KeyedStateExport& e);
+
   // ENC-1711 — the render surface size in pixels (the host's render(w,h)). A
   // manifest with `layout.pane@1` needs it to turn gutter reservations (pixels)
   // into a plot box (clip); with no reservation the plot box is the pane at any

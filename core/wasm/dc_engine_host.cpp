@@ -856,6 +856,15 @@ public:
   }
   // The play state as JSON (copied string; ManifestSceneBinding::playJson).
   std::string playState() const { return manifest_.playJson(); }
+  // ENC-1891 — DIAGNOSTIC / TEST ONLY: a read-only copy of the merged keyed
+  // state of every KEYED source of `stream` (key tuples exact, watermarks,
+  // field values), as ManifestSceneBinding::diagnosticKeyedStateJson. Changes
+  // nothing and renders nothing; for conformance checks (ENC-1791), never for
+  // drawing.
+  std::string diagnosticKeyedState(const std::string& stream) const {
+    return dc::ManifestSceneBinding::diagnosticKeyedStateJson(
+        manifest_.diagnosticKeyedState(stream));
+  }
 
   // ENC-1698 — read a RENDER-store buffer (what the renderer draws), and its
   // content version. getBufferBytes() reads the ingest store, which never holds
@@ -1155,6 +1164,8 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       // ENC-1795 — play / scrub the frames of a play.frames@1 view.
       .function("setPlayInput", &DcEngineHost::setPlayInput)
       .function("playState", &DcEngineHost::playState)
+      // ENC-1891 — diagnostic/test only: the merged keyed state, read-only.
+      .function("diagnosticKeyedState", &DcEngineHost::diagnosticKeyedState)
       .function("getRenderBufferBytes", &DcEngineHost::getRenderBufferBytes)
       .function("renderBufferVersion", &DcEngineHost::renderBufferVersion)
       // ENC-1718 — discover.*: region requests out, region records in.
