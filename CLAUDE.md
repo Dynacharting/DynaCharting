@@ -65,17 +65,17 @@ ctest --test-dir build -R dc_d1_1_smoke              # run a single test by name
 The **default** build (no `-DDC_FETCH_DAWN`) builds `dc` + the pure-logic tests only — no renderer, fast, and needs no graphics API. To get the renderer + render/golden tests, opt into Dawn (see below).
 
 > **A green default `ctest` proves nothing about the renderer (LIMITATIONS.md DC-L01).** The
-> default configure registers **230** of the repo's **285** tests; the other **55** — every
+> default configure registers **231** of the repo's **286** tests; the other **55** — every
 > Dawn render and golden-parity test, the tier-0 check below, and every test that knows which
 > way up the renderer draws (ENC-1432) — plus `dc_gpu`, `dc_json_host` and the four headless
 > servers are excluded at *configure* time, so nothing
 > reports them as missing. "200/200 passed" is compatible with the renderer being completely
 > broken. Verify with
-> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (230) against
-> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (285). The pair moves as tests are added
+> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (231) against
+> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (286). The pair moves as tests are added
 > (188/231 before ENC-984, 189/232 before ENC-995, 190/233 before ENC-1249, 190/236 before
 > ENC-1257, 191/238 before ENC-1251 and before ENC-1253, 193/240 measured at `f907f93` under
-> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785, 221/273 before ENC-1805, 222/274 before ENC-1810, 225/277 before ENC-1786, 226/278 before ENC-1795, 227/279 before ENC-1830, 227/280 before ENC-1838, 228/281 before ENC-1846, 228/282 before ENC-1859, 228/283 before ENC-1890, 229/284 before ENC-1891); the **gap** is the number that
+> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785, 221/273 before ENC-1805, 222/274 before ENC-1810, 225/277 before ENC-1786, 226/278 before ENC-1795, 227/279 before ENC-1830, 227/280 before ENC-1838, 228/281 before ENC-1846, 228/282 before ENC-1859, 228/283 before ENC-1890, 229/284 before ENC-1891, 230/285 before ENC-1895); the **gap** is the number that
 > matters — it sat at **47** from ENC-1257 through ENC-1265, **ENC-1432 moved it to 52** by
 > adding `dc_parity_origin` plus four Dawn-only negative controls, and **ENC-1830 to 53** with
 > the Dawn-only `dc_enc1830_points_redraw`, and **ENC-1846 to 54** with the Dawn-only
@@ -159,6 +159,16 @@ key's `[min, max]` over them, as protojson `KeyRange`s — decoded by the declar
 key as base + n * step), INT64 exact as a decimal string. A queued call's comes with its deferred
 outcome. Every decoded record counts, one that lost the merge too; regions and `[x][fields]`
 streams report none. It is the engine's own decode: never re-read a frame outside it.
+
+**A view declares the compact base of a gridded full key (ENC-1895, LIMITATIONS.md DC-L-1895).**
+Where a KEYED key's schema offers no compact form but has a grid (krn's event-time key: FULL int64
+ns, grid = the bucket period), the source declares one: `keyForm: {"time": {"form": "compact",
+"base": "<int64 ns>"}}`; the step is the grid (Nick, 2026-12-02: the base is the view's, not krn's;
+amends chart-fill SPEC D-m). The binding applies it to the schema IN EFFECT (`streamSchema*`; the
+registered one is re-derived on every load), so discovery, `discover.start@1`, `play.frames@1` and
+the time clock need nothing else. Records stay FULL; region ranges stay in the key's units. A schema
+offering its own compact form, a key with no grid, and two different bases for one key of one
+stream are refused by name. Proof page: `apps/showcase/manifest-history.html`.
 
 **The merged keyed state is readable for tests and diagnosis only (ENC-1891, LIMITATIONS.md
 DC-L-1891).** `diagnosticKeyedState(stream)` (C++ binding, Embind, `EngineHost`) is a read-only
@@ -256,7 +266,7 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 2036430 B (2.04 MB) of budget 70000000 B … headroom …  (ENC-1891; 2018616 B at ENC-1890, 2008702 B at ENC-1859, 1995663 B at ENC-1881, 1995276 B at ENC-1858, 1994650 B at ENC-1846, 1993309 B at ENC-1838, 1987590 B at ENC-1830, 1986391 B at ENC-1795, 1947717 B at ENC-1786, 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
+bash scripts/check-wasm-size.sh   # ok   wasm size 2057892 B (2.06 MB) of budget 70000000 B … headroom …  (ENC-1895; 2036430 B at ENC-1891, 2018616 B at ENC-1890, 2008702 B at ENC-1859, 1995663 B at ENC-1881, 1995276 B at ENC-1858, 1994650 B at ENC-1846, 1993309 B at ENC-1838, 1987590 B at ENC-1830, 1986391 B at ENC-1795, 1947717 B at ENC-1786, 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,

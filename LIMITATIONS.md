@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **230** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **231** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **55 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "230/230 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "231/231 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 55 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,16 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 285  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 230  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 286  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 231  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **55** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2318-3006` — verified by counting, not assumed: 55 `add_test(` inside that
-one block, 230 outside, 285 total — restamped by ENC-1891 on 2026-12-02 at `a43e7a4`+ENC-1891,
-which added the default-build `dc_enc1891_keyed_state_export` (the gap stayed 55). (It was
-`2310-2998`, 229/284, at ENC-1890's stamp, which added the default-build `dc_enc1890_batch_extents`; `2302-2990`, 228/283, at ENC-1859's stamp, which added the Dawn-only `dc_enc1859_pick_footprint`
+`core/CMakeLists.txt:2326-3014` — verified by counting, not assumed: 55 `add_test(` inside that
+one block, 231 outside, 286 total — restamped by ENC-1895 on 2026-12-02 at `61f46da`+ENC-1895,
+which added the default-build `dc_enc1895_declared_base` (the gap stayed 55). (It was
+`2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
+`dc_enc1891_keyed_state_export`; `2310-2998`, 229/284, at ENC-1890's stamp, which added the default-build `dc_enc1890_batch_extents`; `2302-2990`, 228/283, at ENC-1859's stamp, which added the Dawn-only `dc_enc1859_pick_footprint`
 and so moved the **gap** from 54 to 55 with the registered half unchanged; `2302-2977`, 228/282, at ENC-1846's stamp, which added the
 Dawn-only `dc_enc1846_pick_redraw` (gap 53 → 54) and corrected the Claim's "227", stale since
 ENC-1838; `2302-2965`, 228/281, at ENC-1838's stamp, which added the default-build
@@ -2688,6 +2689,76 @@ real-Chrome zooms (NVIDIA ampere, DPR 1 and 2, Liberation Sans) in the ENC-1810 
 
 ---
 
+## DC-L-1895 — A view-declared compact base is one fixed origin per key per stream, on the schema's grid 🟡
+
+**Claim.** ENC-1895 (Nick, 2026-12-02 15:16Z call; amends chart-fill SPEC D-m) lets the **view
+manifest** declare the compact base of a key whose stream schema offers **no** compact form but
+declares a **grid** — krn's event-time key, FULL int64 ns with the bucket period as its grid:
+`source.stream@1`'s `keyForm: {"time": {"form": "compact", "base": "<int64 ns>"}}`. The step is the
+schema's grid. The binding applies the declaration to the schema **in effect**
+(`ManifestSceneBinding::streamSchema*`; the registered one is kept and re-derived on every manifest
+load), so the key offers that compact form, carried FULL, and everything that reads a compact form
+from the schema reads it with no further change: the held column is the exact step count
+`n = (v - base) / grid` (ENC-1783's FULL→step path), `discover.onEnter@1` and `discover.start@1`
+measure space in those steps (DC-L-1785, DC-L-1786), `play.frames@1` plays one grid step per frame
+(DC-L-1795), and `scale.time@1`'s clock is `base + n * grid` (DC-L-1805). Records still arrive FULL
+and region requests stay in the key's own units (`lo = base + x0 * grid`, ns), so embassy,
+customer-layer and krn_fill change nothing. Measured: 120 one-minute bars in 2026 hold steps
+870..989 exactly, on 120 distinct positions; in real Chrome on a hardware adapter
+(nvidia/ampere, `apps/showcase/manifest-history.html`) panning back one window asked for
+12:29–14:28 in ns and drew the 120-bar reply, and the unanswered control drew nothing. What it does
+not do:
+
+1. **One fixed origin, chosen by the view.** Only `|n| <= 2^24` steps either side of the base are
+   holdable or requestable (DC-L-1785 (2)): 31.9 years at a 1-minute grid, 194 days at 1 s, 4.7 h at
+   1 ms. A base too far from the data refuses every record by name ("step count … is not exact in an
+   f32 column") — a base at the epoch does exactly that to 2026 minute bars. Pick a base near the
+   data the view shows; changing it is a manifest reload, which starts the view over.
+2. **The base must sit on the records' lattice.** A record whose value is not `base + n * grid`
+   is refused (the whole call, nothing taken), as for any compact form: the grid is a bucket width
+   with no declared origin (DC-L-1838 (2)), so nothing checks the base's phase at load. A base on a
+   whole minute matches krn's minute buckets. The FULL→step conversion is exact in 128 bits, so
+   a value that only *wraps* onto the lattice from a base near the int64 edge is refused too
+   (independent review of ENC-1895: it was accepted at step 16 beside step 2, out of order; the
+   COMPACT-on-wire decode still wraps, DC-L-1783).
+3. **The step is the grid, always.** There is no coarser declared step, and a key with no grid
+   cannot be declared (refused by name: "declares no grid for it, so it has no step").
+4. **A schema's own compact form is never overridden.** If the schema offers one, a declared base
+   is refused by name; prefer the schema's with `keyForm: {"<key>": "compact"}` (D-m unchanged).
+   If a schema starts offering one later, the manifest that declared a base stops binding and must
+   drop the declaration.
+5. **One compact form per key per stream.** Two sources on one stream declaring different bases for
+   one key are refused; the same base binds. A source on that stream that does not declare one sees
+   the declared form too (it is the stream's, in this view). CATEGORICAL keys are refused.
+6. **Only the object form `{"form":"compact","base":…}`.** `form` must be `compact`; an INT64 base
+   is an integer literal or a decimal string (exact past 2^53), a FLOAT64 key's a number.
+7. **The SPEC text is not amended here.** D-m in the workspace's
+   `specs/2026-12-01-chart-fill/SPEC.md` still says the manifest only prefers what the schema
+   declares; Nick's ruling amending it is recorded on ENC-1895 and ENC-1792.
+8. **Size: +21,462 B of `.wasm`** (2,036,430 → 2,057,892). No new Embind method (47), no new
+   translation unit; the `.js` glue byte-identical. The catalogue's `keyForm` param changed, so its
+   fingerprint moved (`fnv1a64:1b63ed0b93413650`).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1895_declared_base --output-on-failure   # A–H pass, "PASS (0 failed)"
+node packages/dc-wasm/scripts/validate-node.mjs | grep -c 'PASS: ENC-1895'   # -> 6
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                       # 2057892 at ENC-1895
+```
+Falsification, run once by hand: `dc_enc1895_declared_base` against the `61f46da` sources fails 39
+checks, the first "param 'keyForm.time' must be string"; `validate-node.mjs` against the module
+committed at `61f46da` fails 5 ENC-1895 checks. Chrome: `manifest-history.html?answer=0` (requests
+counted, never answered) draws no history after the same pan.
+
+**Working around it.** (1) declare a base near the data. (2) put the base on a grid line of the
+producer's buckets.
+
+**Ticket.** None. (7) is a workspace SPEC edit.
+
+**Verified at** `61f46da`+ENC-1895, 2026-12-02 — every re-check above as shown.
+
+---
+
 ## DC-L-1891 — The merged keyed state is readable only as a diagnostic, and only what a source binds 🟡
 
 **Claim.** ENC-1891 adds a **diagnostic / test-only**, read-only export of the per-key merge
@@ -2820,7 +2891,9 @@ Falsification, run once by hand: `dc_enc1838_keyed_exact` (its G block, which na
 removed) against the `e6e4d57` sources fails 36 checks, A reading "53 distinct key positions of
 120 rows"; `validate-node.mjs` against the module committed at `e6e4d57` fails 4, "53 of 120".
 
-**Working around it.** (1) declare a compact form for the key and prefer it. (3) use `domainFrom`.
+**Working around it.** (1) declare a compact form for the key and prefer it — since ENC-1895 the
+view can declare one, with a fixed base, where the schema offers none (DC-L-1895); that also pins
+(3)'s units to steps from that base. (3) use `domainFrom`.
 
 **Ticket.** None.
 
@@ -2890,8 +2963,9 @@ git -C ../../../treaty show origin/main:proto/dataplane/v1/dynacharting.proto | 
 Falsification, run once by hand: the same validate-node block against the module committed at
 `510f38f` fails 10 checks — the manifest is refused (`DTypeMismatch … rejects field 'time'`).
 
-**Working around it.** (3) declare a compact form for the time key and prefer it. (2) use
-`scale.linear@1` for a key with no clock.
+**Working around it.** (3) declare a compact form for the time key and prefer it — since ENC-1895
+the view can declare one where the schema offers none (DC-L-1895). (2) use `scale.linear@1` for a
+key with no clock.
 
 **Ticket.** None. (1) follows Nick's confirmation of D-m's proposed unit.
 
@@ -2922,7 +2996,8 @@ What it does **not** do, each measured by `dc_enc1795_play_frames` (A–D) and v
    period). A key with no compact form, a categorical key, or a key the schema lacks is refused by
    name whichever of schema and manifest arrives second; a record off the declared grid is refused
    like any keyed record. It need not be `eventTime`, and it need not be one of the source's
-   `keys` columns.
+   `keys` columns. *ENC-1895: a gridded key with no compact form can be given one by the view
+   (`keyForm` `{"form": "compact", "base": …}`, step = the grid) — DC-L-1895.*
 4. **A frame change is a full rebuild of that frame**, never an O(Δ) append: every redraw refolds
    from row 0 over the frame's rows (`sameAsFullBuild` at every frame in A). Cost is O(rows held)
    to select plus O(frame rows) to encode, per step.
@@ -3414,7 +3489,9 @@ What it does **not** do, each measured:
    ns hourly grid wraps past step 2,071,919, well inside 2^24; a daily one past ~87k), for FLOAT64
    where it is finite. Space beyond is never asked for: it could never be answered — asking
    emitted `lo > hi` or a non-JSON `inf`, and that request stayed in flight for ever (review
-   finding F2, reproduced; now `dc_enc1785_keyed_discover` F).
+   finding F2, reproduced; now `dc_enc1785_keyed_discover` F). *ENC-1895 (2026-12-02): a key with
+   no compact form but a grid (krn's) can now be given one by the VIEW,
+   `keyForm: {"<key>": {"form": "compact", "base": …}}` — DC-L-1895.*
 3. **A reply retires every in-flight request it overlaps** along the key — accepted or refused,
    whole or partial — as on the `[x][fields]` layout (DC-L-1718 (1)). So answer ONE request with
    ONE call: covered records and never-ingested sub-ranges together, over the request's ranges.

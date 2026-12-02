@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:cb4cb04211c3b2e3`
+- Fingerprint: `fnv1a64:1b63ed0b93413650`
 - 36 instructions in 12 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -1894,7 +1894,7 @@ Example:
 
 Category: **data**
 
-A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped. `consume` (required, no default) declares how repeated records for one bucket are consumed: `latestPerBucket` keys rows by `x` and rewrites a held bucket's row in place (last write wins), so a stream that re-emits a bucket as it updates draws one bar holding the latest values; `append` keeps every record as its own row. A stream in the KEYED record layout is bound with `keys` (the key columns, before the fields; no `x`): one row per key tuple, sorted by it, and a record replaces a held row only when its watermark is higher, never by arrival order (`consume` must be `latestPerBucket`). `keyForm` picks, per key, the exact step count (`compact`) or the value (`full`) among the forms the schema declares.
+A data source bound to a logical stream by name. The host binds the name to a binary channel through the stream's schema (registerStreamSchema), and de-interleaves each record [x][field...] into this source's columns (ingestFrame): `x`, the record's x lane, then one f32 column per listed field. Every listed field must be one the schema carries, and `kind`, when given, must equal the schema's; a mismatch fails naming the field or kind. Frames on a buffer id no schema names are counted and dropped. `consume` (required, no default) declares how repeated records for one bucket are consumed: `latestPerBucket` keys rows by `x` and rewrites a held bucket's row in place (last write wins), so a stream that re-emits a bucket as it updates draws one bar holding the latest values; `append` keeps every record as its own row. A stream in the KEYED record layout is bound with `keys` (the key columns, before the fields; no `x`): one row per key tuple, sorted by it, and a record replaces a held row only when its watermark is higher, never by arrival order (`consume` must be `latestPerBucket`). `keyForm` picks, per key, the exact step count (`compact`) or the value (`full`) among the forms the schema declares; for an ordered key whose schema offers no compact form but a grid, `{"form":"compact","base":<value>}` declares one (step = the grid; records still arrive full).
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|
@@ -1906,8 +1906,10 @@ A data source bound to a logical stream by name. The host binds the name to a bi
 | `consume` | string | yes | one of `latestPerBucket`, `append` | Required, no default. How repeated records for one bucket (equal x) are consumed: `latestPerBucket` rewrites the held row IN PLACE, last write wins (one bar per bucket; also absorbs a replay that overlaps received buckets); `append` keeps every record as a new row. |
 | `keys` | array |  |  | Only for a stream in the KEYED record layout, and then required (non-empty). The stream keys this source uses as columns, by name (e.g. `["time","price"]`); each becomes an f32 column of that name, before the fields, and there is no `x` column. Rows are one per key tuple; a record replaces a held row only when its watermark is higher (arrival order never decides; an equal watermark keeps the held value). Requires `consume` `latestPerBucket`. |
 | `keys[]` | string | yes | non-empty | A stream key name. |
-| `keyForm` | object |  |  | Optional. Per listed key, the form its column holds, among those the stream schema declares: `compact` is the exact step count n (value = base + n * step, like a bar number), `full` the value (the event-time key's as exact grid steps from the first value the stream delivers; any other key's narrowed to f32). Absent: the form the records carry. |
-| `keyForm.*` | string |  | one of `full`, `compact` | `full` or `compact`. |
+| `keyForm` | object |  |  | Optional. Per listed key, the form its column holds, among those the stream schema declares: `compact` is the exact step count n (value = base + n * step, like a bar number), `full` the value (the event-time key's as exact grid steps from the first value the stream delivers; any other key's narrowed to f32). Absent: the form the records carry. For an ORDERED key whose schema offers no compact form but declares a grid, the view declares one: `{"form":"compact","base":<value>}` holds n = (value - base) / grid, with the schema's grid as the step; the records still carry the full value, and region requests stay in the key's own units. Refused when the schema offers its own compact form or no grid. |
+| `keyForm.*` | string \| object |  | one of `full`, `compact` | `full` or `compact`, or a declared compact form. |
+| `keyForm.*.form` | string | yes | one of `compact` | `compact`. |
+| `keyForm.*.base` | string \| number | yes |  | Step 0's value, in the key's own units: an INT64 key's as an integer literal or a decimal string (both exact), a FLOAT64 key's as a number. |
 
 Example:
 

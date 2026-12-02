@@ -1610,6 +1610,60 @@ console.log("\n[manifest] scale.time@1 over a keyed event-time key (ENC-1805)");
       `ENC-1838: the time window is exactly the first..last bar (${JSON.stringify(vs.time)})`);
   }
 
+  // ENC-1895 — the same krn shape (FULL, grid 60 s, no compact form), and the
+  // VIEW declares the compact base: keyForm {time: {form: compact, base}}. The
+  // column holds exact steps from that base, the clock is base + n * grid, and
+  // panning back asks for history in ns, answered with FULL records.
+  {
+    const baseMs = 1795996800000; // 2026-11-30 00:00 UTC, the declared base
+    const baseNsD = BigInt(baseMs) * 1000000n, minNs = 60000000000n;
+    const schema = JSON.parse(keyedBars({ wire: "full", stepNs: minNs, live: true }));
+    delete schema.keys[0].encoding.compact;
+    const view = kView({ id: "xt", type: "time", domain: [840, 960], range: [-1, 1] }, true);
+    view.id = "enc1895-declared-base";
+    view.data.sources[0].keyForm = { time: { form: "compact", base: String(baseNsD) } };
+    view.discover = [{ type: "discover.onEnter@1", source: "bars" }];
+    const h = mk(JSON.stringify(schema), view);
+    await h.render(AW, AH);
+    // 120 one-minute bars from 14:00 (step 840), FULL int64 ns on the wire.
+    const f = kFrame("full", 0, 120, minNs);
+    const dv = new DataView(f.buffer);
+    for (let i = 0; i < 120; ++i) dv.setBigInt64(13 + i * 32, baseNsD + BigInt(840 + i) * minNs, true);
+    const fr = h.ingestFrame(f);
+    assert(fr.ok && fr.ingestedRecords === 120, `ENC-1895: 120 one-minute bars ingest under a declared base (${JSON.stringify(fr).slice(0, 200)})`);
+    const doc = JSON.parse(h.getSceneDocument(false));
+    const candle = Object.values(doc.drawItems ?? {}).find((d) => d.pipeline === "instancedCandle@1");
+    const inst = candle && new Float32Array(Uint8Array.from(h.getRenderBufferBytes(doc.geometries[String(candle.geometryId)].vertexBufferId)).buffer);
+    const xs = [];
+    for (let i = 0; inst && i + 5 < inst.length; i += 6) xs.push(inst[i]);
+    assert(xs.length === 120 && new Set(xs).size === 120, `ENC-1895: 120 distinct candle positions (${new Set(xs).size} of ${xs.length})`);
+    const vs = JSON.parse(h.viewportState());
+    assert(vs.time && vs.time.t0 === baseMs + vs.x0 * 60000,
+      `ENC-1895: the clock is the declared base + n * grid (${JSON.stringify(vs.time)} for n [${vs.x0}, ${vs.x1}])`);
+    for (const q of JSON.parse(h.takeRegionRequests()))  // the follow window's first look
+      h.ingestRegionRanges(q.stream, JSON.stringify(q.ranges), new Uint8Array(0));
+    h.setViewportInput(JSON.stringify({ op: "pan", dx: -1 }));
+    const reqs = JSON.parse(h.takeRegionRequests());
+    const r = reqs[0];
+    const lo = r && BigInt(r.ranges?.[0]?.lo?.int64Value ?? -1), hi = r && BigInt(r.ranges?.[0]?.hi?.int64Value ?? -1);
+    assert(reqs.length === 1 && r.ranges.length === 1 && r.ranges[0].key === "time" &&
+        lo === baseNsD + BigInt(r.x0) * minNs && hi === baseNsD + BigInt(r.x1 - 1) * minNs && r.x1 <= 840,
+      `ENC-1895: panning back asks for history in ns, base + n * grid (${JSON.stringify(reqs)})`);
+    if (r) {
+      const n = r.x1 - r.x0;
+      const rf = kFrame("full", 0, n, minNs);
+      const rdv = new DataView(rf.buffer);
+      for (let i = 0; i < n; ++i) rdv.setBigInt64(13 + i * 32, baseNsD + BigInt(r.x0 + i) * minNs, true);
+      const rr = h.ingestRegionRanges(r.stream, JSON.stringify(r.ranges), rf.subarray(13));
+      assert(rr.ok && rr.ingestedRecords === n, `ENC-1895: the FULL-record history reply lands (${n} bars; ${JSON.stringify(rr).slice(0, 200)})`);
+    }
+    const bad = new Module.DcEngineHost();
+    hosts.push(bad);
+    bad.registerStreamSchema(keyedBars({ wire: "full", stepNs: minNs }));  // offers its own compact form
+    const bl = bad.loadManifest(JSON.stringify(view));
+    assert(!bl.ok && /its own compact form/.test(bl.error), `ENC-1895: a schema's own compact form is never overridden (${bl.error})`);
+  }
+
   // No clock: a key that is not the event-time key is refused by name.
   {
     const h = new Module.DcEngineHost();
