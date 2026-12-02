@@ -214,6 +214,27 @@ export class EventSurface {
     return rect ? { x: cx - rect.left, y: cy - rect.top } : { x: cx, y: cy };
   }
 
+  /** The pick's pixel for an element-local (CSS px) point. The engine picks in
+   *  the canvas's BACKING pixels (canvas.width × canvas.height), which are CSS
+   *  px × devicePixelRatio on a high-density screen, so scale by the backing
+   *  size over the laid-out size — or every click at DPR 2 picks the point at
+   *  half its coordinates (ENC-1873). A target with no backing size (not a
+   *  canvas) or no layout box keeps CSS px. */
+  private pickPx(p: { x: number; y: number }): { x: number; y: number } {
+    const t = this.target as ListenTarget & { width?: unknown; height?: unknown };
+    const rect = t.getBoundingClientRect?.();
+    if (
+      !rect ||
+      typeof t.width !== "number" ||
+      typeof t.height !== "number" ||
+      !(rect.width > 0) ||
+      !(rect.height > 0)
+    ) {
+      return p;
+    }
+    return { x: (p.x * t.width) / rect.width, y: (p.y * t.height) / rect.height };
+  }
+
   // ---- hover (HoverManager) ----------------------------------------------
 
   private onPointerMove(e: PointerLike): void {
@@ -221,7 +242,7 @@ export class EventSurface {
       this.updateDrag(e);
       return;
     }
-    const { x, y } = this.localPx(e);
+    const { x, y } = this.pickPx(this.localPx(e));
     const seq = ++this.hoverSeq;
     void this.engine
       .pickAsync(x, y)
@@ -302,8 +323,9 @@ export class EventSurface {
     }
     // No drag → a click: pick under the release point and update selection.
     const seq = ++this.hoverSeq; // a click also refreshes hover context
+    const at = this.pickPx(px);
     void this.engine
-      .pickAsync(px.x, px.y)
+      .pickAsync(at.x, at.y)
       .then((res) => {
         if (this.detached) return;
         this.applyClick(res ? res.drawItemId : null, this.pressToggle);
