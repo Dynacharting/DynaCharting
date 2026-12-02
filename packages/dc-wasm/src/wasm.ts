@@ -260,6 +260,14 @@ export interface DcEngineHostInstance {
    */
   playState(): string;
   /**
+   * ENC-1891 — DIAGNOSTIC / TEST ONLY. The merged keyed state of every KEYED
+   * source of `stream`, read-only, as JSON `{"stream","sources":[{"source",
+   * "keys":[{"name","dtype"}],"fields":[…],"rows":[{"key":[…],"watermark":"…",
+   * "fields":[…]}],"error"?}]}` — INT64 key values and watermarks as decimal
+   * strings. Changes nothing and renders nothing.
+   */
+  diagnosticKeyedState(stream: string): string;
+  /**
    * Take (and clear) the queued region requests (ENC-1718, SPEC D10), as a JSON
    * array `[{"id","source","stream","x0","x1"}]`, x in bar ordinals, half-open.
    * Queued when the view enters undiscovered space under `discover.onEnter@1`.
