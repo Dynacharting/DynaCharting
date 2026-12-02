@@ -460,4 +460,14 @@ DawnPickResult DawnSceneRenderer::renderPick(const Scene& scene,
                           bus);
 }
 
+DawnPickResult DawnSceneRenderer::renderPick(const Scene& scene,
+                                             CpuBufferStore& store, int viewW,
+                                             int viewH, int pickX, int pickY,
+                                             const DawnPickCell& cell,
+                                             EventBus* bus) {
+  if (!inited_) return DawnPickResult{};
+  return pick_.renderPick(*device_, scene, store, viewW, viewH, pickX, pickY,
+                          cell, bus);
+}
+
 }  // namespace dc

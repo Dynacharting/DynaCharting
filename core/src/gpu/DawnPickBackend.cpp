@@ -54,12 +54,31 @@ std::int32_t toOriginalInstanceIndex(const Scene& scene, CpuBufferStore& gpu,
       reinterpret_cast<const std::uint32_t*>(idx)[gatheredIdx]);
 }
 
-// True for the non-instanced "flat" pick pipelines (pos2 geometry, drawn as
-// triangles/lines/points but always with the id color). Mirrors GL drawPick's
-// first branch.
+// True for the non-instanced "flat" pick pipelines (pos2 geometry, always with
+// the id color). Mirrors GL drawPick's first branch.
 bool isFlatPipeline(const std::string& p) {
   return p == "triSolid@1" || p == "line2d@1" || p == "points@1" ||
          p == "triAA@1" || p == "triGradient@1";
+}
+
+// ENC-1859: the topology the VISIBLE backend draws a flat pipeline with, so the
+// pick footprint is the drawn footprint (the ENC-1257 rule). line2d@1 is a
+// LineList and points@1 a PointList (DawnLine2dBackend / DawnPointsBackend), each
+// 1 px wide on Dawn (DC-L-1830 item 2); the rest are TriangleLists. Filling them
+// all as triangles hit-tested every three vertices of a line or dot chart as the
+// triangle between them (LIMITATIONS.md DC-L-1846 item 3).
+PrimitiveTopology flatTopologyOf(const std::string& p) {
+  if (p == "line2d@1") return PrimitiveTopology::Lines;
+  if (p == "points@1") return PrimitiveTopology::Points;
+  return PrimitiveTopology::Triangles;
+}
+
+std::uint32_t readOrdinal(GpuDevice& device, int x, int y) {
+  std::uint8_t px[4] = {0, 0, 0, 0};
+  device.readPixel(x, y, px);
+  return static_cast<std::uint32_t>(px[0]) |
+         (static_cast<std::uint32_t>(px[1]) << 8) |
+         (static_cast<std::uint32_t>(px[2]) << 16);
 }
 
 // ---- Pick WGSL shaders (flat id color; mirror the GL kPick* shaders) --------
@@ -344,7 +363,7 @@ fn fs_main(@location(0) @interpolate(flat) idx1 : u32) -> @location(0) vec4<f32>
 )WGSL";
 
 PipelineHandle makeFlatPipeline(GpuDevice& device, const char* wgsl,
-                                const char* name) {
+                                const char* name, PrimitiveTopology topology) {
   VertexAttribute attr;
   attr.location = 0;
   attr.componentCount = 2;
@@ -360,7 +379,7 @@ PipelineHandle makeFlatPipeline(GpuDevice& device, const char* wgsl,
   desc.vertexSource = wgsl;
   desc.vertexBuffers = &layout;
   desc.vertexBufferCount = 1;
-  desc.topology = PrimitiveTopology::Triangles;
+  desc.topology = topology;
   desc.blend = DeviceBlendMode::Normal;
   desc.clip = ClipMode::None;
   return device.createPipeline(desc);
@@ -395,8 +414,19 @@ PipelineHandle makeRect4Pipeline(GpuDevice& device, const char* wgsl,
 
 }  // namespace
 
+// ENC-1859: the 1 px pipelines (both flat topologies flatTopologyOf keeps).
+bool isHairlinePipeline(const std::string& p) {
+  return flatTopologyOf(p) != PrimitiveTopology::Triangles;
+}
+
 bool DawnPickBackend::init(GpuDevice& device) {
-  pickFlat_ = makeFlatPipeline(device, kPickFlatWgsl, "pickFlat");
+  pickFlat_ = makeFlatPipeline(device, kPickFlatWgsl, "pickFlat",
+                               PrimitiveTopology::Triangles);
+  // ENC-1859: line2d@1 / points@1 keep their visible topology (flatTopologyOf).
+  pickFlatLines_ = makeFlatPipeline(device, kPickFlatWgsl, "pickFlatLines",
+                                    PrimitiveTopology::Lines);
+  pickFlatPoints_ = makeFlatPipeline(device, kPickFlatWgsl, "pickFlatPoints",
+                                     PrimitiveTopology::Points);
 
   pickInstRect_ = makeRect4Pipeline(device, kPickInstRectWgsl, "pickInstRect",
                                     /*uniformBytes*/ 64);
@@ -510,7 +540,8 @@ bool DawnPickBackend::init(GpuDevice& device) {
     idxInstPointColor_ = device.createPipeline(desc);
   }
 
-  return pickFlat_.valid() && pickInstRect_.valid() &&
+  return pickFlat_.valid() && pickFlatLines_.valid() &&
+         pickFlatPoints_.valid() && pickInstRect_.valid() &&
          pickInstCandle_.valid() && pickLineAA_.valid() &&
          pickInstRectColor_.valid() && pickInstPointColor_.valid() &&
          idxInstRect_.valid() && idxInstRectColor_.valid() &&
@@ -697,15 +728,20 @@ void DawnPickBackend::drawPickItem(GpuDevice& device, const Scene& scene,
     uniforms[1].name = "u_color";
     uniforms[1].data = idColor;
 
+    // ENC-1859: the visible backend's topology, so the footprint is the drawn one.
+    const PrimitiveTopology topo = flatTopologyOf(di.pipeline);
+    const PipelineHandle pipe = topo == PrimitiveTopology::Lines    ? pickFlatLines_
+                                : topo == PrimitiveTopology::Points ? pickFlatPoints_
+                                                                    : pickFlat_;
     BindGroupDesc bg;
-    bg.pipeline = pickFlat_;
+    bg.pipeline = pipe;
     bg.vertexBuffers = &gb.vertexBuffer;
     bg.vertexBufferCount = 1;
     bg.uniforms = uniforms;
     bg.uniformCount = 2;
     BindGroupHandle group = device.createBindGroup(bg);
     if (!group.valid()) return;
-    device.bindPipeline(pickFlat_);
+    device.bindPipeline(pipe);
     DrawParams params;
     params.vertexCount = gb.vertexCount;
     device.draw(group, params);
@@ -974,6 +1010,15 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
                                            CpuBufferStore& gpu, int viewW,
                                            int viewH, int pickX, int pickY,
                                            EventBus* bus) {
+  return renderPick(device, scene, gpu, viewW, viewH, pickX, pickY,
+                    DawnPickCell{pickX, pickY, pickX, pickY}, bus);
+}
+
+DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene,
+                                           CpuBufferStore& gpu, int viewW,
+                                           int viewH, int pickX, int pickY,
+                                           const DawnPickCell& cellIn,
+                                           EventBus* bus) {
   DawnPickResult result;
 
   // Dedicated pass into the pick target (id 1), cleared to transparent black so
@@ -1042,14 +1087,44 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
   // it back to the DrawItem id (ENC-1858). 0 is background; an ordinal outside
   // the table (cannot happen for a pixel this pass wrote) is treated as a miss.
   if (pickX >= 0 && pickX < viewW && pickY >= 0 && pickY < viewH) {
-    std::uint8_t px[4] = {0, 0, 0, 0};
-    device.readPixel(pickX, pickY, px);
-    const std::uint32_t ordinal = static_cast<std::uint32_t>(px[0]) |
-                                  (static_cast<std::uint32_t>(px[1]) << 8) |
-                                  (static_cast<std::uint32_t>(px[2]) << 16);
-    const Id id = (ordinal != 0 && ordinal <= pickOrder_.size())
-                      ? pickOrder_[ordinal - 1]
-                      : Id{0};
+    std::uint32_t ordinal = readOrdinal(device, pickX, pickY);
+    if (ordinal > pickOrder_.size()) ordinal = 0;
+    // The pixel the hit was read at: the instance pass below reads it again.
+    int hitX = pickX, hitY = pickY;
+
+    // ENC-1859: the pointer's cell. A hairline mark (points@1 / line2d@1, 1 px
+    // wide) lit at ANY pixel of the cell is a candidate too — a pointer cannot
+    // address one canvas pixel of a CSS pixel, so at a device pixel ratio of 2 an
+    // exact-pixel pick could not reach three dots in four. Every other mark
+    // still needs the exact pixel (its footprint is its drawn extent). The
+    // topmost candidate — the highest ordinal, i.e. latest in scene order —
+    // wins, as an exact-pixel pick does. Clamped to the view, and to
+    // kMaxPickCellSide per side around the pick pixel (one readback each).
+    const auto clampSide = [](int lo, int hi, int at, int limit) {
+      lo = std::max({lo, 0, at - (kMaxPickCellSide - 1)});
+      hi = std::min({hi, limit - 1, lo + kMaxPickCellSide - 1});
+      return std::pair<int, int>{std::min(lo, at), std::max(hi, at)};
+    };
+    const auto [cx0, cx1] = clampSide(cellIn.x0, cellIn.x1, pickX, viewW);
+    const auto [cy0, cy1] = clampSide(cellIn.y0, cellIn.y1, pickY, viewH);
+    const auto hairline = [&](std::uint32_t o) {
+      if (o == 0 || o > pickOrder_.size()) return false;
+      const DrawItem* d = scene.getDrawItem(pickOrder_[o - 1]);
+      return d && isHairlinePipeline(d->pipeline);
+    };
+    for (int y = cy0; y <= cy1; ++y) {
+      for (int x = cx0; x <= cx1; ++x) {
+        if (x == pickX && y == pickY) continue;
+        const std::uint32_t o = readOrdinal(device, x, y);
+        if (o > ordinal && hairline(o)) {
+          ordinal = o;
+          hitX = x;
+          hitY = y;
+        }
+      }
+    }
+
+    const Id id = ordinal != 0 ? pickOrder_[ordinal - 1] : Id{0};
     result.drawItemId = id;
 
     // ENC-628 (C2b): a SECOND pass resolves WHICH instance of the hit DrawItem was
@@ -1078,7 +1153,7 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
 
         if (drew) {
           std::uint8_t ipx[4] = {0, 0, 0, 0};
-          device.readPixel(pickX, pickY, ipx);
+          device.readPixel(hitX, hitY, ipx);  // where the id pass hit (ENC-1859)
           const std::uint32_t enc = static_cast<std::uint32_t>(ipx[0]) |
                                     (static_cast<std::uint32_t>(ipx[1]) << 8) |
                                     (static_cast<std::uint32_t>(ipx[2]) << 16);

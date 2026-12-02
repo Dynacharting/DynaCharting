@@ -2648,6 +2648,19 @@ if (DC_BUILD_TESTS)
     target_link_libraries(dc_enc1846_pick_redraw PRIVATE dc_gpu)
     add_test(NAME dc_enc1846_pick_redraw COMMAND dc_enc1846_pick_redraw)
 
+    # ENC-1859 — a 1 px point / line is picked exactly where it is drawn. The
+    # flat pick pipeline filled line2d@1 / points@1 as triangles; it now uses the
+    # visible backend's topology. Picks every pixel of a manifest mark.point, a
+    # manifest line2d@1 mark and a raw line2d@1 and requires the hit set to equal
+    # the lit set, plus a probe inside the triangle between the vertices to miss
+    # (with a triSolid@1 control that the probe IS inside it). No adapter / Null
+    # backend is exit 3. LIMITATIONS.md DC-L-1846 item 3.
+    add_executable(dc_enc1859_pick_footprint
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1859_pick_footprint.cpp"
+    )
+    target_link_libraries(dc_enc1859_pick_footprint PRIVATE dc_gpu)
+    add_test(NAME dc_enc1859_pick_footprint COMMAND dc_enc1859_pick_footprint)
+
     # ENC-490 (P2.7) — lineAA@1 (anti-aliased thick lines) + dash patterns
     # (D28.1) on Dawn. Quad-expands each segment into a thick AA quad in the
     # vertex shader and does AA coverage falloff + dash on/off in the fragment
