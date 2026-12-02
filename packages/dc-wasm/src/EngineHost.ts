@@ -1391,10 +1391,16 @@ export class EngineHost {
     if (!this.ready || !core || !canvas) return null; // shut down while waiting
     const w = canvas.width || 1;
     const h = canvas.height || 1;
+    // (x, y) is a pixel of the PRESENTED canvas. The pick reads a row of the
+    // raw readback, which blitFramebuffer row-flips on every frame (DC-L05), so
+    // the row under a presented pixel is h-1-y: pick there, or every click
+    // lands on the vertical mirror of the mark under the cursor (ENC-1873).
+    const px = Math.round(x);
+    const row = h - 1 - Math.round(y);
     this.rendering = true;
     let id: number;
     try {
-      id = await core.pick(w, h, Math.round(x), Math.round(y));
+      id = await core.pick(w, h, px, row);
     } finally {
       this.releaseAsync();
     }
