@@ -3108,6 +3108,16 @@ What it does **not** do:
    writing the test, not changed): one renderer used across two `CpuBufferStore`s that hand out
    the same ids at the same versions serves the second the first's bytes. One store bumps
    versions monotonically, so a browser page cannot hit it; the test uses a renderer per scene.
+6. **At a fractional devicePixelRatio the host's CSS → canvas map is up to ½ canvas px off, so a
+   click one CSS pixel beside a hairline can hit** (open, **ENC-1887**). `EventSurface.pickPx`
+   and the showcase page scale by the canvas's **integer** `clientWidth`, and `pointerCell` follows
+   that ratio to stay consistent with the point it is handed; but at DPR 1.25 the showcase
+   canvas is really 1282.4 CSS px over 1603 canvas px, not 1282. Measured at DPR 1.25 in Chrome:
+   every dot and line cell still hits (20/20, 15/15), but judged by the real geometry 5 of 8
+   clicks exactly one CSS pixel beside the `line2d@1` line hit it, and 13 of 71 empty cells
+   around the dots. Judged by the host's own `clientWidth` model all 61 and 36 empty cells miss,
+   so the cell rule is right and the ratio is the error. Exact-pixel picks of every mark carry the
+   same drift. Integer ratios (1, 2) are unaffected. Workaround: none.
 
 **Re-check.**
 ```bash
@@ -3123,14 +3133,17 @@ npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-185
 `dc_enc1859_pick_footprint` picks **every** pixel of a manifest `mark.point`, a manifest
 `line2d@1` `mark.line` and a raw `line2d@1` and requires the hit set to equal the lit set; then
 every aligned 2 × 2 cell (d = 2) and requires a hit iff the cell holds a drawn pixel; then that a
-fill is not widened and that the topmost candidate wins, each with a control. Falsification, run
-once by hand: against `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at `aabf3cf`) — 7 failures
+fill is not widened (with a far dot in the pass, so the cell is really scanned) and that the
+topmost candidate wins, each with a control, plus that a cell not holding the pick pixel is
+ignored and an oversized one is capped. Falsification, run
+once by hand: the test's first version (the whole-frame and probe checks, parts A–C, before the
+cell API existed) against `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at `aabf3cf`) — 7 failures
 (the dot triangle picks 336 undrawn pixels and none of the 3 dots; the manifest line picks 0 of
 its 60 pixels; the raw line 656 undrawn pixels); with the cell candidate disabled — 4 failures
 (every hairline cell check and D2); with the cell widening every pipeline — D1 fails (17 of 17
 edge cells pick the fill).
 
-**Ticket.** ENC-1859 (done). Hover / snap tolerance: none (not decided).
+**Ticket.** ENC-1859 (done). (6) ENC-1887. Hover / snap tolerance: none (not decided).
 
 **Verified at** `aabf3cf` + the ENC-1859 branch, 2026-12-02 — the native test on Vulkan / NVIDIA
 GeForce RTX 3070 Ti and on lavapipe; in Chrome 158 on nvidia / ampere
@@ -3139,7 +3152,10 @@ DPR 2 (2560 × 1418), dots and line located by colour in a canvas-only capture, 
 all 20 dots and 15 cells along the line hit; 97 (dots) and 56 / 51 (line, DPR 1 / 2) cells
 holding no drawn pixel miss, among them every cell exactly one CSS pixel beside a dot or the line.
 The same run with `origin/main`'s wasm and `EngineHost.ts`: 3 of 20 dots and 0 of 15 line cells
-hit, and 19 (DPR 1) / 15 (DPR 2) empty cells between dots hit.
+hit, and 19 (DPR 1) / 15 (DPR 2) empty cells between dots hit. At DPR 1.25 (1603 × 889): every
+dot and line cell hits; for the empty cells see item (6). Re-run on the final branch, after the
+independent review's fixes (single-rectangle readback, exact `pointerCell`, the clamp): the
+counts above unchanged at DPR 1 and 2.
 
 ---
 
