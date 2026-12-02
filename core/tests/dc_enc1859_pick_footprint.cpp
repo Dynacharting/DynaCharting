@@ -374,20 +374,29 @@ void partD() {
     if (!r) { check(false, "renderer for D1"); return; }
     Raw s;
     s.item(5, 100, 10, "triSolid@1", {-0.8f, -0.7f, 0.6f, -0.7f, -0.3f, 0.75f});
-    check(s.ok, "D1 triSolid scene builds");
+    // A dot far from the triangle, so the pass holds a hairline and the cell IS
+    // scanned (with none, the pick reads only the exact pixel and D1 would hold
+    // for the wrong reason).
+    s.item(6, 101, 11, "points@1", {-0.95f, 0.95f});
+    check(s.ok, "D1 triSolid + far dot scene builds");
     const Frame f = grab(*r, s.scene, s.store);
     // A cell straddling the triangle's edge: exact pixel off, another pixel on.
-    int found = 0, wrongly = 0;
+    int found = 0, wrongly = 0, dotCells = 0;
     for (int y = 0; y + 1 < H; y += 2)
       for (int x = 0; x + 1 < W; x += 2) {
         const int ex = x, ey = y + 1;
         const bool exactLit = litAt(f, ex, ey);
         const bool anyLit = litAt(f, x, y) || litAt(f, x + 1, y) || litAt(f, x + 1, y + 1);
         if (exactLit || !anyLit) continue;
+        const auto got =
+            r->renderPick(s.scene, s.store, W, H, ex, ey, dc::DawnPickCell{x, y, x + 1, y + 1})
+                .drawItemId;
+        if (got == 6) {  // the far dot's own cell: a hairline, rightly hit
+          ++dotCells;
+          continue;
+        }
         ++found;
-        if (r->renderPick(s.scene, s.store, W, H, ex, ey, dc::DawnPickCell{x, y, x + 1, y + 1})
-                .drawItemId != 0)
-          ++wrongly;
+        if (got == 5) ++wrongly;
       }
     std::printf("  D1: %d edge cells (exact pixel off, another pixel on); %d picked the fill\n",
                 found, wrongly);
