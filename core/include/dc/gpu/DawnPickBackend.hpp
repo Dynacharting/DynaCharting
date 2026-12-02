@@ -49,6 +49,7 @@
 #include "dc/render/PickInstanceTable.hpp"
 
 #include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -119,6 +120,18 @@ class DawnPickBackend {
   DawnPickResult renderPick(GpuDevice& device, const Scene& scene,
                             CpuBufferStore& gpu, int viewW, int viewH,
                             int pickX, int pickY, EventBus* bus = nullptr);
+
+  /// ENC-1859: the same pick, with the pointer's cell (DawnPickCell): a hairline
+  /// mark lit anywhere in `cell` is hit too. (pickX, pickY) should lie in it;
+  /// the cell is clamped to the view and to kMaxPickCellSide per side.
+  DawnPickResult renderPick(GpuDevice& device, const Scene& scene,
+                            CpuBufferStore& gpu, int viewW, int viewH,
+                            int pickX, int pickY, const DawnPickCell& cell,
+                            EventBus* bus = nullptr);
+
+  /// A cell side longer than this is clipped to it (around the pick pixel): one
+  /// readback per cell pixel, and no real device pixel ratio comes near it.
+  static constexpr int kMaxPickCellSide = 8;
 
  private:
   // The pick render-target id (distinct from the main target 0). Reused so the
