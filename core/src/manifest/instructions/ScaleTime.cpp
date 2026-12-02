@@ -51,8 +51,9 @@ void registerScaleTimeV1(InstructionRegistry& r) {
       "whose schema has no timeBasis is refused by name. A KEYED stream's event-time "
       "key: its clock is the key's declared encoding (int64 nanoseconds of event "
       "time) — in compact form the column is the step count n and t = base + n * "
-      "step; in full form it is the nanoseconds themselves; the domain and window "
-      "stay in the column's units. Any other key is refused by name. One scale maps "
+      "step; in full form it is whole grid steps (1 ns with no grid) from the first "
+      "value the stream delivers, and the clock carries that "
+      "base; the domain and window stay in the column's units. Any other key is refused by name. One scale maps "
       "timestamps or one stream column's clock, not both. Binds the first "
       "`domainFrom` field.";
   // The stream form (ENC-1748): real clock time on a streamed bar chart. The

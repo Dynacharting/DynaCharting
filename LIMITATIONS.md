@@ -2695,11 +2695,21 @@ landed on **53**. What it does not do:
 1. **Only the key with a clock.** Which keys are held from a base is `dc::keyHeldFromBase`: the
    event-time key, INT64. Any other INT64 key's full value is still narrowed to f32, and so is a
    FLOAT64 key's (DC-L-1784 (1)): a `scale.linear@1` over such a key labels its column values, so
-   holding them from a hidden base would mislabel it.
+   holding them from a hidden base would mislabel it. **The event-time key under
+   `scale.linear@1` is held from the base too** (the column is per source, not per scale), so a
+   linear axis over it labels steps from that base, not nanoseconds (independent review,
+   reproduced: 5 one-minute bars read 0..4). Map the event-time key with `scale.time@1`.
 2. **Exact within 2^24 units of the base.** Whole steps are exact up to 16,777,216 grid steps either
    side of the base: 31.9 years at a 1-minute grid, 194 days at 1 s, 16.8 ms with no grid (1 ns
    units). Past that the step is rounded to f32, never refused. A value off the declared grid holds
-   a fractional step.
+   a fractional step. **The base is the first value itself, never floored to the grid**: a treaty
+   grid is a bucket width with no declared origin, so flooring would invent one (tried under review,
+   and it put ENC-1805's 00:03-phased 10-minute bars at 0.3 steps). So if the FIRST record is off
+   the others' lattice, every later bar holds the same fractional offset (+30 s first, then
+   on-grid minutes: 0, 0.5, 1.5, 2.5) — exact, and drawn where it is. **With no grid** the unit is
+   1 ns and only 16.8 ms either side of the base is whole-ns exact; a first value years from the
+   rest (an old region reply arriving first) leaves later bars on a coarser f32 grid (~34 s at 10
+   years). Still far finer than before; declare a grid, as krn does.
 3. **The base is data, so the column's units are steps from it.** `viewportState()`'s
    `x0`/`x1`/`extent`, a literal scale `domain` and `setViewportInput`'s anchor are in grid steps
    from the first value seen, not nanoseconds: a literal `domain` on a time scale over a full-form
@@ -2707,9 +2717,10 @@ landed on **53**. What it does not do:
    for clock time. Before any data the clock's base is 0.
 4. **The base lives until the view starts over**: a manifest load or clear, or a schema registered
    for the stream while no source holds rows of it. Evicting every row keeps it.
-5. **Size: +5,638 B of `.wasm`** (1,987,590 → 1,993,228). No new Embind method (44), no new
+5. **Size: +5,719 B of `.wasm`** (1,987,590 → 1,993,309). No new Embind method (44), no new
    translation unit, the `.js` glue byte-identical. The catalogue's `keyForm` and ContextKit's
-   time-scale text changed with it, so its fingerprint moved (`fnv1a64:3044cf74166fe7bd`).
+   time-scale text and `scale.time@1`'s doc changed with it, so its fingerprint moved
+   (`fnv1a64:cb4cb04211c3b2e3`).
 
 **Re-check.**
 ```bash

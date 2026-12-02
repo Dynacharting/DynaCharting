@@ -401,6 +401,30 @@ int main() {
           "G: keyColumnUnit is the grid, else 1");
   }
 
+  // ===== H. an off-grid first value (review finding) ======================
+  // A grid is a bucket WIDTH with no declared origin (treaty StreamKey.grid),
+  // so the base is the first value itself, never floored to an invented
+  // origin: on-grid bars after an off-grid first record hold exact half steps.
+  {
+    std::printf("H. an off-grid first value is the base, unfloored\n");
+    Host h;
+    h.mb.registerStreamSchema(schema(kMinNs));
+    check(h.mb.load(manifest()).ok(), "H: loads");
+    std::vector<Bar> bs{{kBaseNs + 30 * kSecNs, 100.0f, 1}};
+    for (const Bar& b : bars(kBaseNs + kMinNs, kMinNs, 3)) bs.push_back(b);
+    const auto f = frame(records(bs, false));
+    check(h.mb.ingestFrame(f.data(), f.size()).result.ok(), "H: ingests");
+    const auto col = column(h, "bars", "time");
+    check(col == std::vector<float>{0.f, 0.5f, 1.5f, 2.5f},
+          "H: 14:03:30 is the base; 14:04, 14:05, 14:06 are 0.5, 1.5, 2.5 steps, exactly");
+    double b = 0, p = 0;
+    bool times = h.mb.scaleClock("xt", b, p) && col.size() == 4;
+    const double want[4] = {kBaseMs + 30000.0, kBaseMs + 60000.0, kBaseMs + 120000.0,
+                            kBaseMs + 180000.0};
+    for (int i = 0; times && i < 4; ++i) times = b + col[i] * p == want[i];
+    check(times, "H: the clock maps each to its exact ms");
+  }
+
   std::printf(g_fail ? "FAILED: %d\n" : "ALL PASSED\n", g_fail);
   return g_fail ? 1 : 0;
 }
