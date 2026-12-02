@@ -1037,13 +1037,18 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
 
   device.endRenderPass();
 
-  // Read back the probed pixel from the pick target and decode the id.
+  // Read back the probed pixel from the pick target, decode the ordinal and map
+  // it back to the DrawItem id (ENC-1858). 0 is background; an ordinal outside
+  // the table (cannot happen for a pixel this pass wrote) is treated as a miss.
   if (pickX >= 0 && pickX < viewW && pickY >= 0 && pickY < viewH) {
     std::uint8_t px[4] = {0, 0, 0, 0};
     device.readPixel(pickX, pickY, px);
-    const std::uint32_t id = static_cast<std::uint32_t>(px[0]) |
-                             (static_cast<std::uint32_t>(px[1]) << 8) |
-                             (static_cast<std::uint32_t>(px[2]) << 16);
+    const std::uint32_t ordinal = static_cast<std::uint32_t>(px[0]) |
+                                  (static_cast<std::uint32_t>(px[1]) << 8) |
+                                  (static_cast<std::uint32_t>(px[2]) << 16);
+    const Id id = (ordinal != 0 && ordinal <= pickOrder_.size())
+                      ? pickOrder_[ordinal - 1]
+                      : Id{0};
     result.drawItemId = id;
 
     // ENC-628 (C2b): a SECOND pass resolves WHICH instance of the hit DrawItem was

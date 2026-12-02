@@ -137,12 +137,12 @@ int main() {
   auto rM = pick.renderPick(dev, scene, store, W, H, 32, yMid);  // MID   -> R1
   auto rR = pick.renderPick(dev, scene, store, W, H, 52, yMid);  // RIGHT -> R2
 
-  std::printf("  LEFT  x12 -> id=%u inst=%d row=%d (expect 3, 0, 100)\n",
-              rL.drawItemId, rL.instanceIndex, rL.rowId);
-  std::printf("  MID   x32 -> id=%u inst=%d row=%d (expect 3, 1, 200)\n",
-              rM.drawItemId, rM.instanceIndex, rM.rowId);
-  std::printf("  RIGHT x52 -> id=%u inst=%d row=%d (expect 3, 2, 300)\n",
-              rR.drawItemId, rR.instanceIndex, rR.rowId);
+  std::printf("  LEFT  x12 -> id=%llu inst=%d row=%d (expect 3, 0, 100)\n",
+              static_cast<unsigned long long>(rL.drawItemId), rL.instanceIndex, rL.rowId);
+  std::printf("  MID   x32 -> id=%llu inst=%d row=%d (expect 3, 1, 200)\n",
+              static_cast<unsigned long long>(rM.drawItemId), rM.instanceIndex, rM.rowId);
+  std::printf("  RIGHT x52 -> id=%llu inst=%d row=%d (expect 3, 2, 300)\n",
+              static_cast<unsigned long long>(rR.drawItemId), rR.instanceIndex, rR.rowId);
 
   // The hit DrawItem is the same for all three.
   check(rL.drawItemId == 3 && rM.drawItemId == 3 && rR.drawItemId == 3,

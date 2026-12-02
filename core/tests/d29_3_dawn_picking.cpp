@@ -157,13 +157,13 @@ int main() {
         "bind7");
 
     auto r1 = pick.renderPick(dev, scene, store, W, H, W / 2, H / 2);
-    std::printf("  pick center: decoded id = %u (expect 7, the topmost)\n",
-                r1.drawItemId);
+    std::printf("  pick center: decoded id = %llu (expect 7, the topmost)\n",
+                static_cast<unsigned long long>(r1.drawItemId));
     check(r1.drawItemId == 7, "flat pick center -> 7 (topmost small tri)");
 
     auto r2 = pick.renderPick(dev, scene, store, W, H, 2, 2);
-    std::printf("  pick corner: decoded id = %u (expect 5, full-screen tri)\n",
-                r2.drawItemId);
+    std::printf("  pick corner: decoded id = %llu (expect 5, full-screen tri)\n",
+                static_cast<unsigned long long>(r2.drawItemId));
     check(r2.drawItemId == 5, "flat pick corner -> 5 (underlying full-screen tri)");
   }
 
@@ -209,9 +209,9 @@ int main() {
     auto rl = pick.renderPick(dev, scene, store, W, H, 16, yMid);
     auto rr = pick.renderPick(dev, scene, store, W, H, 48, yMid);
     auto rg = pick.renderPick(dev, scene, store, W, H, 32, yMid);
-    std::printf("  pick left (x=16):  decoded id = %u (expect 11)\n", rl.drawItemId);
-    std::printf("  pick right (x=48): decoded id = %u (expect 22)\n", rr.drawItemId);
-    std::printf("  pick gap (x=32):   decoded id = %u (expect 0)\n", rg.drawItemId);
+    std::printf("  pick left (x=16):  decoded id = %llu (expect 11)\n", static_cast<unsigned long long>(rl.drawItemId));
+    std::printf("  pick right (x=48): decoded id = %llu (expect 22)\n", static_cast<unsigned long long>(rr.drawItemId));
+    std::printf("  pick gap (x=32):   decoded id = %llu (expect 0)\n", static_cast<unsigned long long>(rg.drawItemId));
     check(rl.drawItemId == 11, "instRect pick left -> 11");
     check(rr.drawItemId == 22, "instRect pick right -> 22");
     check(rg.drawItemId == 0, "instRect pick gap -> 0 (background)");
@@ -318,9 +318,9 @@ int main() {
     auto rl = pick.renderPick(dev, scene, store, W, H, 16, yMid);
     auto rr = pick.renderPick(dev, scene, store, W, H, 48, yMid);
     auto rg = pick.renderPick(dev, scene, store, W, H, 32, yMid);
-    std::printf("  rectColor pick left (x=16):  id=%u (expect 11)\n", rl.drawItemId);
-    std::printf("  rectColor pick right (x=48): id=%u (expect 22)\n", rr.drawItemId);
-    std::printf("  rectColor pick gap (x=32):   id=%u (expect 0)\n", rg.drawItemId);
+    std::printf("  rectColor pick left (x=16):  id=%llu (expect 11)\n", static_cast<unsigned long long>(rl.drawItemId));
+    std::printf("  rectColor pick right (x=48): id=%llu (expect 22)\n", static_cast<unsigned long long>(rr.drawItemId));
+    std::printf("  rectColor pick gap (x=32):   id=%llu (expect 0)\n", static_cast<unsigned long long>(rg.drawItemId));
     check(rl.drawItemId == 11, "instRectColor pick left -> 11");
     check(rr.drawItemId == 22, "instRectColor pick right -> 22");
     check(rg.drawItemId == 0, "instRectColor pick gap -> 0 (background)");
@@ -370,9 +370,9 @@ int main() {
     auto rl = pick.renderPick(dev, scene, store, W, H, 16, yMid);
     auto rr = pick.renderPick(dev, scene, store, W, H, 48, yMid);
     auto rg = pick.renderPick(dev, scene, store, W, H, 32, yMid);
-    std::printf("  pointColor pick left (x=16):  id=%u (expect 33)\n", rl.drawItemId);
-    std::printf("  pointColor pick right (x=48): id=%u (expect 44)\n", rr.drawItemId);
-    std::printf("  pointColor pick gap (x=32):   id=%u (expect 0)\n", rg.drawItemId);
+    std::printf("  pointColor pick left (x=16):  id=%llu (expect 33)\n", static_cast<unsigned long long>(rl.drawItemId));
+    std::printf("  pointColor pick right (x=48): id=%llu (expect 44)\n", static_cast<unsigned long long>(rr.drawItemId));
+    std::printf("  pointColor pick gap (x=32):   id=%llu (expect 0)\n", static_cast<unsigned long long>(rg.drawItemId));
     check(rl.drawItemId == 33, "instPointColor pick left -> 33");
     check(rr.drawItemId == 44, "instPointColor pick right -> 44");
     check(rg.drawItemId == 0, "instPointColor pick gap -> 0 (background)");
@@ -417,12 +417,12 @@ int main() {
     auto r0 = pick.renderPick(dev, scene, store, W, H, 12, yMid);
     auto r1 = pick.renderPick(dev, scene, store, W, H, 32, yMid);
     auto r2 = pick.renderPick(dev, scene, store, W, H, 52, yMid);
-    std::printf("  rectColor inst: x12 -> id=%u inst=%d row=%d (expect 7,0,1000)\n",
-                r0.drawItemId, r0.instanceIndex, r0.rowId);
-    std::printf("  rectColor inst: x32 -> id=%u inst=%d row=%d (expect 7,1,2000)\n",
-                r1.drawItemId, r1.instanceIndex, r1.rowId);
-    std::printf("  rectColor inst: x52 -> id=%u inst=%d row=%d (expect 7,2,3000)\n",
-                r2.drawItemId, r2.instanceIndex, r2.rowId);
+    std::printf("  rectColor inst: x12 -> id=%llu inst=%d row=%d (expect 7,0,1000)\n",
+                static_cast<unsigned long long>(r0.drawItemId), r0.instanceIndex, r0.rowId);
+    std::printf("  rectColor inst: x32 -> id=%llu inst=%d row=%d (expect 7,1,2000)\n",
+                static_cast<unsigned long long>(r1.drawItemId), r1.instanceIndex, r1.rowId);
+    std::printf("  rectColor inst: x52 -> id=%llu inst=%d row=%d (expect 7,2,3000)\n",
+                static_cast<unsigned long long>(r2.drawItemId), r2.instanceIndex, r2.rowId);
     check(r0.drawItemId == 7 && r0.instanceIndex == 0, "rectColor inst0 index");
     check(r1.drawItemId == 7 && r1.instanceIndex == 1, "rectColor inst1 index");
     check(r2.drawItemId == 7 && r2.instanceIndex == 2, "rectColor inst2 index");
@@ -461,12 +461,12 @@ int main() {
     auto r0 = pick.renderPick(dev, scene, store, W, H, 13, yMid);
     auto r1 = pick.renderPick(dev, scene, store, W, H, 32, yMid);
     auto r2 = pick.renderPick(dev, scene, store, W, H, 51, yMid);
-    std::printf("  pointColor inst: x13 -> id=%u inst=%d row=%d (expect 9,0,11)\n",
-                r0.drawItemId, r0.instanceIndex, r0.rowId);
-    std::printf("  pointColor inst: x32 -> id=%u inst=%d row=%d (expect 9,1,22)\n",
-                r1.drawItemId, r1.instanceIndex, r1.rowId);
-    std::printf("  pointColor inst: x51 -> id=%u inst=%d row=%d (expect 9,2,33)\n",
-                r2.drawItemId, r2.instanceIndex, r2.rowId);
+    std::printf("  pointColor inst: x13 -> id=%llu inst=%d row=%d (expect 9,0,11)\n",
+                static_cast<unsigned long long>(r0.drawItemId), r0.instanceIndex, r0.rowId);
+    std::printf("  pointColor inst: x32 -> id=%llu inst=%d row=%d (expect 9,1,22)\n",
+                static_cast<unsigned long long>(r1.drawItemId), r1.instanceIndex, r1.rowId);
+    std::printf("  pointColor inst: x51 -> id=%llu inst=%d row=%d (expect 9,2,33)\n",
+                static_cast<unsigned long long>(r2.drawItemId), r2.instanceIndex, r2.rowId);
     check(r0.drawItemId == 9 && r0.instanceIndex == 0, "pointColor inst0 index");
     check(r1.drawItemId == 9 && r1.instanceIndex == 1, "pointColor inst1 index");
     check(r2.drawItemId == 9 && r2.instanceIndex == 2, "pointColor inst2 index");
