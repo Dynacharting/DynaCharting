@@ -3025,11 +3025,12 @@ grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 4 (0 before 
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
   ctest --test-dir build-dawn -R dc_enc1846_pick_redraw --output-on-failure  # passes; part A picks
                                                                   # id=1879048209 (0x70000011) instance=0 (item 2, retired)
-grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 7 (0 before ENC-1858; item 2)
+grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 8 (7 before ENC-1859; 0 before ENC-1858; item 2)
 grep -c 'PrimitiveTopology::\(Lines\|Points\)' core/src/gpu/DawnPickBackend.cpp  # 6 (0 before ENC-1859; item 3)
 grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
-npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 15 passed (5 red before ENC-1873; item 5;
-                                                             # the ENC-1881 block 4 of 5 red before it)
+npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 18 passed (15 before ENC-1859; 5 red before
+                                                             # ENC-1873, item 5; the ENC-1881 block 4 of 5
+                                                             # red before it)
 node packages/dc-wasm/scripts/validate-node.mjs | grep pickInstanceIndex  # PASS (ENC-1881 export)
 # item 5, live: showcase dev server + Chrome with the harness's three hardware flags, then in the
 # page's console on /manifest-play.html?play=0&region=0, with (x, y) a pixel on the drawn line:
@@ -3075,6 +3076,21 @@ unclickable at d = 2 (measured: 0 of 6 dots and 2 of 7 line points reachable in 
   pixel (its footprint is its drawn extent — a fill or a rect is not widened). The topmost
   candidate (latest in scene order) wins, so a dot above a fill wins its cell and a dot hidden
   under one does not.
+- **Cost.** The cell is read with ONE copy + map of just its rectangle
+  (`GpuDevice::readPixelRect`, Dawn override), and only when the pass drew a hairline; the
+  instance pass reads its one pixel the same way. `readPixel` copied the **whole target** per
+  call, so the first cut (one `readPixel` per cell pixel) cost 27 ms per pick at a 2 × 2 cell and
+  2.7 s at 8 × 8 on 1920 × 1080 (the independent review's bench). Now, same bench, Debug
+  `dc_gpu`, RTX 3070 Ti: **2–3 ms per pick for 1 × 1 through 8 × 8 cells**, with or without a
+  hairline — below the old exact pick's 7–9 ms.
+- **The cell's arithmetic is exact at fractional ratios.** `pointerCell` recovers the CSS pixel
+  with slack for the caller's floating-point scale (a v of `19 × 704 / 640` divided back gives
+  18.999999999999996) and spans it with integer products first; the vitest sweep (1.1, 1.25 with
+  rounded backing sizes, 1.5, 1.75, 2.5, 3, 2) requires every canvas pixel to be reachable and
+  every cell to be exactly the pixels its CSS pixel overlaps — red against the first cut, which
+  left 25 canvas pixels unreachable at 704 / 640.
+- A cell is intersected with the view; one that does not hold the pick pixel is ignored (the
+  pick is exact); then it is capped at `kMaxPickCellSide` = 8 per side, keeping the pick pixel.
 
 What it does **not** do:
 
@@ -3084,20 +3100,30 @@ What it does **not** do:
    not a change to this footprint.
 2. **Native callers get the exact pixel.** `renderPick` without a cell is a one-pixel cell, as
    before; only a caller that passes the pointer's cell (the browser path) widens.
-3. **The cell is capped at `kMaxPickCellSide` = 8** canvas px per side (one readback per pixel);
-   no real device pixel ratio reaches it.
+3. **The cell is capped at `kMaxPickCellSide` = 8** canvas px per side; no real device pixel
+   ratio reaches it.
 4. **`points@1` / `line2d@1` still report no row** (`instanceIndex` −1 / `null`): the pick has no
    per-instance pass for them (DC-L-1846, ENC-1881 note).
 5. **Every Dawn pick cache is keyed by (geometry id, buffer version), not by store** (found
    writing the test, not changed): one renderer used across two `CpuBufferStore`s that hand out
    the same ids at the same versions serves the second the first's bytes. One store bumps
    versions monotonically, so a browser page cannot hit it; the test uses a renderer per scene.
+6. **At a fractional devicePixelRatio the host's CSS → canvas map is up to ½ canvas px off, so a
+   click one CSS pixel beside a hairline can hit** (open, **ENC-1887**). `EventSurface.pickPx`
+   and the showcase page scale by the canvas's **integer** `clientWidth`, and `pointerCell` follows
+   that ratio to stay consistent with the point it is handed; but at DPR 1.25 the showcase
+   canvas is really 1282.4 CSS px over 1603 canvas px, not 1282. Measured at DPR 1.25 in Chrome:
+   every dot and line cell still hits (20/20, 15/15), but judged by the real geometry 5 of 8
+   clicks exactly one CSS pixel beside the `line2d@1` line hit it, and 13 of 71 empty cells
+   around the dots. Judged by the host's own `clientWidth` model all 61 and 36 empty cells miss,
+   so the cell rule is right and the ratio is the error. Exact-pixel picks of every mark carry the
+   same drift. Integer ratios (1, 2) are unaffected. Workaround: none.
 
 **Re-check.**
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
   ctest --test-dir build-dawn -R dc_enc1859_pick_footprint --output-on-failure  # passes
-grep -c 'isHairlinePipeline' core/src/gpu/DawnPickBackend.cpp      # 2 (0 before ENC-1859)
+grep -c 'isHairlinePipeline' core/src/gpu/DawnPickBackend.cpp      # 3 (0 before ENC-1859)
 npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-1859 block passes
 # live: showcase dev server + Chrome with the harness's three flags, at --force-device-scale-factor
 # 1 and 2, /manifest-play.html?play=0&region=0&mark=point (or mark=line2d): click the CSS pixel
@@ -3107,14 +3133,17 @@ npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-185
 `dc_enc1859_pick_footprint` picks **every** pixel of a manifest `mark.point`, a manifest
 `line2d@1` `mark.line` and a raw `line2d@1` and requires the hit set to equal the lit set; then
 every aligned 2 × 2 cell (d = 2) and requires a hit iff the cell holds a drawn pixel; then that a
-fill is not widened and that the topmost candidate wins, each with a control. Falsification, run
-once by hand: against `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at `aabf3cf`) — 7 failures
+fill is not widened (with a far dot in the pass, so the cell is really scanned) and that the
+topmost candidate wins, each with a control, plus that a cell not holding the pick pixel is
+ignored and an oversized one is capped. Falsification, run
+once by hand: the test's first version (the whole-frame and probe checks, parts A–C, before the
+cell API existed) against `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at `aabf3cf`) — 7 failures
 (the dot triangle picks 336 undrawn pixels and none of the 3 dots; the manifest line picks 0 of
 its 60 pixels; the raw line 656 undrawn pixels); with the cell candidate disabled — 4 failures
 (every hairline cell check and D2); with the cell widening every pipeline — D1 fails (17 of 17
 edge cells pick the fill).
 
-**Ticket.** ENC-1859 (done). Hover / snap tolerance: none (not decided).
+**Ticket.** ENC-1859 (done). (6) ENC-1887. Hover / snap tolerance: none (not decided).
 
 **Verified at** `aabf3cf` + the ENC-1859 branch, 2026-12-02 — the native test on Vulkan / NVIDIA
 GeForce RTX 3070 Ti and on lavapipe; in Chrome 158 on nvidia / ampere
@@ -3123,7 +3152,10 @@ DPR 2 (2560 × 1418), dots and line located by colour in a canvas-only capture, 
 all 20 dots and 15 cells along the line hit; 97 (dots) and 56 / 51 (line, DPR 1 / 2) cells
 holding no drawn pixel miss, among them every cell exactly one CSS pixel beside a dot or the line.
 The same run with `origin/main`'s wasm and `EngineHost.ts`: 3 of 20 dots and 0 of 15 line cells
-hit, and 19 (DPR 1) / 15 (DPR 2) empty cells between dots hit.
+hit, and 19 (DPR 1) / 15 (DPR 2) empty cells between dots hit. At DPR 1.25 (1603 × 889): every
+dot and line cell hits; for the empty cells see item (6). Re-run on the final branch, after the
+independent review's fixes (single-rectangle readback, exact `pointerCell`, the clamp): the
+counts above unchanged at DPR 1 and 2.
 
 ---
 

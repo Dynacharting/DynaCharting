@@ -151,6 +151,10 @@ class DawnDevice final : public GpuDevice {
   void readPixel(std::int32_t x, std::int32_t y,
                  std::uint8_t* outRgba) override;
 
+  // ENC-1859: one copy + one map of just [x, x+w) x [y, y+h) (GpuDevice doc).
+  void readPixelRect(std::int32_t x, std::int32_t y, std::int32_t w,
+                     std::int32_t h, std::uint8_t* outRgba) override;
+
   // ENC-503 (P6.2) — full-framebuffer RGBA8 readback (top-down, tightly packed,
   // W*H*4 bytes) from the target bound by the most recent beginRenderPass. Same
   // copy-to-buffer + async-map path as readPixel, but returns the whole image so

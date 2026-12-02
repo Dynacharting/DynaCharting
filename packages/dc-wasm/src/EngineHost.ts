@@ -12,7 +12,8 @@
  *   applyDataBatch(buffer)  -> DcEngineHost.applyDataBatch(bytes)
  *   enqueueData(buffer)     -> queue, drained into applyDataBatch on render
  *   render frame            -> DcEngineHost.render(w,h) + blit framebuffer -> canvas
- *   pick(x,y)               -> DcEngineHost.pick(w,h,x,y) -> { drawItemId, instanceIndex, rowId } | null
+ *   pick(x,y)               -> DcEngineHost.pick(w,h,x,y, + the pointer's cell, ENC-1859)
+ *                              -> { drawItemId, instanceIndex, rowId } | null
  *   getStats()              -> DcEngineHost.stats() + JS-queue counters
  *
  * CANVAS BINDING: the WASM renderer renders OFFSCREEN and reads the framebuffer
@@ -75,11 +76,17 @@ export type PickResult = {
  */
 export function pointerCell(v: number, size: number, cssSize: number): { lo: number; hi: number } {
   const p = Math.min(Math.max(Math.floor(v), 0), size - 1);
-  const r = cssSize > 0 ? size / cssSize : 1;
-  if (!(r > 0) || !Number.isFinite(r)) return { lo: p, hi: p };
-  const c = Math.floor(v / r);
-  const lo = Math.max(0, Math.min(p, Math.floor(c * r)));
-  const hi = Math.min(size - 1, Math.max(p, Math.ceil((c + 1) * r) - 1));
+  if (!(cssSize > 0) || !(size > 0) || !Number.isFinite(size / cssSize)) return { lo: p, hi: p };
+  // The CSS pixel holding v. A caller's v is (cssX * size) / cssSize in floating
+  // point, which can land a hair below cssX (cssX 19 at 704 / 640 -> v / r =
+  // 18.999999999999996) and name the previous CSS pixel, leaving canvas pixels
+  // no CSS pixel reaches. A real pointer is never within 1e-6 CSS px of a
+  // boundary short of it, so that much slack only undoes the rounding.
+  const c = Math.floor((v * cssSize) / size + 1e-6);
+  // Its canvas pixels: [c, c+1) CSS px is [c*size/cssSize, (c+1)*size/cssSize)
+  // canvas px. Integer products first, so an exact boundary divides exactly.
+  const lo = Math.max(0, Math.min(p, Math.floor((c * size) / cssSize)));
+  const hi = Math.min(size - 1, Math.max(p, Math.ceil(((c + 1) * size) / cssSize) - 1));
   return { lo, hi };
 }
 

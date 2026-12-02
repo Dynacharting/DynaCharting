@@ -338,6 +338,31 @@ describe("EngineHost: a pick covers the pointer's CSS pixel (ENC-1859)", () => {
     expect(pointerCell(3, 450, 300)).toEqual({ lo: 3, hi: 4 }); // CSS 2 covers [3, 4.5)
   });
 
+  it("every canvas pixel is in some CSS pixel's cell, at fractional ratios too", () => {
+    // [css layout px, canvas backing px]: 1.1 and 1.25 with a rounded backing
+    // size were the independent review's counterexamples (25 and 14 canvas
+    // pixels no CSS pixel reached), plus 1.5, 1.75, 2.5, 3 and an exact 2.
+    const sizes: Array<[number, number]> = [
+      [640, 704], [1001, 1251], [1000, 1500], [997, 1745], [300, 750], [333, 999], [640, 1280],
+    ];
+    for (const [css, size] of sizes) {
+      const reached = new Uint8Array(size);
+      let wrong = 0;
+      for (let cssX = 0; cssX < css; cssX++) {
+        const v = (cssX * size) / css; // as EventSurface.pickPx scales offsetX
+        const { lo, hi } = pointerCell(v, size, css);
+        // Exactly the canvas pixels k overlapping [cssX, cssX + 1) CSS px, in
+        // integers: k*css < (cssX+1)*size and (k+1)*css > cssX*size.
+        const want0 = Math.floor((cssX * size) / css);
+        const want1 = Math.ceil(((cssX + 1) * size) / css) - 1;
+        if (lo !== want0 || hi !== Math.min(want1, size - 1)) wrong++;
+        for (let k = lo; k <= hi; k++) reached[k] = 1;
+      }
+      expect({ css, size, wrong }).toEqual({ css, size, wrong: 0 });
+      expect({ css, size, unreached: reached.indexOf(0) }).toEqual({ css, size, unreached: -1 });
+    }
+  });
+
   it("at ratio 2 the cell is the 2x2 block, its rows in readback order", async () => {
     const t = harness(600, 400);
     (t.hp.canvas as { clientWidth: number; clientHeight: number }).clientWidth = 300;

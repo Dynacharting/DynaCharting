@@ -73,14 +73,6 @@ PrimitiveTopology flatTopologyOf(const std::string& p) {
   return PrimitiveTopology::Triangles;
 }
 
-std::uint32_t readOrdinal(GpuDevice& device, int x, int y) {
-  std::uint8_t px[4] = {0, 0, 0, 0};
-  device.readPixel(x, y, px);
-  return static_cast<std::uint32_t>(px[0]) |
-         (static_cast<std::uint32_t>(px[1]) << 8) |
-         (static_cast<std::uint32_t>(px[2]) << 16);
-}
-
 // ---- Pick WGSL shaders (flat id color; mirror the GL kPick* shaders) --------
 //
 // All return u.color (the encoded id at float index 12 of the shared uniform
@@ -1050,6 +1042,7 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
   // encoding the raw id decoded a manifest mark as its low 24 bits — an id that
   // names no DrawItem. pickOrder_ maps the ordinal back after the readback.
   pickOrder_.clear();
+  bool drewHairline = false;  // ENC-1859: no hairline drawn -> no cell to scan
   for (Id paneId : scene.paneIds()) {
     const Pane* pane = scene.getPane(paneId);
     if (!pane) continue;
@@ -1067,6 +1060,7 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
         // aliasing another one.
         if (pickOrder_.size() >= kMaxPickOrdinal) continue;
         pickOrder_.push_back(di->id);
+        if (isHairlinePipeline(di->pipeline)) drewHairline = true;
         const std::uint32_t ordinal = static_cast<std::uint32_t>(pickOrder_.size());
 
         // Encode the ordinal as R8G8B8 in [0,1] (the GL D29.3 byte layout).
@@ -1087,35 +1081,53 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
   // it back to the DrawItem id (ENC-1858). 0 is background; an ordinal outside
   // the table (cannot happen for a pixel this pass wrote) is treated as a miss.
   if (pickX >= 0 && pickX < viewW && pickY >= 0 && pickY < viewH) {
-    std::uint32_t ordinal = readOrdinal(device, pickX, pickY);
-    if (ordinal > pickOrder_.size()) ordinal = 0;
-    // The pixel the hit was read at: the instance pass below reads it again.
-    int hitX = pickX, hitY = pickY;
-
     // ENC-1859: the pointer's cell. A hairline mark (points@1 / line2d@1, 1 px
     // wide) lit at ANY pixel of the cell is a candidate too — a pointer cannot
     // address one canvas pixel of a CSS pixel, so at a device pixel ratio of 2 an
     // exact-pixel pick could not reach three dots in four. Every other mark
     // still needs the exact pixel (its footprint is its drawn extent). The
     // topmost candidate — the highest ordinal, i.e. latest in scene order —
-    // wins, as an exact-pixel pick does. Clamped to the view, and to
-    // kMaxPickCellSide per side around the pick pixel (one readback each).
-    const auto clampSide = [](int lo, int hi, int at, int limit) {
-      lo = std::max({lo, 0, at - (kMaxPickCellSide - 1)});
-      hi = std::min({hi, limit - 1, lo + kMaxPickCellSide - 1});
-      return std::pair<int, int>{std::min(lo, at), std::max(hi, at)};
+    // wins, as an exact-pixel pick does.
+    //
+    // The cell is intersected with the view; one that does not contain the pick
+    // pixel is not the pointer's cell and is ignored (the pick is exact). It is
+    // then capped at kMaxPickCellSide per side, keeping the pick pixel. With no
+    // hairline in the pass there is nothing to widen, so only the pick pixel is
+    // read. Either way it is ONE readback of the rectangle (readPixelRect).
+    const auto side = [](int lo, int hi, int at, int limit) {
+      lo = std::max(lo, 0);
+      hi = std::min(hi, limit - 1);
+      if (lo > at || hi < at) return std::pair<int, int>{at, at};
+      lo = std::max(lo, at - (kMaxPickCellSide - 1));
+      hi = std::min(hi, lo + kMaxPickCellSide - 1);
+      return std::pair<int, int>{lo, hi};
     };
-    const auto [cx0, cx1] = clampSide(cellIn.x0, cellIn.x1, pickX, viewW);
-    const auto [cy0, cy1] = clampSide(cellIn.y0, cellIn.y1, pickY, viewH);
+    auto [cx0, cx1] = side(cellIn.x0, cellIn.x1, pickX, viewW);
+    auto [cy0, cy1] = side(cellIn.y0, cellIn.y1, pickY, viewH);
+    if (!drewHairline) cx0 = cx1 = pickX, cy0 = cy1 = pickY;
+    const int cw = cx1 - cx0 + 1, ch = cy1 - cy0 + 1;
+    std::vector<std::uint8_t> cell(static_cast<std::size_t>(cw) * ch * 4, 0);
+    device.readPixelRect(cx0, cy0, cw, ch, cell.data());
+    const auto ordinalAt = [&](int x, int y) {
+      const std::uint8_t* p =
+          &cell[(static_cast<std::size_t>(y - cy0) * cw + (x - cx0)) * 4];
+      const std::uint32_t o = static_cast<std::uint32_t>(p[0]) |
+                              (static_cast<std::uint32_t>(p[1]) << 8) |
+                              (static_cast<std::uint32_t>(p[2]) << 16);
+      return o <= pickOrder_.size() ? o : 0u;
+    };
     const auto hairline = [&](std::uint32_t o) {
-      if (o == 0 || o > pickOrder_.size()) return false;
+      if (o == 0) return false;
       const DrawItem* d = scene.getDrawItem(pickOrder_[o - 1]);
       return d && isHairlinePipeline(d->pipeline);
     };
+
+    std::uint32_t ordinal = ordinalAt(pickX, pickY);
+    // The pixel the hit was read at: the instance pass below reads it again.
+    int hitX = pickX, hitY = pickY;
     for (int y = cy0; y <= cy1; ++y) {
       for (int x = cx0; x <= cx1; ++x) {
-        if (x == pickX && y == pickY) continue;
-        const std::uint32_t o = readOrdinal(device, x, y);
+        const std::uint32_t o = ordinalAt(x, y);
         if (o > ordinal && hairline(o)) {
           ordinal = o;
           hitX = x;
@@ -1153,7 +1165,8 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
 
         if (drew) {
           std::uint8_t ipx[4] = {0, 0, 0, 0};
-          device.readPixel(hitX, hitY, ipx);  // where the id pass hit (ENC-1859)
+          // Where the id pass hit; one pixel, not the whole target (ENC-1859).
+          device.readPixelRect(hitX, hitY, 1, 1, ipx);
           const std::uint32_t enc = static_cast<std::uint32_t>(ipx[0]) |
                                     (static_cast<std::uint32_t>(ipx[1]) << 8) |
                                     (static_cast<std::uint32_t>(ipx[2]) << 16);
