@@ -160,6 +160,16 @@ key as base + n * step), INT64 exact as a decimal string. A queued call's comes 
 outcome. Every decoded record counts, one that lost the merge too; regions and `[x][fields]`
 streams report none. It is the engine's own decode: never re-read a frame outside it.
 
+**A view declares the compact base of a gridded full key (ENC-1895, LIMITATIONS.md DC-L-1895).**
+Where a KEYED key's schema offers no compact form but has a grid (krn's event-time key: FULL int64
+ns, grid = the bucket period), the source declares one: `keyForm: {"time": {"form": "compact",
+"base": "<int64 ns>"}}`; the step is the grid (Nick, 2026-12-02: the base is the view's, not krn's;
+amends chart-fill SPEC D-m). The binding applies it to the schema IN EFFECT (`streamSchema*`; the
+registered one is re-derived on every load), so discovery, `discover.start@1`, `play.frames@1` and
+the time clock need nothing else. Records stay FULL; region ranges stay in the key's units. A schema
+offering its own compact form, a key with no grid, and two different bases for one key of one
+stream are refused by name. Proof page: `apps/showcase/manifest-history.html`.
+
 **The merged keyed state is readable for tests and diagnosis only (ENC-1891, LIMITATIONS.md
 DC-L-1891).** `diagnosticKeyedState(stream)` (C++ binding, Embind, `EngineHost`) is a read-only
 copy of the per-key merge: per KEYED source, one row per held key tuple in tuple order, with every
