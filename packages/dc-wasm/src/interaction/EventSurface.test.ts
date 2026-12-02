@@ -251,3 +251,37 @@ describe("EngineHost.attachInteraction (ENC-634)", () => {
     expect(t2.count("pointermove")).toBe(1);
   });
 });
+
+// ENC-1873: the engine picks in the canvas's BACKING pixels. At devicePixelRatio 2
+// a canvas laid out at 400x300 CSS px is 800x600 backing px, so a click at CSS
+// (100, 50) must pick (200, 100) — measured in Chrome: without the scale, a real
+// click on the line at DPR 2 selected nothing.
+describe("EventSurface — picks in canvas backing pixels (ENC-1873)", () => {
+  it("scales element-local CSS px by backing size over layout size", async () => {
+    const t = makeTarget();
+    const target = Object.assign(t.target, {
+      width: 800,
+      height: 600,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }),
+    });
+    const { engine, pickAsync } = makeEngine([5]);
+    const s = new EventSurface(target, engine, {});
+    t.dispatch("pointerdown", { offsetX: 100, offsetY: 50, button: 0 });
+    t.dispatch("pointerup", { offsetX: 100, offsetY: 50, button: 0 });
+    await flush();
+    expect(pickAsync).toHaveBeenLastCalledWith(200, 100);
+    expect((s.store.getAs("selection", "multi") as MultiSelection).rows).toEqual([5]);
+    t.dispatch("pointermove", { offsetX: 10, offsetY: 30 });
+    await flush();
+    expect(pickAsync).toHaveBeenLastCalledWith(20, 60);
+  });
+
+  it("a target with no backing size keeps CSS px", async () => {
+    const t = makeTarget();
+    const { engine, pickAsync } = makeEngine([5]);
+    new EventSurface(t.target, engine, {});
+    t.dispatch("pointermove", { offsetX: 10, offsetY: 30 });
+    await flush();
+    expect(pickAsync).toHaveBeenLastCalledWith(10, 30);
+  });
+});
