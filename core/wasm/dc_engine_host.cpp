@@ -18,7 +18,8 @@
 //   applyControl(jsonOrObj) -> applyControl(jsonText)  (CommandProcessor)
 //   applyDataBatch(buffer)  -> applyDataBatch(bytes)   (IngestProcessor)
 //   render()                -> render(w,h) -> framebuffer readback (blit to canvas)
-//   pick(x,y)               -> pick(w,h,x,y) -> drawItemId (0 == miss)
+//   pick(x,y)               -> pick(w,h,x,y) -> drawItemId (0 == miss), then
+//                              pickInstanceIndex() / pickRowId() (ENC-1881)
 //   stats                   -> the per-frame counters below
 //
 // CANVAS BINDING (browser): emdawnwebgpu's DawnDevice renders into an OFFSCREEN
@@ -1047,6 +1048,7 @@ private:
   int lastWidth_{0};
   int lastHeight_{0};
   std::string renderMessage_;
+  dc::DawnPickResult lastPick_;  // ENC-1881: the last pick's full result
 
   DcEngineStats stats_{};
   std::uint64_t ingestedBytesAccum_{0};
@@ -1101,6 +1103,8 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("render", &DcEngineHost::render)
       .function("selfTestCompute", &DcEngineHost::selfTestCompute)
       .function("pick", &DcEngineHost::pick)
+      .function("pickInstanceIndex", &DcEngineHost::pickInstanceIndex)
+      .function("pickRowId", &DcEngineHost::pickRowId)
       .function("dispose", &DcEngineHost::dispose)
       .function("framebuffer", &DcEngineHost::framebuffer)
       .function("framebufferWidth", &DcEngineHost::framebufferWidth)
