@@ -219,7 +219,7 @@ describe("EngineHost.attachInteraction (ENC-634)", () => {
     // pickAsync needs ready+core+canvas; inject a fake pick core + canvas.
     const h = host as unknown as Record<string, unknown>;
     h.ready = true;
-    h.core = { pick: vi.fn(async () => 7) };
+    h.core = { pick: vi.fn(async () => 7), pickInstanceIndex: () => -1, pickRowId: () => -1 };
     h.canvas = { width: 800, height: 600 };
 
     const surface = host.attachInteraction(t.target as unknown as EventTarget);
