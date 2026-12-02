@@ -247,6 +247,9 @@ void rawLine2d(dc::DawnSceneRenderer& r) {
                         -0.8f, 0.2f,  -0.6f, 0.2f};  // e f
   const int px = col(0.0f), py = row(-0.2f);
 
+  // Both scenes hold the SAME bytes under the same ids, so the pick cache (keyed
+  // by geometry id + version, see main) serving the second from the first is
+  // harmless here: only the bound pipeline, hence the topology, differs.
   for (const char* pipe : {"triSolid@1", "line2d@1"}) {
     dc::Scene scene;
     dc::ResourceRegistry reg;
@@ -287,14 +290,22 @@ void rawLine2d(dc::DawnSceneRenderer& r) {
 
 int main() {
   std::printf("=== ENC-1859 a 1 px point / line is picked where it is drawn ===\n");
+  // One renderer PER PART. Each part builds its own Scene + CpuBufferStore, and
+  // the two manifests hand out the same geometry / buffer ids at the same buffer
+  // versions — while every Dawn backend's cache (the pick's included) is keyed by
+  // (geometry id, buffer version), not by store. A renderer shared across parts
+  // would pick part B with part A's cached three-vertex buffer.
   int rc = 0;
-  auto r = makeRenderer(rc);
-  if (!r) return rc;
-
-  manifestPart(*r, "A: manifest mark.point (points@1)", R"("type":"point")", "points@1");
-  manifestPart(*r, "B: manifest mark.line pinned to line2d@1",
+  auto ra = makeRenderer(rc);
+  if (!ra) return rc;
+  manifestPart(*ra, "A: manifest mark.point (points@1)", R"("type":"point")", "points@1");
+  auto rb = makeRenderer(rc);
+  if (!rb) return rc;
+  manifestPart(*rb, "B: manifest mark.line pinned to line2d@1",
                R"("type":"line","pipeline":"line2d@1")", "line2d@1");
-  rawLine2d(*r);
+  auto rcR = makeRenderer(rc);
+  if (!rcR) return rc;
+  rawLine2d(*rcR);
 
   std::printf("=== ENC-1859: %s ===\n", g_fail ? "FAILED" : "all passed");
   return g_fail ? 1 : 0;
