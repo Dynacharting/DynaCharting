@@ -231,6 +231,78 @@ bool startBound(const StreamKey* key, const StartBoundIn& b, StreamKey::Scalar& 
   return true;
 }
 
+// ===== ENC-1895 — a compact form the VIEW declares (Nick, 2026-12-02) ========
+// The schema in effect for manifest `m`: `wire` (as registered) with every
+// compact base a source on that stream declares (`keyForm: {k: {form: compact,
+// base}}`) applied to its key as the compact form the key offers: base as
+// declared, step = the key's grid, still carried FULL on the wire. Everything
+// downstream (held step counts, discovery, discover.start@1, play.frames@1, the
+// time scale's clock, region ranges in the key's own units) reads the compact
+// form from the schema, so it needs nothing else. Refused, by name: a key that
+// is CATEGORICAL, has no grid, or whose schema offers its own compact form (the
+// schema's encoding is never overridden: prefer it instead), a base that cannot
+// be read in the key's dtype, and two sources declaring different bases for one
+// key of one stream (one stream holds one compact form per key).
+std::string declareBaseHint(const StreamKey& k) {
+  if (k.kind != StreamKey::Kind::Ordered || !k.hasGrid || k.compactOffered) return {};
+  return "; or declare one in the view: `keyForm: {\"" + k.name +
+         "\": {\"form\": \"compact\", \"base\": <step 0's value>}}` (step = the key's grid)";
+}
+
+ManifestResult applyDeclaredBases(const ManifestModel& m, const StreamSchema& wire,
+                                  StreamSchema& out) {
+  out = wire;
+  if (!wire.keyed()) return {};  // checkStreamBinding refuses a keyed source here
+  std::unordered_map<std::string, std::string> declaredBy;  // key -> source id
+  for (const auto& src : m.sources) {
+    if (src.stream != wire.name || src.keyBase.empty()) continue;
+    const std::string label = "source '" + src.id + "' (source.stream@1) on stream '" +
+                              wire.name + "' (bufferId " + std::to_string(wire.bufferId) + ")";
+    std::vector<std::string> names;
+    for (const auto& kv : src.keyBase) names.push_back(kv.first);
+    std::sort(names.begin(), names.end());  // a deterministic first refusal
+    for (const auto& name : names) {
+      const auto& db = src.keyBase.at(name);
+      const int ki = wire.keyIndex(name);
+      if (ki < 0) continue;  // checkStreamBinding names the unknown key
+      const StreamKey& wk = wire.keys[static_cast<std::size_t>(ki)];
+      const std::string path = "data.sources['" + src.id + "'].keyForm." + name;
+      auto refuse = [&](const std::string& why) {
+        return ManifestResult{ManifestStatus::BadParam,
+                              label + ": keyForm declares a compact base for key '" + name +
+                                  "', but " + why,
+                              src.id, path};
+      };
+      if (wk.kind != StreamKey::Kind::Ordered)
+        return refuse("the key is CATEGORICAL (only an ordered key has steps)");
+      if (wk.compactOffered) {
+        return refuse("the stream's schema declares its own compact form for it, which a "
+                      "view never overrides: prefer it with `keyForm: {\"" + name +
+                      "\": \"compact\"}`");
+      }
+      if (!wk.hasGrid)
+        return refuse("the stream's schema declares no grid for it, so it has no step");
+      StreamKey::Scalar base;
+      std::string why;
+      if (!startBound(&wk, {db.isText, db.isInt, db.num, db.i, db.text}, base, &why))
+        return refuse("its base cannot be read: " + why);
+      StreamKey& ok = out.keys[static_cast<std::size_t>(ki)];
+      if (ok.compactOffered) {  // another source on this stream declared one
+        if (ok.compactBase == base) continue;
+        return refuse("source '" + declaredBy[name] +
+                      "' declares a different base for it on the same stream (one stream "
+                      "holds one compact form per key)");
+      }
+      ok.compactOffered = true;
+      ok.compactBase = base;
+      ok.compactStep = wk.grid;
+      ok.compactOnWire = false;  // the records still carry the full value
+      declaredBy[name] = src.id;
+    }
+  }
+  return {};
+}
+
 // discover.start@1's [lo, hi] (inclusive, in the axis's own units) as the
 // half-open steps [s0, s1) of the discover axis whose values lie in it — only
 // the REQUESTABLE ones: on a KEYED source rangeSteps'; on the [x][fields]
@@ -624,12 +696,18 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   if (!r.ok()) return r;
   // ENC-1695: a schema registered before the manifest must carry every field
   // the manifest's stream sources use.
-  for (const auto& [bid, schema] : schemas_) {
-    r = checkStreamBinding(*next, schema);
+  // ENC-1895: checked as in effect under the NEW manifest (its declared compact
+  // bases applied), and kept to replace the old ones once it is accepted.
+  std::unordered_map<std::uint32_t, StreamSchema> effective;
+  for (const auto& [bid, wire] : wireSchemas_) {
+    StreamSchema schema;
+    r = applyDeclaredBases(next->model(), wire, schema);
+    if (r.ok()) r = checkStreamBinding(*next, schema);
     if (!r.ok()) {
       r.message = "loadManifest: " + r.message;
       return r;
     }
+    effective.emplace(bid, std::move(schema));
   }
 
   // ENC-1697: each fit's reserved transform id must be free (or already ours).
@@ -669,6 +747,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   unwireMarks();
   manifest_ = std::move(next);
   json_ = jsonText;
+  schemas_ = std::move(effective);  // ENC-1895: in effect under this manifest
   columns_.clear();
   rows_.clear();
   bucketIndex_.clear();  // ENC-1721
@@ -1965,7 +2044,8 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
           return ManifestResult{ManifestStatus::BadParam,
                                 label + ": keyForm prefers 'compact' for key '" + k +
                                     "', but the stream's schema declares no compact form "
-                                    "for it (a manifest never invents an encoding, D-m)",
+                                    "for it (a manifest never invents an encoding, D-m)" +
+                                    declareBaseHint(s.keys[static_cast<std::size_t>(ki)]),
                                 src.id, "data.sources['" + src.id + "'].keyForm"};
         }
       }
@@ -1989,7 +2069,8 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
       if (k.kind != StreamKey::Kind::Ordered)
         why = "is CATEGORICAL (frames are an ordered key's steps)";
       else if (!k.compactOffered)
-        why = "declares no compact form, so it has no step: one compact step is one frame";
+        why = "declares no compact form, so it has no step: one compact step is one frame" +
+              declareBaseHint(k);
       if (!why.empty()) {
         return ManifestResult{ManifestStatus::BadParam,
                               label + ": " + play.instruction + " plays key '" + k.name +
@@ -2043,7 +2124,8 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                                        ? "prefer `keyForm: {\"" + k.name + "\": \"compact\"}`"
                                        : std::string("the stream's schema declares no compact "
                                                      "form for it (a key with no steps has no "
-                                                     "bars to discover)")),
+                                                     "bars to discover)") +
+                                             declareBaseHint(k)),
                               src.id, "discover"};
       }
     } else if (const auto* d = dk; d && !s.keyed() && !s.hasTimeBasis) {
@@ -2114,9 +2196,16 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
 }
 
 ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& json) {
-  StreamSchema s;
-  if (ManifestResult r = parseStreamSchema(json, s); !r.ok()) return r;
+  StreamSchema wire;
+  if (ManifestResult r = parseStreamSchema(json, wire); !r.ok()) return r;
+  // ENC-1895: `s` is the schema in effect: `wire` with the loaded manifest's
+  // declared compact bases applied (identical when it declares none).
+  StreamSchema s = wire;
   if (manifest_) {
+    if (ManifestResult r = applyDeclaredBases(manifest_->model(), wire, s); !r.ok()) {
+      r.message = "registerStreamSchema: " + r.message;
+      return r;
+    }
     if (ManifestResult r = checkStreamBinding(*manifest_, s); !r.ok()) {
       r.message = "registerStreamSchema: " + r.message;
       return r;
@@ -2194,13 +2283,16 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
   // One name <-> one buffer id: the new schema supersedes any binding of
   // either. A record still in flight on a superseded buffer id is then counted
   // and dropped as unregistered, never bound to the new stream.
-  for (auto it = schemas_.begin(); it != schemas_.end();) {
-    if (it->first == s.bufferId || it->second.name == s.name)
-      it = schemas_.erase(it);
-    else
-      ++it;
+  for (auto* map : {&schemas_, &wireSchemas_}) {
+    for (auto it = map->begin(); it != map->end();) {
+      if (it->first == s.bufferId || it->second.name == s.name)
+        it = map->erase(it);
+      else
+        ++it;
+    }
   }
   const std::string name = s.name;
+  wireSchemas_.emplace(wire.bufferId, std::move(wire));
   schemas_.emplace(s.bufferId, std::move(s));
   ManifestResult r = discoverStep();  // ENC-1718: the stream can now be asked for regions
   if (!r.ok()) return r;
@@ -3924,6 +4016,7 @@ void ManifestSceneBinding::clear() {
   startAsked_.clear();   // ENC-1786
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();
+  wireSchemas_.clear();  // ENC-1895
   dropUnregFrames_ = dropUnregBytes_ = dropUnboundFrames_ = dropUnboundBytes_ = 0;
 }
 

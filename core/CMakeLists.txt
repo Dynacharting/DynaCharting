@@ -843,6 +843,14 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1891_keyed_state_export PRIVATE dc)
   add_test(NAME dc_enc1891_keyed_state_export COMMAND dc_enc1891_keyed_state_export)
+  # ENC-1895 — the view manifest declares a compact base for a gridded FULL key
+  # (keyForm {form: compact, base}); discovery, discover.start, play.frames and
+  # the time clock read it, records stay FULL, region ranges stay in ns.
+  add_executable(dc_enc1895_declared_base
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1895_declared_base.cpp"
+  )
+  target_link_libraries(dc_enc1895_declared_base PRIVATE dc)
+  add_test(NAME dc_enc1895_declared_base COMMAND dc_enc1895_declared_base)
   # ENC-1721 — source.stream@1's `consume` rule (manifest-view-plan SPEC D13):
   # latestPerBucket rewrites a repeated bucket's row in place (no stale mixed
   # bar, through the ENC-1710 incremental path), append keeps every record, and

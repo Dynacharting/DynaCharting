@@ -201,7 +201,10 @@ class ManifestSceneBinding {
   // (LIMITATIONS.md DC-L-1784).
   FrameResult ingestFrame(const std::uint8_t* data, std::size_t len);
 
-  // The schema bound to `bufferId` / named `name` (nullptr when none).
+  // The schema bound to `bufferId` / named `name` (nullptr when none), as in
+  // effect under the loaded manifest: a key the manifest declares a compact base
+  // for (ENC-1895) offers that compact form here (base as declared, step = its
+  // grid), still carried full on the wire.
   const StreamSchema* streamSchema(std::uint32_t bufferId) const;
   const StreamSchema* streamSchemaByName(const std::string& name) const;
   std::size_t streamSchemaCount() const { return schemas_.size(); }
@@ -812,8 +815,12 @@ class ManifestSceneBinding {
   // ENC-1786: sources whose discover.start@1 range this load has asked for.
   std::unordered_set<std::string> startAsked_;
 
-  // ENC-1695 — registered stream schemas, by buffer id.
+  // ENC-1695 — registered stream schemas, by buffer id: the schema IN EFFECT
+  // (ENC-1895: as registered, with the loaded manifest's declared compact bases
+  // applied — every reader uses these), and as registered (`wireSchemas_`, from
+  // which a newly loaded manifest's are derived).
   std::unordered_map<std::uint32_t, StreamSchema> schemas_;
+  std::unordered_map<std::uint32_t, StreamSchema> wireSchemas_;
   std::uint64_t dropUnregFrames_{0};
   std::uint64_t dropUnregBytes_{0};
   std::uint64_t dropUnboundFrames_{0};
