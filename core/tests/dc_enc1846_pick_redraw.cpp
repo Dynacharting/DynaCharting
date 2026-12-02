@@ -16,11 +16,15 @@
 //      (warming the cache), then one key is rewritten in place by a higher
 //      watermark (ENC-1784): same row count, same buffer size, new bytes, new
 //      version. The SAME renderer must then hit at the new position and miss at
-//      the old one, resolve the hit to the rewritten row's instance, and agree
-//      with a cold renderer and with what the visible pass draws.
+//      the old one, and agree with a cold renderer and with what the visible
+//      pass draws. (A manifest id does not fit the pick's 24-bit encoding, so
+//      the hit is checked on the id's low 24 bits — DC-L-1846 item 2.)
 //   B. The flat pick path (triSolid@1 / line2d@1 / points@1 share it): a triSolid
 //      draw item's vertex buffer is rewritten in place in the store; the warm
 //      pick must hit the new triangle and miss the old one.
+//   C. The instanced path's per-instance index pass (ENC-628) on a small-id
+//      instancedRect@1 rewritten in place: the hit resolves to the moved
+//      instance at its new position, and the unmoved one keeps its index.
 //   Controls (the check can fail): before the rewrite the old position hits and
 //   the new one misses, so "hit new / miss old" is not true of both frames.
 //
@@ -172,7 +176,16 @@ void partA(dc::DawnSceneRenderer& warm) {
   const auto* m = h.mb.manifest() ? h.mb.manifest()->compiledMark("r") : nullptr;
   check(m && m->pipeline == "instancedRect@1", "the mark draws on instancedRect@1");
   if (!m) return;
+  // The pick pass encodes a DrawItem id in 24 bits (R8G8B8) and a manifest's ids
+  // start at ManifestSceneBinding::kIdBase (0x70000000), so what a pick of a
+  // manifest mark decodes is the id's LOW 24 bits — and with it no instance index
+  // and no GeometryClicked target (LIMITATIONS.md DC-L-1846 item 2; not this
+  // ticket). Hit/miss is still exactly decidable on those bits, which is what
+  // this part asserts; part C covers the instance index on small ids.
   const dc::Id diId = m->result.drawItem.id;
+  const std::uint32_t pickId = static_cast<std::uint32_t>(diId & 0xFFFFFFu);
+  std::printf("  mark draw item id=0x%llx, decodable by pick as %u\n",
+              static_cast<unsigned long long>(diId), pickId);
   const dc::Id vbuf = m->result.geometry.vertexBufferId;
   const int px = col(-0.6f), oldY = row(-0.6f), newY = row(0.6f);
   const int stayX = col(0.6f), stayY = row(0.6f);
@@ -181,8 +194,8 @@ void partA(dc::DawnSceneRenderer& warm) {
   const auto o1 = warm.renderPick(h.scene, h.store, W, H, px, oldY);
   const auto n1 = warm.renderPick(h.scene, h.store, W, H, px, newY);
   std::printf("  frame 1: old pos %s, new pos %s\n", pr(o1).c_str(), pr(n1).c_str());
-  check(o1.drawItemId == diId && o1.instanceIndex == 0,
-        "CONTROL: frame 1 hits row 0 at the OLD position");
+  check(pickId != 0 && o1.drawItemId == pickId,
+        "CONTROL: frame 1 hits the mark at the OLD position");
   check(n1.drawItemId == 0, "CONTROL: frame 1 misses at the NEW position");
 
   const auto bytes1 = h.store.getCpuDataSize(vbuf);
@@ -205,10 +218,9 @@ void partA(dc::DawnSceneRenderer& warm) {
   const auto s2 = warm.renderPick(h.scene, h.store, W, H, stayX, stayY);
   std::printf("  rewrite: new pos %s, old pos %s, unmoved row %s\n", pr(n2).c_str(),
               pr(o2).c_str(), pr(s2).c_str());
-  check(n2.drawItemId == diId, "ACCEPTANCE: the warm pick HITS the mark at the new position");
-  check(n2.instanceIndex == 0, "ACCEPTANCE: ...and resolves it to the rewritten row 0");
+  check(n2.drawItemId == pickId, "ACCEPTANCE: the warm pick HITS the mark at the new position");
   check(o2.drawItemId == 0, "ACCEPTANCE: the warm pick MISSES at the old position");
-  check(s2.drawItemId == diId && s2.instanceIndex == 1, "the unmoved row 1 still picks");
+  check(s2.drawItemId == pickId, "the unmoved row still picks");
 
   int rc = 0;
   auto cold = makeRenderer(rc);
@@ -265,6 +277,53 @@ void partB(dc::DawnSceneRenderer& warm) {
   check(o2.drawItemId == 0, "ACCEPTANCE: the warm flat pick MISSES at the old position");
 }
 
+// C. The instanced pick path's SECOND pass (per-instance index, ENC-628) on a
+// small-id instancedRect@1 whose records are rewritten in place: the index pass
+// reuses the id pass's buffers, so it must see the rewrite too.
+void partC(dc::DawnSceneRenderer& warm) {
+  std::printf("-- C: instancedRect@1 records rewritten in place (instance index) --\n");
+  dc::Scene scene;
+  dc::ResourceRegistry reg;
+  dc::CommandProcessor cp{scene, reg};
+  dc::CpuBufferStore store;
+  bool ok = cp.applyJsonText(R"({"cmd":"createPane","id":1,"name":"P"})").ok &&
+            cp.applyJsonText(R"({"cmd":"createLayer","id":2,"paneId":1})").ok &&
+            cp.applyJsonText(R"({"cmd":"createDrawItem","id":6,"layerId":2})").ok &&
+            cp.applyJsonText(R"({"cmd":"createBuffer","id":20,"byteLength":32})").ok;
+  // Instance 0 low-left, instance 1 high-right (rect4 = x0,y0,x1,y1).
+  const float before[] = {-0.8f, -0.8f, -0.4f, -0.4f, 0.4f, 0.4f, 0.8f, 0.8f};
+  store.setCpuData(20, before, sizeof(before));
+  ok = ok &&
+       cp.applyJsonText(
+             R"({"cmd":"createGeometry","id":200,"vertexBufferId":20,"vertexCount":2,"format":"rect4"})")
+           .ok &&
+       cp.applyJsonText(
+             R"({"cmd":"bindDrawItem","drawItemId":6,"pipeline":"instancedRect@1","geometryId":200})")
+           .ok;
+  check(ok, "instancedRect scene builds");
+
+  const int px = col(-0.6f), oldY = row(-0.6f), newY = row(0.6f);
+  const auto o1 = warm.renderPick(scene, store, W, H, px, oldY);
+  const auto n1 = warm.renderPick(scene, store, W, H, px, newY);
+  check(o1.drawItemId == 6 && o1.instanceIndex == 0 && n1.drawItemId == 0,
+        "CONTROL: frame 1 hits instance 0 at the old position, misses the new (" + pr(o1) +
+            " / " + pr(n1) + ")");
+
+  // Instance 0 moves straight up; instance 1 is unchanged. Same size.
+  const float after[] = {-0.8f, 0.4f, -0.4f, 0.8f, 0.4f, 0.4f, 0.8f, 0.8f};
+  store.setCpuData(20, after, sizeof(after));
+  const auto n2 = warm.renderPick(scene, store, W, H, px, newY);
+  const auto o2 = warm.renderPick(scene, store, W, H, px, oldY);
+  const auto s2 = warm.renderPick(scene, store, W, H, col(0.6f), row(0.6f));
+  std::printf("  rewrite: new pos %s, old pos %s, unmoved %s\n", pr(n2).c_str(),
+              pr(o2).c_str(), pr(s2).c_str());
+  check(n2.drawItemId == 6 && n2.instanceIndex == 0,
+        "ACCEPTANCE: the warm pick HITS instance 0 at its new position");
+  check(o2.drawItemId == 0 && o2.instanceIndex == -1,
+        "ACCEPTANCE: the warm pick MISSES at its old position");
+  check(s2.drawItemId == 6 && s2.instanceIndex == 1, "the unmoved instance 1 still picks as 1");
+}
+
 }  // namespace
 
 int main() {
@@ -277,6 +336,7 @@ int main() {
 
   partA(*warm);
   partB(*warm);
+  partC(*warm);
 
   std::printf("=== ENC-1846: %s ===\n", g_fail ? "FAILED" : "all passed");
   return g_fail ? 1 : 0;
