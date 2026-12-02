@@ -175,6 +175,51 @@ Footprint footprint(dc::DawnSceneRenderer& r, const dc::Scene& s, dc::CpuBufferS
   return fp;
 }
 
+// ENC-1859 cells: a pointer names a CSS pixel, a d x d block of canvas pixels at
+// device pixel ratio d. Tile the frame into aligned 2x2 cells (d = 2), pick each
+// with its cell and the exact pixel at one corner, and require: the mark is hit
+// iff the visible frame lights any pixel of that cell. So every drawn pixel is
+// reachable from its cell, and a cell next to the mark (one CSS pixel beside a
+// line, or between dots) misses.
+struct CellPrint {
+  int cells = 0, litCells = 0, hitLit = 0, hitUnlit = 0;
+  std::string firstBad;
+};
+CellPrint cellFootprint(dc::DawnSceneRenderer& r, const dc::Scene& s, dc::CpuBufferStore& st,
+                        const Frame& f, dc::Id mark) {
+  CellPrint cp;
+  for (int y = 0; y + 1 < H; y += 2)
+    for (int x = 0; x + 1 < W; x += 2) {
+      const bool lit = litAt(f, x, y) || litAt(f, x + 1, y) || litAt(f, x, y + 1) ||
+                       litAt(f, x + 1, y + 1);
+      // Exact pixel at the cell's top readback row (as EngineHost passes it).
+      const bool hit =
+          r.renderPick(s, st, W, H, x, y + 1, dc::DawnPickCell{x, y, x + 1, y + 1}).drawItemId ==
+          mark;
+      ++cp.cells;
+      if (lit) {
+        ++cp.litCells;
+        if (hit) ++cp.hitLit;
+      } else if (hit) {
+        ++cp.hitUnlit;
+      }
+      if (hit != lit && cp.firstBad.empty())
+        cp.firstBad = "(" + std::to_string(x) + "," + std::to_string(y) + ")";
+    }
+  return cp;
+}
+
+void reportCells(const char* what, const CellPrint& cp) {
+  std::printf("  %s cells (2x2): %d cells, %d hold a drawn pixel, %d of those hit, %d empty "
+              "cells hit%s%s\n",
+              what, cp.cells, cp.litCells, cp.hitLit, cp.hitUnlit,
+              cp.firstBad.empty() ? "" : " first-bad=", cp.firstBad.c_str());
+  check(cp.litCells > 0 && cp.hitLit == cp.litCells,
+        std::string("ACCEPTANCE: ") + what + ": every cell holding a drawn pixel picks the mark");
+  check(cp.hitUnlit == 0,
+        std::string("ACCEPTANCE: ") + what + ": no cell without a drawn pixel picks the mark");
+}
+
 void reportFootprint(const char* what, const Footprint& fp) {
   std::printf("  %s footprint: drawn=%d picked-on-drawn=%d picked-off-drawn=%d%s%s%s%s\n",
               what, fp.lit, fp.hitOnLit, fp.hitOffLit,
@@ -235,6 +280,7 @@ void manifestPart(dc::DawnSceneRenderer& r, const char* label, const std::string
         "ACCEPTANCE: a pick inside the triangle between the vertices MISSES");
 
   reportFootprint(pipeline, footprint(r, h.scene, h.store, f, id));
+  reportCells(pipeline, cellFootprint(r, h.scene, h.store, f, id));
 }
 
 // C: a raw line2d@1 whose vertices 0..2 span a real (non-degenerate) triangle.
@@ -283,6 +329,107 @@ void rawLine2d(dc::DawnSceneRenderer& r) {
     check(hit.drawItemId == 0,
           "ACCEPTANCE: a pick inside the triangle between line2d vertices MISSES");
     reportFootprint("raw line2d@1", footprint(r, scene, store, f, 5));
+    reportCells("raw line2d@1", cellFootprint(r, scene, store, f, 5));
+  }
+}
+
+// D: the cell widens ONLY hairlines, and the topmost candidate wins.
+//   D1. A triSolid@1 triangle: a cell whose exact pixel is off the triangle but
+//       holds a covered pixel MISSES (a fill's footprint is its drawn extent).
+//   D2. A dot drawn ABOVE a full-frame fill: a cell whose exact pixel is the
+//       fill and that holds the dot picks the DOT.
+//   D3. The same dot drawn BELOW the fill (hidden): that cell picks the FILL.
+std::unique_ptr<dc::DawnSceneRenderer> makeRenderer(int& rc);
+
+struct Raw {
+  dc::Scene scene;
+  dc::ResourceRegistry reg;
+  dc::CommandProcessor cp{scene, reg};
+  dc::CpuBufferStore store;
+  bool ok = true;
+  void cmd(const std::string& j) { ok = cp.applyJsonText(j).ok && ok; }
+  // One flat DrawItem `di` on layer 2 over pos2 floats.
+  void item(int di, int geo, int buf, const char* pipe, const std::vector<float>& v) {
+    cmd(R"({"cmd":"createDrawItem","id":)" + std::to_string(di) + R"(,"layerId":2})");
+    cmd(R"({"cmd":"createBuffer","id":)" + std::to_string(buf) + R"(,"byteLength":)" +
+        std::to_string(v.size() * 4) + "}");
+    store.setCpuData(buf, v.data(), static_cast<std::uint32_t>(v.size() * 4));
+    cmd(R"({"cmd":"createGeometry","id":)" + std::to_string(geo) + R"(,"vertexBufferId":)" +
+        std::to_string(buf) + R"(,"vertexCount":)" + std::to_string(v.size() / 2) +
+        R"(,"format":"pos2_clip"})");
+    cmd(R"({"cmd":"bindDrawItem","drawItemId":)" + std::to_string(di) + R"(,"pipeline":")" +
+        pipe + R"(","geometryId":)" + std::to_string(geo) + "}");
+  }
+  Raw() {
+    cmd(R"({"cmd":"createPane","id":1,"name":"P"})");
+    cmd(R"({"cmd":"createLayer","id":2,"paneId":1})");
+  }
+};
+
+void partD() {
+  std::printf("-- D: the cell widens only hairlines; the topmost candidate wins --\n");
+  int rc = 0;
+  {  // D1
+    auto r = makeRenderer(rc);
+    if (!r) { check(false, "renderer for D1"); return; }
+    Raw s;
+    s.item(5, 100, 10, "triSolid@1", {-0.8f, -0.7f, 0.6f, -0.7f, -0.3f, 0.75f});
+    check(s.ok, "D1 triSolid scene builds");
+    const Frame f = grab(*r, s.scene, s.store);
+    // A cell straddling the triangle's edge: exact pixel off, another pixel on.
+    int found = 0, wrongly = 0;
+    for (int y = 0; y + 1 < H; y += 2)
+      for (int x = 0; x + 1 < W; x += 2) {
+        const int ex = x, ey = y + 1;
+        const bool exactLit = litAt(f, ex, ey);
+        const bool anyLit = litAt(f, x, y) || litAt(f, x + 1, y) || litAt(f, x + 1, y + 1);
+        if (exactLit || !anyLit) continue;
+        ++found;
+        if (r->renderPick(s.scene, s.store, W, H, ex, ey, dc::DawnPickCell{x, y, x + 1, y + 1})
+                .drawItemId != 0)
+          ++wrongly;
+      }
+    std::printf("  D1: %d edge cells (exact pixel off, another pixel on); %d picked the fill\n",
+                found, wrongly);
+    check(found > 0, "D1: the triangle has edge cells to test");
+    check(wrongly == 0, "ACCEPTANCE: a fill is not widened to the cell (exact pixel only)");
+  }
+  const std::vector<float> fill = {-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1};
+  const std::vector<float> dot = {0.1f, 0.1f};
+  int dx = -1, dy = -1;
+  {  // where the dot lands, alone
+    auto r = makeRenderer(rc);
+    if (!r) { check(false, "renderer for D2"); return; }
+    Raw s;
+    s.item(6, 101, 11, "points@1", dot);
+    const Frame f = grab(*r, s.scene, s.store);
+    for (int y = 0; y < H && dx < 0; ++y)
+      for (int x = 0; x < W; ++x)
+        if (litAt(f, x, y)) { dx = x; dy = y; break; }
+    check(dx >= 0, "the dot is drawn at (" + std::to_string(dx) + "," + std::to_string(dy) + ")");
+  }
+  if (dx < 0) return;
+  const int x0 = dx & ~1, y0 = dy & ~1;
+  const dc::DawnPickCell cell{x0, y0, x0 + 1, y0 + 1};
+  const int ex = dx ^ 1, ey = dy;  // the exact pixel: in the cell, not the dot
+  for (int order = 0; order < 2; ++order) {
+    auto r = makeRenderer(rc);
+    if (!r) { check(false, "renderer for D2/D3"); return; }
+    Raw s;
+    if (order == 0) { s.item(5, 100, 10, "triSolid@1", fill); s.item(6, 101, 11, "points@1", dot); }
+    else            { s.item(6, 101, 11, "points@1", dot); s.item(5, 100, 10, "triSolid@1", fill); }
+    check(s.ok, "D2/D3 scene builds");
+    const auto exact = r->renderPick(s.scene, s.store, W, H, ex, ey);
+    const auto inCell = r->renderPick(s.scene, s.store, W, H, ex, ey, cell);
+    std::printf("  %s: exact pixel (%d,%d) -> %llu, with the cell -> %llu\n",
+                order == 0 ? "D2 dot above fill" : "D3 dot below fill", ex, ey,
+                static_cast<unsigned long long>(exact.drawItemId),
+                static_cast<unsigned long long>(inCell.drawItemId));
+    check(exact.drawItemId == 5, "CONTROL: the exact pixel alone is the fill");
+    if (order == 0)
+      check(inCell.drawItemId == 6, "ACCEPTANCE: D2: the dot above the fill wins its cell");
+    else
+      check(inCell.drawItemId == 5, "ACCEPTANCE: D3: a hidden dot does not steal its cell");
   }
 }
 
@@ -306,6 +453,7 @@ int main() {
   auto rcR = makeRenderer(rc);
   if (!rcR) return rc;
   rawLine2d(*rcR);
+  partD();
 
   std::printf("=== ENC-1859: %s ===\n", g_fail ? "FAILED" : "all passed");
   return g_fail ? 1 : 0;
