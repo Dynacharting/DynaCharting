@@ -2717,7 +2717,10 @@ not do:
 2. **The base must sit on the records' lattice.** A record whose value is not `base + n * grid`
    is refused (the whole call, nothing taken), as for any compact form: the grid is a bucket width
    with no declared origin (DC-L-1838 (2)), so nothing checks the base's phase at load. A base on a
-   whole minute matches krn's minute buckets.
+   whole minute matches krn's minute buckets. The FULL→step conversion is exact in 128 bits, so
+   a value that only *wraps* onto the lattice from a base near the int64 edge is refused too
+   (independent review of ENC-1895: it was accepted at step 16 beside step 2, out of order; the
+   COMPACT-on-wire decode still wraps, DC-L-1783).
 3. **The step is the grid, always.** There is no coarser declared step, and a key with no grid
    cannot be declared (refused by name: "declares no grid for it, so it has no step").
 4. **A schema's own compact form is never overridden.** If the schema offers one, a declared base
@@ -2732,7 +2735,7 @@ not do:
 7. **The SPEC text is not amended here.** D-m in the workspace's
    `specs/2026-12-01-chart-fill/SPEC.md` still says the manifest only prefers what the schema
    declares; Nick's ruling amending it is recorded on ENC-1895 and ENC-1792.
-8. **Size: +21,293 B of `.wasm`** (2,036,430 → 2,057,723). No new Embind method (47), no new
+8. **Size: +21,462 B of `.wasm`** (2,036,430 → 2,057,892). No new Embind method (47), no new
    translation unit; the `.js` glue byte-identical. The catalogue's `keyForm` param changed, so its
    fingerprint moved (`fnv1a64:1b63ed0b93413650`).
 
@@ -2740,7 +2743,7 @@ not do:
 ```bash
 ctest --test-dir build -R dc_enc1895_declared_base --output-on-failure   # A–H pass, "PASS (0 failed)"
 node packages/dc-wasm/scripts/validate-node.mjs | grep -c 'PASS: ENC-1895'   # -> 6
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                       # 2057723 at ENC-1895
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                       # 2057892 at ENC-1895
 ```
 Falsification, run once by hand: `dc_enc1895_declared_base` against the `61f46da` sources fails 39
 checks, the first "param 'keyForm.time' must be string"; `validate-node.mjs` against the module
