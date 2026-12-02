@@ -242,12 +242,12 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 1995276 B (2.00 MB) of budget 70000000 B … headroom …  (ENC-1858; 1994650 B at ENC-1846, 1993309 B at ENC-1838, 1987590 B at ENC-1830, 1986391 B at ENC-1795, 1947717 B at ENC-1786, 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
+bash scripts/check-wasm-size.sh   # ok   wasm size 1995631 B (2.00 MB) of budget 70000000 B … headroom …  (ENC-1881; 1995276 B at ENC-1858, 1994650 B at ENC-1846, 1993309 B at ENC-1838, 1987590 B at ENC-1830, 1986391 B at ENC-1795, 1947717 B at ENC-1786, 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
-LIMITATIONS.md DC-L-1112).** The browser surface is **44 methods** on the single
-Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (ENC-1795 added `setPlayInput`, `playState`; ENC-1785 added `ingestRegionRanges`; it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
+LIMITATIONS.md DC-L-1112).** The browser surface is **46 methods** on the single
+Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (ENC-1881 added `pickInstanceIndex`, `pickRowId`; ENC-1795 added `setPlayInput`, `playState`; ENC-1785 added `ingestRegionRanges`; it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
 `setViewportInput`, `viewportState`, `getRenderBufferBytes`, `renderBufferVersion`, and ENC-1696
 `setPixelRatio`, `guideWarnings`), and the module holds **87 of `libdc.a`'s 199 translation units** (ENC-1795, whose `play.frames@1` is `PlayFrames.cpp`; 86 of 198 at ENC-1786, whose `discover.start@1` is `DiscoverStart.cpp`; 85 of 197 at ENC-1784, whose per-key merge brings in `KeyedRecords.cpp`; 84 of 197 at ENC-1783, which did not extract it; 84 of 196 at ENC-1796, which added `manifestFont` and `FontResource.cpp`; 83 of 195 at ENC-1718; 80 of 192 at ENC-1696, 76 of 188 at
 ENC-1698, 73 of 185 at ENC-1695, 71 of 183 at ENC-1697, 66 of 178 at

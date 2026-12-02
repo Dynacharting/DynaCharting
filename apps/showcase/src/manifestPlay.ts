@@ -29,11 +29,15 @@ const levelOf = (p: number) => (p < 10 ? 9 - p : p - 10);
 const LIVE_FROM = 100;
 const LIVE_TO = 300; // exclusive
 const REGION_TO = 100; // the region reply fills frames [0, 100)
+const bars = params.get('mark') === 'rect'; // ENC-1881, see the manifest below
+const BAR_HALF = 0.02;
+const FIELDS = bars ? ['size', 'x0', 'x1', 'base'] : ['size'];
+const RECORD_BYTES = 20 + 4 * FIELDS.length + 8; // keys, f32 fields, watermark
 
 const schema = {
   name: 'depth',
   kind: 'depth-frames',
-  fields: [{ name: 'size', dtype: 'STREAM_FIELD_DTYPE_FLOAT32' }],
+  fields: FIELDS.map((name) => ({ name, dtype: 'STREAM_FIELD_DTYPE_FLOAT32' })),
   live: true,
   bufferId: BUFFER_ID,
   recordLayout: 'STREAM_RECORD_LAYOUT_KEYED',
@@ -59,18 +63,18 @@ const control = params.get('play') === '0';
 // `?mark=point` (ENC-1830): a dot chart instead of a line.
 const dots = params.get('mark') === 'point';
 // `?mark=rect` (ENC-1881): one bar per row, price +/- 0.02 wide, from the
-// bottom of the plot up to its size. The bar edges and base are formula columns over
-// the source, so the stream is unchanged. A frame's rows are sorted by
+// bottom of the plot up to its size. The bar's edges and base ride the stream
+// as three more fields (Manifest::build executes no transforms, so a formula
+// column cannot supply them; every y of a fitted mark must bind the fitted
+// scale, DC-L-1697, so the base is a field too). A frame's rows are sorted by
 // (time, price, level), so within the one frame shown row p is price p:
 // a click on bar p picks instanceIndex p.
-const bars = params.get('mark') === 'rect';
-const BAR_HALF = 0.02;
 const manifest: Record<string, unknown> = {
   version: 'dc-manifest/1',
   id: 'enc1795-manifest-play',
   data: {
     sources: [{ id: 'book', type: 'stream', stream: 'depth', keys: ['time', 'price', 'level'],
-      fields: ['size'], consume: 'latestPerBucket' }],
+      fields: FIELDS, consume: 'latestPerBucket' }],
   },
   layout: { type: 'pane' },
   font: { type: 'resource', src: FONT_URL },
@@ -78,20 +82,9 @@ const manifest: Record<string, unknown> = {
     { id: 'sx', type: 'linear', domain: [99.5, 100.55], range: [-1, 1] },
     { id: 'sy', type: 'linear', range: [-1, 1] },
   ],
-  ...(bars
-    ? {
-        transforms: [
-          { id: 'lo', in: 'book', op: 'formula', formula: { expr: `price-${BAR_HALF}`, as: 'x0' } },
-          { id: 'hi', in: 'lo', op: 'formula', formula: { expr: `price+${BAR_HALF}`, as: 'x1' } },
-          // Every y of a fitted mark binds the fitted scale (DC-L-1697), so the
-          // bar's base is a column too: size*0, the bottom of the fixed 0..18.
-          { id: 'edges', in: 'hi', op: 'formula', formula: { expr: 'size*0', as: 'base' } },
-        ],
-      }
-    : {}),
   marks: bars
     ? [
-        { id: 'depth', type: 'rect', from: 'edges',
+        { id: 'depth', type: 'rect', from: 'book',
           encoding: { x: { scale: 'sx', field: 'x0' }, x2: { scale: 'sx', field: 'x1' },
             y: { scale: 'sy', field: 'base' }, y2: { scale: 'sy', field: 'size' }, color: { value: '#4fc3f7' } } },
       ]
@@ -116,10 +109,11 @@ const manifest: Record<string, unknown> = {
 // levels hold more, and a wave runs through the book.
 const sizeAt = (n: number, p: number, l: number) =>
   2 + 0.9 * l + 2.5 * (1 + Math.sin(0.12 * n + 0.7 * p)) * (0.6 + 0.4 * Math.cos(0.05 * n + l));
-// KEYED records: [time n int32][price f64][level i64][size f32][watermark i64] = 32 B.
+// KEYED records: [time n int32][price f64][level i64][size f32][watermark i64] = 32 B
+// (with ?mark=rect, [x0 f32][x1 f32][base f32] follow size: 44 B).
 // `phase` shifts the wave, so a rewrite of the same keys carries new sizes.
 function records(from: number, to: number, wm: number, phase = 0): Uint8Array {
-  const out = new Uint8Array((to - from) * PRICES * 32);
+  const out = new Uint8Array((to - from) * PRICES * RECORD_BYTES);
   const dv = new DataView(out.buffer);
   let o = 0;
   for (let n = from; n < to; n++)
@@ -129,8 +123,13 @@ function records(from: number, to: number, wm: number, phase = 0): Uint8Array {
       dv.setFloat64(o + 4, priceOf(p), true);
       dv.setBigInt64(o + 12, BigInt(l), true);
       dv.setFloat32(o + 20, sizeAt(n + phase, p, l), true);
-      dv.setBigInt64(o + 24, BigInt(wm), true);
-      o += 32;
+      if (bars) {
+        dv.setFloat32(o + 24, priceOf(p) - BAR_HALF, true);
+        dv.setFloat32(o + 28, priceOf(p) + BAR_HALF, true);
+        dv.setFloat32(o + 32, 0, true);
+      }
+      dv.setBigInt64(o + RECORD_BYTES - 8, BigInt(wm), true);
+      o += RECORD_BYTES;
     }
   return out;
 }
