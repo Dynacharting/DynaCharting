@@ -266,14 +266,16 @@ ManifestResult keyColumnValue(const StreamKey& key, const KeyedColumns::Key& k,
     return bad("key '" + key.name + "' declares no compact form");
   } else if (!f64) {
     // The step count of a FULL value: (v - base) / step, exact or refused.
+    // ENC-1895 (review finding): taken in 128 bits, never wrapping. A wrapping
+    // difference was checked by a decode that wraps the same way, so a value
+    // past the int64 edge from a base near it was accepted at a step whose
+    // value base + n * step is not on the key's line (non-monotone in n).
     const std::int64_t v = k.i64[row];
-    const std::int64_t d =
-        asI64(static_cast<std::uint64_t>(v) - static_cast<std::uint64_t>(key.compactBase.i));
-    const std::int64_t q = d / key.compactStep.i;
+    const __int128 d = static_cast<__int128>(v) - static_cast<__int128>(key.compactBase.i);
+    const __int128 q = d / key.compactStep.i;
     if (q < std::numeric_limits<std::int32_t>::min() ||
         q > std::numeric_limits<std::int32_t>::max() ||
-        decodeCompactInt64(static_cast<std::int32_t>(q), key.compactBase.i,
-                           key.compactStep.i) != v) {
+        static_cast<__int128>(key.compactBase.i) + q * key.compactStep.i != v) {
       return bad("key '" + key.name + "' value " + std::to_string(v) +
                  " is not base + n * step for an int32 n (the declared compact form)");
     }

@@ -41,6 +41,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -413,6 +414,24 @@ void testRefusals() {
     check(!r.ok() && has(r.message, "expected one of: compact"), "refused [" + r.message + "]");
     const auto r2 = h.mb.load(manifest(R"({"time":{"form":"compact"}})"));
     check(!r2.ok() && has(r2.message, "base"), "a declaration without base [" + r2.message + "]");
+  }
+  {
+    // Review finding: a base 10 steps below INT64_MAX; step 16 wraps to a value
+    // near INT64_MIN. That value is not base + 16 * grid on the key's line, so it
+    // is refused — it was accepted at step 16 (a wrapping difference checked by a
+    // wrapping decode), held beside step 2 in non-monotone order.
+    const std::int64_t edge = std::numeric_limits<std::int64_t>::max() - 10 * kMin;
+    const auto wrapped = static_cast<std::int64_t>(static_cast<std::uint64_t>(edge) +
+                                                   16 * static_cast<std::uint64_t>(kMin));
+    Host w;
+    w.mb.registerStreamSchema(schema());
+    check(w.mb.load(manifest(decl(q(edge)))).ok(), "a base near INT64_MAX loads");
+    check(live(w, {{edge + 2 * kMin, 100.0, 1.0f, 1}}).result.ok() && w.mb.rowCount("d") == 1,
+          "step 2 from it ingests");
+    const auto wr = live(w, {{wrapped, 100.0, 1.0f, 1}});
+    check(!wr.result.ok() && has(wr.result.message, "not base + n * step") &&
+              w.mb.rowCount("d") == 1,
+          "a value that only wraps to base + 16 * grid is refused [" + wr.result.message + "]");
   }
   // A record off the declared lattice (30 s past a grid line) is refused.
   Host h;
