@@ -183,11 +183,11 @@ function tick() {
   if (ks && v) {
     const rows = ks.sources[0]?.rows ?? [];
     state.rows = rows.length;
-    state.firstBarNs = rows.length ? String(rows[0].keys[0]) : null;
+    state.firstBarNs = rows.length ? String(rows[0].key[0]) : null;
     state.view = JSON.parse(v);
     state.ready = true;
     $('readout').textContent = `${state.rows} bars held` +
-      (rows.length ? ` from ${hhmm(BigInt(rows[0].keys[0] as bigint))}` : '') +
+      (rows.length ? ` from ${hhmm(BigInt(rows[0].key[0] as bigint))}` : '') +
       `  ·  ${state.requests.length} region requests, ${state.answered.length} answered` +
       (answer ? '' : ' (control: answer=0)');
   }
