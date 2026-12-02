@@ -424,6 +424,11 @@ wrong** — corrected under ENC-717, and the correction is the point of the re-c
   `examples/engine_host_demo.html` and the authoring corpus's `runner/gallery.html`. There are
   **four independent copies** of the same direction constant, not one shared one — which is the
   real hazard when the deep fix lands, because they have to come out in lockstep.
+- **The pick is a consumer too, of coordinates rather than bytes (ENC-1873).** `pickAsync` takes a
+  pixel of the presented (flipped) canvas and picks readback row `h-1-y`; before ENC-1873 it
+  picked row `y`, so a click hit the vertical mirror of what was under it. No `framebuffer()` grep
+  finds it — search `h - 1 - Math.round(y)` in `EngineHost.ts`. It must come out with the deep fix
+  along with the byte flips.
 - **The corpus is one of them, and it is outside this repo.** `specs/2026-06-21-dynacharting-authoring-corpus/runner/gallery.html`
   constructs `Module.DcEngineHost` by embind, never `@repo/dc-wasm` (zero imports, zero
   `blitFramebuffer` references), reads the framebuffer raw and flips it itself. **It therefore
@@ -2892,7 +2897,34 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ---
 
-## DC-L-1846 — Dawn picking: points/lines are picked as triangles, and every browser pick traps *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858)* 🟠
+## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858; item 5 — every browser pick trapped — RETIRED by ENC-1873)* 🟠
+
+> **ENC-1873 (2026-12-02):** item (5) is **RETIRED**, and it was three bugs on one path, all in
+> TypeScript — the wasm is unchanged. (a) **The trap.** `core.pick()` suspends under ASYNCIFY exactly
+> as `core.render()` does, but only `renderOnce` took `EngineHost`'s single-flight gate
+> (`rendering`). Mid-pick, the page's tick called `core.playState()`: Embind answers every call made
+> while an operation is suspended with `Asyncify.whenDone()`, so `playState()` returned a Promise
+> (`manifestPlay.ts` threw *"[object Promise]" is not valid JSON*) and stole the pick's promise
+> handlers, and the pick's rewind (`Asyncify.doRewind` → `dynCall`) trapped with `memory access out
+> of bounds`. Found with a `-O1 -g -sASSERTIONS=2` build, which aborts at the first re-entry with
+> *cannot have multiple async operations in flight at once* naming `playState`; ENC-1858's
+> experiment held off renders but not the sync calls, which is why it still trapped. `pickAsync`
+> now waits for the gate, holds it while the pick is suspended and releases it the way a render
+> does (`releaseAsync`); `pick()` goes through `pickAsync`. (b) **The row.** The pick read raw
+> readback row `y`, but every presented frame is that readback row-flipped (DC-L05), so a pick hit
+> the vertical mirror of the pixel clicked; `pickAsync` takes a presented pixel and picks row
+> `h-1-y`. (c) **Density.** `EventSurface` passed element-local CSS px, while the pick is in canvas
+> backing px, so at devicePixelRatio 2 a click picked the point at half its coordinates; it now
+> scales by backing size over layout size, for picks only (the brush keeps CSS px). Proved in
+> Chrome 158 on nvidia / ampere (`adapter.info.isFallbackAdapter` false, the harness's three
+> flags) on `manifest-play.html?play=0&region=0` with the committed `-O3` wasm: a real CDP mouse
+> click on the line through `attachInteraction()` puts `1879048209` (`0x70000011`) in the
+> `selection` signal, a click on an empty pixel clears it, `pickAsync` at the empty pixel and at
+> the line's mirror resolves `null`, 20 concurrent `pickAsync` calls all resolve to the line — at
+> DPR 1 (900×565) and DPR 2 (1800×1304). The same run with `origin/main`'s `EngineHost.ts` traps as
+> the ticket describes. `EngineHost.pick.test.ts` (5 of 6 red on `origin/main`) and the DPR case in
+> `EventSurface.test.ts` (red on `origin/main`) hold it. What a click still does **not** carry is
+> the row: the browser `pick` returns the DrawItem id only, so `instanceIndex` (item 2) is native-only.
 
 > **ENC-1858 (2026-12-01):** item (2) is **RETIRED**. The id pass no longer writes a DrawItem's
 > id into the pixel; it writes the item's **1-based ordinal in that pass's walk** and maps the
@@ -2939,7 +2971,7 @@ frames; (6) literal domains or `fit.fixed@1`.
    have no version check, so a rewritten `triAA@1` / `texturedQuad@1` draws its first bytes —
    and since ENC-1846 the pick pass hit-tests the NEW bytes, so for these two the mismatch now
    runs the other way (picked where it is not yet drawn). No manifest mark reaches either pipeline.
-5. **Every browser pick traps.** Found by ENC-1858 trying to click a manifest mark in Chrome.
+5. ~~**Every browser pick traps.**~~ RETIRED by ENC-1873 (above). Found by ENC-1858 trying to click a manifest mark in Chrome.
    In Chrome 149 on a hardware adapter (nvidia / ampere), on the showcase's
    `manifest-play.html?play=0&region=0`, `await __engine.pickAsync(213, 276)` (a pixel on the
    line) rejects with `RuntimeError: memory access out of bounds` — at every pixel tried, through
@@ -2961,24 +2993,26 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
 grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 7 (0 before ENC-1858; item 2)
 grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
 grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
-# item 5: showcase dev server + Chrome with the harness's three hardware flags, then in the
-# page's console on /manifest-play.html?play=0&region=0:
-#   await __engine.pickAsync(213, 276)      // RuntimeError: memory access out of bounds
+npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 6 passed (5 red before ENC-1873; item 5)
+# item 5, live: showcase dev server + Chrome with the harness's three hardware flags, then in the
+# page's console on /manifest-play.html?play=0&region=0, with (x, y) a pixel on the drawn line:
+#   const s = __engine.attachInteraction()  // click the line, then: s.store.get('selection').rows
+#   await __engine.pickAsync(x, y)          // { drawItemId: 1879048209 } (trapped before ENC-1873)
 ```
 Falsification, run once by hand: restoring `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at
 `49d189d`) turns `dc_enc1846_pick_redraw` red — 7 failures. Building ENC-1858's extended test
 against `22ce120`'s `DawnPickBackend.{hpp,cpp}` (the raw-id encoding) turns it red — 5 failures,
 all in part A.
 
-**Working around it.** (3) None. (4) Re-create the renderer after a rewrite. (5) None in a
-browser; the native renderer (`DawnSceneRenderer::renderPick`) is unaffected.
+**Working around it.** (3) None. (4) Re-create the renderer after a rewrite. (5) Retired.
 
-**Ticket.** ENC-1858 for (2) (done); ENC-1859 for (3); ENC-1860 for (4); ENC-1873 for (5).
+**Ticket.** ENC-1858 for (2) (done); ENC-1859 for (3); ENC-1860 for (4); ENC-1873 for (5) (done).
 
 **Verified at** `22ce120` + the ENC-1858 branch, 2026-12-01 — the re-checks above as shown; the
 render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
 (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`); item 5 in Chrome 149 on
-nvidia / ampere. (First verified at `49d189d` + the ENC-1846 branch.)
+nvidia / ampere. Item 5's retirement verified at `f4f1a6e` + the ENC-1873 branch, 2026-12-02,
+in Chrome 158 on nvidia / ampere. (First verified at `49d189d` + the ENC-1846 branch.)
 
 ---
 
