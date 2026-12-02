@@ -57,7 +57,7 @@ const ScaleRow kScales[] = {
      "epoch-ms domain; f64 on CPU, relative f32 offset to GPU. On a source.stream@1 "
      "x lane: bars, labelled in clock time via the schema's timeBasis (required). On "
      "a keyed source's event-time key: labelled via the key's declared encoding "
-     "(prefer keyForm compact: a full ns value is f32-narrowed)"},
+     "(either form is exact: full is held as grid steps from the first value seen)"},
     {"band", "cat", "category -> band [start,start+bandwidth] with inner/outer pad"},
     {"point", "cat", "category -> a single position (bandwidth 0)"},
     {"ordinal", "cat", "category -> discrete position"},

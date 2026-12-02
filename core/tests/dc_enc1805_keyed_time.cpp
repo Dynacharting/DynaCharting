@@ -5,8 +5,9 @@
 // A keyed schema has no timeBasis (treaty forbids one). The clock of a key
 // column is what the schema declares for the key: the event-time key is int64
 // nanoseconds of event time, and the column holds either the exact compact
-// step count n (t = base + n * step) or the full value (f32-narrowed, DC-L-1784
-// (1)). streamColumnClock derives both from the declaration; nothing here is
+// step count n (t = base + n * step) or the full value — held, since ENC-1838,
+// as whole grid steps from the first value seen (t = base + v * grid).
+// streamColumnClock derives both from the declaration; nothing here is
 // shape-specific.
 //
 // What it proves (validate-node.mjs repeats A and B against the shipped wasm):
@@ -16,10 +17,12 @@
 //      tick segment at n = (T - base) / step, the 01:15 tick pinned at n = 72,
 //      and viewportJson's time window is base + n * step.
 //   B. FULL: the same bars as int64 nanoseconds on the wire (10-minute bars):
-//      ticks on the clock grid, each segment at v = T in nanoseconds.
+//      ticks on the clock grid, each segment at v = (T - first) / grid
+//      (ENC-1838: grid steps from the first value seen).
 //   C. The keyForm preference picks the clock: a FULL-on-wire schema offering
 //      a compact form, preferred `compact`, gets the step-count clock (A's
-//      ticks); a COMPACT-on-wire schema preferred `full` gets the ns clock.
+//      ticks); a COMPACT-on-wire schema preferred `full` gets the full-form
+//      clock (ENC-1838: grid steps from the first value seen).
 //   D. No clock is refused by name, in either order: a key that is not the
 //      event-time key (no declared unit); a manifest loaded first makes that
 //      schema's registration fail.
@@ -295,9 +298,14 @@ void checkFullTicks(Host& h, const std::string& tag) {
     if (std::fmod(t, step) != 0.0) onClock = false;
   check(onClock, tag + ": every tick is a whole multiple of the " + str(step / 60000.0) +
                      "-minute step in CLOCK time");
-  // In the column's units (ns): the tick for T sits at v = T * 1e6.
-  check(placedAt(h, ts, 0.0, 1e-6) == static_cast<int>(ts.size()),
-        tag + ": every tick segment sits at v = T in nanoseconds");
+  // In the column's units (ENC-1838: 10-minute grid steps from the first bar,
+  // 00:03): the tick for T sits at v = (T - 00:03) / 10 min.
+  double b = 0, p = 0;
+  check(h.mb.scaleClock("xt", b, p) && b == kBaseMs && p == 600000.0,
+        tag + ": the clock is the first bar's ms plus grid steps [" + str(b) + ", " + str(p) +
+            "]");
+  check(placedAt(h, ts, kBaseMs, 600000.0) == static_cast<int>(ts.size()),
+        tag + ": every tick segment sits at v = (T - first) / grid");
 }
 
 std::string loadMsg(Host& h, const std::string& m) { return h.mb.load(m).message; }
@@ -349,15 +357,14 @@ int main() {
     check(!h.mb.drawItemIds().empty() && h.mb.guideWarnings().empty(),
           "B: draw items, no guide warning");
     checkFullTicks(h, "B");
-    // viewportJson's window is the ns column / 1e6. The column is f32 (DC-L-1784
-    // (1)), so t0 is the first bar's time to within half an f32 ulp at this
-    // epoch (2^37 ns / 2 = 68.72 s) — the full form's drawing precision.
+    // viewportJson's window: since ENC-1838 the column holds exact grid steps
+    // from the first bar, so t0 IS the first bar's time (it was up to 68.72 s
+    // off when the column held the ns narrowed to f32).
     const std::string vj = h.mb.viewportJson();
     std::smatch mt0;
     const bool got = std::regex_search(vj, mt0, std::regex(R"("t0":([-0-9.e+]+))"));
-    check(got && std::fabs(std::stod(mt0[1]) - kBaseMs) <= 68720.0,
-          "B: viewportJson time.t0 is the first bar's clock time, to f32 precision [" + vj +
-              "]");
+    check(got && std::stod(mt0[1]) == kBaseMs,
+          "B: viewportJson time.t0 is the first bar's exact clock time [" + vj + "]");
   }
 
   // ===== C. the keyForm preference picks the clock ==========================
@@ -478,8 +485,10 @@ int main() {
     bool ok = dc::streamColumnClock(s, "time", true, b, p);
     check(ok && b == kBaseMs && p == 60000.0,
           "G: compact: baseMs " + str(b) + ", periodMs " + str(p));
+    // ENC-1838: full form is held from a base (none given: 0) in grid units.
     ok = dc::streamColumnClock(s, "time", false, b, p);
-    check(ok && b == 0.0 && p == 1e-6, "G: full: baseMs " + str(b) + ", periodMs " + str(p));
+    check(ok && b == 0.0 && p == 60000.0,
+          "G: full: baseMs " + str(b) + ", periodMs " + str(p) + " (the grid)");
     std::string why;
     ok = dc::streamColumnClock(s, "", false, b, p, &why);
     check(!ok && has(why, "no x lane"), "G: a keyed stream's x lane has no clock [" + why + "]");

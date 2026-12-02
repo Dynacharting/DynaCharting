@@ -98,12 +98,15 @@ KeyedMergePlan planKeyedMerge(const std::vector<KeyTuple>& held,
 // are f32). `compact` is the form in effect for the source (the manifest's
 // keyForm preference, else the form the records carry): the EXACT step count n
 // (value = base + n * step), like the [x][fields] layout's bar ordinal; else the
-// full value, narrowed to f32 (LIMITATIONS.md DC-L-1784: an int64 nanosecond key
-// is not exact in f32). A step count is computed from a FULL value when the
-// manifest prefers compact. Fails, naming the reason, when the value is not on
-// the declared compact grid, n is outside int32, n is not exact in f32
-// (|n| > 2^24), or a full float64 value is outside f32 range.
+// full value. A full value of a key with a clock (keyHeldFromBase: the
+// event-time key) is held as (value - fullBase) / keyColumnUnit(key) — exact
+// whole grid steps from the base (ENC-1838, LIMITATIONS.md DC-L-1838); any other
+// key's full value is narrowed to f32 (DC-L-1784 (1)). A step count is computed
+// from a FULL value when the manifest prefers compact. Fails, naming the reason,
+// when the value is not on the declared compact grid, n is outside int32, n is
+// not exact in f32 (|n| > 2^24), or a full float64 value is outside f32 range.
 ManifestResult keyColumnValue(const StreamKey& key, const KeyedColumns::Key& k,
-                              std::size_t row, bool compact, float& out);
+                              std::size_t row, bool compact, float& out,
+                              std::int64_t fullBase = 0);
 
 }  // namespace dc

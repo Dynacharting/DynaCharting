@@ -235,9 +235,20 @@ KeyedMergePlan planKeyedMerge(const std::vector<KeyTuple>& held,
 }
 
 ManifestResult keyColumnValue(const StreamKey& key, const KeyedColumns::Key& k,
-                              std::size_t row, bool compact, float& out) {
+                              std::size_t row, bool compact, float& out,
+                              std::int64_t fullBase) {
   const bool f64 = key.dtype == StreamKey::Dtype::Float64;
   if (!compact) {
+    if (!f64 && keyHeldFromBase(key)) {
+      // ENC-1838: (v - base) / unit, the difference taken exactly (it can span
+      // the whole int64 line), whole units exact in the f32 up to 2^24.
+      const __int128 d = static_cast<__int128>(k.i64[row]) - fullBase;
+      const __int128 unit = keyColumnUnit(key);
+      const __int128 q = d / unit, r = d % unit;
+      out = static_cast<float>(static_cast<double>(q) +
+                               static_cast<double>(r) / static_cast<double>(unit));
+      return {};
+    }
     if (!f64) {
       out = static_cast<float>(k.i64[row]);
       return {};

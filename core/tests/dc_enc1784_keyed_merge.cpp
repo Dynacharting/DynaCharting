@@ -500,7 +500,6 @@ void testColumns() {
     Host h;
     check(h.mb.registerStreamSchema(kKeyedDepth).ok() && h.mb.load(mDepth("")).ok(),
           "golden: time COMPACT on the wire");
-    const std::int64_t base = 1764460800000000000LL, step = 60000000000LL;
     const auto p = recsD({{5, 100.25, 1, 3.f, 1}});
     h.mb.ingestRegion("depth", {}, p.data(), p.size());
     check(column(h, "d", "time") == std::vector<float>{5.f} &&
@@ -512,8 +511,12 @@ void testColumns() {
               g.mb.load(mDepth(R"(,"keyForm":{"time":"full"})")).ok(),
           "keyForm full over a COMPACT wire");
     g.mb.ingestRegion("depth", {}, p.data(), p.size());
-    check(column(g, "d", "time") == std::vector<float>{static_cast<float>(base + 5 * step)},
-          "keyForm full: the value narrowed to f32 (DC-L-1784: not exact for ns)");
+    // ENC-1838: the event-time key's full value is held from the first value
+    // seen (base + 5 * step), in grid steps — no longer narrowed to f32.
+    const auto p2 = recsD({{7, 100.25, 1, 3.f, 1}});
+    g.mb.ingestRegion("depth", {}, p2.data(), p2.size());
+    check(column(g, "d", "time") == std::vector<float>{0.f, 2.f},
+          "keyForm full: grid steps from the first value seen (ENC-1838, DC-L-1838)");
   }
 }
 

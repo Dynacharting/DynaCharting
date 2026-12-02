@@ -819,6 +819,14 @@ if (DC_BUILD_TESTS)
     FONT_PATH="${THIRD_PARTY_ROOT}/test_font.ttf"
   )
   add_test(NAME dc_enc1805_keyed_time COMMAND dc_enc1805_keyed_time)
+  # ENC-1838 — a FULL-form int64 event-time key column stays exact: held as
+  # whole grid steps from a base taken from the data, the clock carrying it.
+  # 120 one-minute bars at 2026 epoch ns on 120 positions (53 before).
+  add_executable(dc_enc1838_keyed_exact
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1838_keyed_exact.cpp"
+  )
+  target_link_libraries(dc_enc1838_keyed_exact PRIVATE dc)
+  add_test(NAME dc_enc1838_keyed_exact COMMAND dc_enc1838_keyed_exact)
   # ENC-1721 — source.stream@1's `consume` rule (manifest-view-plan SPEC D13):
   # latestPerBucket rewrites a repeated bucket's row in place (no stale mixed
   # bar, through the ENC-1710 incremental path), append keeps every record, and

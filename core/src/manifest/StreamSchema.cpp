@@ -331,8 +331,17 @@ double nsToMs(std::int64_t ns) {
 }
 }  // namespace
 
+bool keyHeldFromBase(const StreamKey& k) {
+  return k.eventTime && k.dtype == StreamKey::Dtype::Int64;
+}
+
+std::int64_t keyColumnUnit(const StreamKey& k) {
+  return k.dtype == StreamKey::Dtype::Int64 && k.hasGrid && k.grid.i > 0 ? k.grid.i : 1;
+}
+
 bool streamColumnClock(const StreamSchema& s, const std::string& key, bool compact,
-                       double& baseMs, double& periodMs, std::string* why) {
+                       double& baseMs, double& periodMs, std::string* why,
+                       std::int64_t fullBaseNs) {
   auto no = [why](std::string m) {
     if (why) *why = std::move(m);
     return false;
@@ -359,8 +368,9 @@ bool streamColumnClock(const StreamSchema& s, const std::string& key, bool compa
     baseMs = nsToMs(k.compactBase.i);
     periodMs = nsToMs(k.compactStep.i);
   } else {
-    baseMs = 0.0;
-    periodMs = 1e-6;
+    // ENC-1838: the column holds (v - fullBaseNs) / unit (keyHeldFromBase).
+    baseMs = nsToMs(fullBaseNs);
+    periodMs = nsToMs(keyColumnUnit(k));
   }
   return true;
 }
