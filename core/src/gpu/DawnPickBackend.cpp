@@ -73,6 +73,14 @@ PrimitiveTopology flatTopologyOf(const std::string& p) {
   return PrimitiveTopology::Triangles;
 }
 
+std::uint32_t readOrdinal(GpuDevice& device, int x, int y) {
+  std::uint8_t px[4] = {0, 0, 0, 0};
+  device.readPixel(x, y, px);
+  return static_cast<std::uint32_t>(px[0]) |
+         (static_cast<std::uint32_t>(px[1]) << 8) |
+         (static_cast<std::uint32_t>(px[2]) << 16);
+}
+
 // ---- Pick WGSL shaders (flat id color; mirror the GL kPick* shaders) --------
 //
 // All return u.color (the encoded id at float index 12 of the shared uniform
@@ -405,6 +413,11 @@ PipelineHandle makeRect4Pipeline(GpuDevice& device, const char* wgsl,
 }
 
 }  // namespace
+
+// ENC-1859: the 1 px pipelines (both flat topologies flatTopologyOf keeps).
+bool isHairlinePipeline(const std::string& p) {
+  return flatTopologyOf(p) != PrimitiveTopology::Triangles;
+}
 
 bool DawnPickBackend::init(GpuDevice& device) {
   pickFlat_ = makeFlatPipeline(device, kPickFlatWgsl, "pickFlat",
@@ -997,6 +1010,15 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
                                            CpuBufferStore& gpu, int viewW,
                                            int viewH, int pickX, int pickY,
                                            EventBus* bus) {
+  return renderPick(device, scene, gpu, viewW, viewH, pickX, pickY,
+                    DawnPickCell{pickX, pickY, pickX, pickY}, bus);
+}
+
+DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene,
+                                           CpuBufferStore& gpu, int viewW,
+                                           int viewH, int pickX, int pickY,
+                                           const DawnPickCell& cellIn,
+                                           EventBus* bus) {
   DawnPickResult result;
 
   // Dedicated pass into the pick target (id 1), cleared to transparent black so
@@ -1065,14 +1087,44 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
   // it back to the DrawItem id (ENC-1858). 0 is background; an ordinal outside
   // the table (cannot happen for a pixel this pass wrote) is treated as a miss.
   if (pickX >= 0 && pickX < viewW && pickY >= 0 && pickY < viewH) {
-    std::uint8_t px[4] = {0, 0, 0, 0};
-    device.readPixel(pickX, pickY, px);
-    const std::uint32_t ordinal = static_cast<std::uint32_t>(px[0]) |
-                                  (static_cast<std::uint32_t>(px[1]) << 8) |
-                                  (static_cast<std::uint32_t>(px[2]) << 16);
-    const Id id = (ordinal != 0 && ordinal <= pickOrder_.size())
-                      ? pickOrder_[ordinal - 1]
-                      : Id{0};
+    std::uint32_t ordinal = readOrdinal(device, pickX, pickY);
+    if (ordinal > pickOrder_.size()) ordinal = 0;
+    // The pixel the hit was read at: the instance pass below reads it again.
+    int hitX = pickX, hitY = pickY;
+
+    // ENC-1859: the pointer's cell. A hairline mark (points@1 / line2d@1, 1 px
+    // wide) lit at ANY pixel of the cell is a candidate too — a pointer cannot
+    // address one canvas pixel of a CSS pixel, so at a device pixel ratio of 2 an
+    // exact-pixel pick could not reach three dots in four. Every other mark
+    // still needs the exact pixel (its footprint is its drawn extent). The
+    // topmost candidate — the highest ordinal, i.e. latest in scene order —
+    // wins, as an exact-pixel pick does. Clamped to the view, and to
+    // kMaxPickCellSide per side around the pick pixel (one readback each).
+    const auto clampSide = [](int lo, int hi, int at, int limit) {
+      lo = std::max({lo, 0, at - (kMaxPickCellSide - 1)});
+      hi = std::min({hi, limit - 1, lo + kMaxPickCellSide - 1});
+      return std::pair<int, int>{std::min(lo, at), std::max(hi, at)};
+    };
+    const auto [cx0, cx1] = clampSide(cellIn.x0, cellIn.x1, pickX, viewW);
+    const auto [cy0, cy1] = clampSide(cellIn.y0, cellIn.y1, pickY, viewH);
+    const auto hairline = [&](std::uint32_t o) {
+      if (o == 0 || o > pickOrder_.size()) return false;
+      const DrawItem* d = scene.getDrawItem(pickOrder_[o - 1]);
+      return d && isHairlinePipeline(d->pipeline);
+    };
+    for (int y = cy0; y <= cy1; ++y) {
+      for (int x = cx0; x <= cx1; ++x) {
+        if (x == pickX && y == pickY) continue;
+        const std::uint32_t o = readOrdinal(device, x, y);
+        if (o > ordinal && hairline(o)) {
+          ordinal = o;
+          hitX = x;
+          hitY = y;
+        }
+      }
+    }
+
+    const Id id = ordinal != 0 ? pickOrder_[ordinal - 1] : Id{0};
     result.drawItemId = id;
 
     // ENC-628 (C2b): a SECOND pass resolves WHICH instance of the hit DrawItem was

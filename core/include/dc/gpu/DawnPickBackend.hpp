@@ -24,10 +24,13 @@
 //   pickFlatLines  — line2d@1                              (LineList)
 //   pickFlatPoints — points@1                              (PointList)
 //     ENC-1859: the three flat pipelines share one shader and differ only in
-//     topology, which is the VISIBLE backend's — so a 1 px line or dot is hit
-//     exactly on the pixels it draws (the ENC-1257 rule) and nowhere else. They
+//     topology, which is the VISIBLE backend's — so a 1 px line or dot lands in
+//     the pick target on exactly the pixels it draws (the ENC-1257 rule). They
 //     used to share one TriangleList pipeline, which filled every three vertices
 //     of a line or dot chart as a triangle (LIMITATIONS.md DC-L-1846 item 3).
+//     Its pick footprint is then that drawn pixel set widened to the pointer's
+//     cell — one CSS pixel (DawnPickCell) — so a mark 1 canvas px wide can be
+//     clicked at any device pixel ratio. No hover / snap tolerance is added.
 //   pickInstRect   — instancedRect@1, texturedQuad@1
 //   pickInstCandle — instancedCandle@1
 //   pickLineAA     — lineAA@1
