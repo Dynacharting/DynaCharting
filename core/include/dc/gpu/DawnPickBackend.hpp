@@ -1,11 +1,13 @@
 // ENC-495 (P3.3) — Dawn/WebGPU GPU color-ID picking (D29.3).
 //
 // The Dawn mirror of GL's renderPick/drawPick + the kPick* shaders
-// (core/src/gl/Renderer.cpp). Pixel-perfect hit testing: each DrawItem's id is
-// encoded as a unique 24-bit RGB color (R=id&0xFF, G=(id>>8)&0xFF,
-// B=(id>>16)&0xFF, each /255) and rendered into a SEPARATE offscreen pick target
+// (core/src/gl/Renderer.cpp). Pixel-perfect hit testing: each pickable DrawItem
+// is encoded as a unique 24-bit RGB color — since ENC-1858 its 1-based ORDINAL in
+// the pass's walk, n (R=n&0xFF, G=(n>>8)&0xFF, B=(n>>16)&0xFF, each /255), not
+// its 64-bit id — and rendered into a SEPARATE offscreen pick target
 // (RenderTargetHandle id 1, via the DawnDevice multi-target support). The pixel
-// under the cursor is read back and decoded to recover the id; id 0 == no hit.
+// under the cursor is read back, decoded to n, and mapped back to the DrawItem's
+// id through the pass's ordinal table; 0 == no hit.
 //
 // PICK-PIPELINE APPROACH (mirrors GL's dedicated pick shaders, one class):
 // GL uses four dedicated pick programs (pickFlat, pickInstRect, pickInstCandle,
@@ -57,8 +59,13 @@ struct DrawItem;
 /// marks), and `rowId` is the durable source row id resolved from the
 /// PickInstanceTable (-1 = none). Until ENC-628 both stay -1 and picking behaves
 /// exactly as before (DrawItem-level only).
+///
+/// ENC-1858: `drawItemId` is the FULL id. The pick pixel holds 24 bits, so the
+/// pass writes each pickable item's 1-based ordinal in its walk and maps the
+/// decoded ordinal back to the id — a manifest mark (ids from 0x70000000) used to
+/// decode as its low 24 bits, which named no DrawItem.
 struct DawnPickResult {
-  std::uint32_t drawItemId{0};
+  Id drawItemId{0};
   std::int32_t instanceIndex{-1};
   std::int32_t rowId{-1};
 };
@@ -79,8 +86,9 @@ class DawnPickBackend {
     instanceTable_.setInstanceRowIds(drawItemId, std::move(rowIds));
   }
 
-  /// Walk the scene, render every pickable DrawItem's id-as-RGB into the pick
-  /// target, read back the pixel at (pickX, pickY) and decode the id. Mirrors
+  /// Walk the scene, render every pickable DrawItem's walk ordinal as RGB into
+  /// the pick target, read back the pixel at (pickX, pickY) and map the decoded
+  /// ordinal back to the DrawItem's id (ENC-1858). Mirrors
   /// GL Renderer::renderPick: a dedicated render pass into RenderTargetHandle 1
   /// (the pick buffer), cleared to transparent/black so unhit pixels decode to 0.
   /// When `bus` is non-null and a hit is found, emits a GeometryClicked event
@@ -93,6 +101,12 @@ class DawnPickBackend {
   // The pick render-target id (distinct from the main target 0). Reused so the
   // pick pass never clobbers the visible framebuffer.
   static constexpr std::uint32_t kPickTargetId = 1;
+
+  // ENC-1858: the id pass's ordinal -> DrawItem id table, rebuilt every pass.
+  // pickOrder_[n-1] is the id of the n-th item the walk encoded; the pixel's 24
+  // bits hold n (0 == background), so at most kMaxPickOrdinal items per pass.
+  static constexpr std::uint32_t kMaxPickOrdinal = 0xFFFFFFu;
+  std::vector<Id> pickOrder_;
 
   // Draw one DrawItem's geometry with the supplied flat id color into the
   // currently-active (pick) render pass. Dispatches on di.pipeline to the right

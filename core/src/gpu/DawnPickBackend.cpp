@@ -1,7 +1,8 @@
 // ENC-495 (P3.3) — DawnPickBackend implementation. See header.
 //
-// Renders each pickable DrawItem's id (encoded RGB) into the offscreen pick
-// target and reads back the probed pixel to decode the id. The pick pipelines
+// Renders each pickable DrawItem's walk ordinal (encoded RGB; ENC-1858) into the
+// offscreen pick target, reads back the probed pixel and maps the ordinal back to
+// the DrawItem's id. The pick pipelines
 // reuse the visible backends' vertex GEOMETRY but a FLAT-id fragment color, so
 // the rendered pick buffer is a map of pixel -> DrawItem id (the GL D29.3 design).
 #include "dc/gpu/DawnPickBackend.hpp"
@@ -998,6 +999,12 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
   // Walk panes -> layers -> draw items in scene order (later draws win, matching
   // GL's topmost-wins overlap semantics — the last id written under the pixel
   // is what reads back).
+  //
+  // ENC-1858: the colour is the item's 1-based ORDINAL in this walk, not its id.
+  // A pixel holds 24 bits and an Id is 64 (a manifest's start at 0x70000000), so
+  // encoding the raw id decoded a manifest mark as its low 24 bits — an id that
+  // names no DrawItem. pickOrder_ maps the ordinal back after the readback.
+  pickOrder_.clear();
   for (Id paneId : scene.paneIds()) {
     const Pane* pane = scene.getPane(paneId);
     if (!pane) continue;
@@ -1010,11 +1017,18 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
         if (di->pipeline.empty() || !di->visible) continue;
         if (di->isClipSource) continue;  // clip sources write no color (GL parity)
 
-        // Encode the id as R8G8B8 in [0,1] (the GL D29.3 encoding).
+        // Past 2^24-1 pickable items an ordinal no longer fits the pixel; such
+        // an item is not drawn into the pick pass (cannot be hit) rather than
+        // aliasing another one.
+        if (pickOrder_.size() >= kMaxPickOrdinal) continue;
+        pickOrder_.push_back(di->id);
+        const std::uint32_t ordinal = static_cast<std::uint32_t>(pickOrder_.size());
+
+        // Encode the ordinal as R8G8B8 in [0,1] (the GL D29.3 byte layout).
         const float idColor[4] = {
-            static_cast<float>(di->id & 0xFF) / 255.0f,
-            static_cast<float>((di->id >> 8) & 0xFF) / 255.0f,
-            static_cast<float>((di->id >> 16) & 0xFF) / 255.0f,
+            static_cast<float>(ordinal & 0xFF) / 255.0f,
+            static_cast<float>((ordinal >> 8) & 0xFF) / 255.0f,
+            static_cast<float>((ordinal >> 16) & 0xFF) / 255.0f,
             1.0f,
         };
         drawPickItem(device, scene, gpu, *di, viewW, viewH, idColor);
@@ -1024,13 +1038,18 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
 
   device.endRenderPass();
 
-  // Read back the probed pixel from the pick target and decode the id.
+  // Read back the probed pixel from the pick target, decode the ordinal and map
+  // it back to the DrawItem id (ENC-1858). 0 is background; an ordinal outside
+  // the table (cannot happen for a pixel this pass wrote) is treated as a miss.
   if (pickX >= 0 && pickX < viewW && pickY >= 0 && pickY < viewH) {
     std::uint8_t px[4] = {0, 0, 0, 0};
     device.readPixel(pickX, pickY, px);
-    const std::uint32_t id = static_cast<std::uint32_t>(px[0]) |
-                             (static_cast<std::uint32_t>(px[1]) << 8) |
-                             (static_cast<std::uint32_t>(px[2]) << 16);
+    const std::uint32_t ordinal = static_cast<std::uint32_t>(px[0]) |
+                                  (static_cast<std::uint32_t>(px[1]) << 8) |
+                                  (static_cast<std::uint32_t>(px[2]) << 16);
+    const Id id = (ordinal != 0 && ordinal <= pickOrder_.size())
+                      ? pickOrder_[ordinal - 1]
+                      : Id{0};
     result.drawItemId = id;
 
     // ENC-628 (C2b): a SECOND pass resolves WHICH instance of the hit DrawItem was

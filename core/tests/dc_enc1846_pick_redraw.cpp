@@ -17,8 +17,9 @@
 //      watermark (ENC-1784): same row count, same buffer size, new bytes, new
 //      version. The SAME renderer must then hit at the new position and miss at
 //      the old one, and agree with a cold renderer and with what the visible
-//      pass draws. (A manifest id does not fit the pick's 24-bit encoding, so
-//      the hit is checked on the id's low 24 bits — DC-L-1846 item 2.)
+//      pass draws. ENC-1858: the hit is the mark's FULL id (0x70000000+, past
+//      the pick pixel's 24 bits) and the hit ROW's instance index, and the
+//      GeometryClicked event carries that id.
 //   B. The flat pick path (triSolid@1 / line2d@1 / points@1 share it): a triSolid
 //      draw item's vertex buffer is rewritten in place in the store; the warm
 //      pick must hit the new triangle and miss the old one.
@@ -176,26 +177,36 @@ void partA(dc::DawnSceneRenderer& warm) {
   const auto* m = h.mb.manifest() ? h.mb.manifest()->compiledMark("r") : nullptr;
   check(m && m->pipeline == "instancedRect@1", "the mark draws on instancedRect@1");
   if (!m) return;
-  // The pick pass encodes a DrawItem id in 24 bits (R8G8B8) and a manifest's ids
-  // start at ManifestSceneBinding::kIdBase (0x70000000), so what a pick of a
-  // manifest mark decodes is the id's LOW 24 bits — and with it no instance index
-  // and no GeometryClicked target (LIMITATIONS.md DC-L-1846 item 2; not this
-  // ticket). Hit/miss is still exactly decidable on those bits, which is what
-  // this part asserts; part C covers the instance index on small ids.
+  // A manifest's ids start at ManifestSceneBinding::kIdBase (0x70000000), past
+  // the 24 bits a pick pixel holds. ENC-1858: the pick still returns the FULL id
+  // (it encodes the item's ordinal in the pass and maps it back), so the
+  // per-instance pass runs and names the hit ROW, and GeometryClicked carries the
+  // mark's real id. Before ENC-1858 this decoded 0x70000011 as 17, instance -1.
   const dc::Id diId = m->result.drawItem.id;
-  const std::uint32_t pickId = static_cast<std::uint32_t>(diId & 0xFFFFFFu);
-  std::printf("  mark draw item id=0x%llx, decodable by pick as %u\n",
-              static_cast<unsigned long long>(diId), pickId);
+  const dc::Id pickId = diId;
+  std::printf("  mark draw item id=0x%llx\n", static_cast<unsigned long long>(diId));
+  check(diId > 0xFFFFFFu, "the mark's id does not fit 24 bits (the case under test)");
   const dc::Id vbuf = m->result.geometry.vertexBufferId;
   const int px = col(-0.6f), oldY = row(-0.6f), newY = row(0.6f);
   const int stayX = col(0.6f), stayY = row(0.6f);
 
   // Warm the pick cache on frame 1 — the bug needs a cached first frame.
-  const auto o1 = warm.renderPick(h.scene, h.store, W, H, px, oldY);
+  dc::EventBus bus;
+  dc::Id clicked = 0;
+  int clicks = 0;
+  bus.subscribe(dc::EventType::GeometryClicked, [&](const dc::EventData& e) {
+    clicked = e.targetId;
+    ++clicks;
+  });
+  const auto o1 = warm.renderPick(h.scene, h.store, W, H, px, oldY, &bus);
   const auto n1 = warm.renderPick(h.scene, h.store, W, H, px, newY);
   std::printf("  frame 1: old pos %s, new pos %s\n", pr(o1).c_str(), pr(n1).c_str());
   check(pickId != 0 && o1.drawItemId == pickId,
         "CONTROL: frame 1 hits the mark at the OLD position");
+  check(o1.instanceIndex == 0, "ENC-1858: the hit names row 0 (key 1000) [" + pr(o1) + "]");
+  check(clicks == 1 && clicked == diId,
+        "ENC-1858: GeometryClicked carries the mark's full id (got " + std::to_string(clicked) +
+            ")");
   check(n1.drawItemId == 0, "CONTROL: frame 1 misses at the NEW position");
 
   const auto bytes1 = h.store.getCpuDataSize(vbuf);
@@ -218,9 +229,12 @@ void partA(dc::DawnSceneRenderer& warm) {
   const auto s2 = warm.renderPick(h.scene, h.store, W, H, stayX, stayY);
   std::printf("  rewrite: new pos %s, old pos %s, unmoved row %s\n", pr(n2).c_str(),
               pr(o2).c_str(), pr(s2).c_str());
-  check(n2.drawItemId == pickId, "ACCEPTANCE: the warm pick HITS the mark at the new position");
-  check(o2.drawItemId == 0, "ACCEPTANCE: the warm pick MISSES at the old position");
-  check(s2.drawItemId == pickId, "the unmoved row still picks");
+  check(n2.drawItemId == pickId && n2.instanceIndex == 0,
+        "ACCEPTANCE: the warm pick HITS the mark's row 0 at the new position");
+  check(o2.drawItemId == 0 && o2.instanceIndex == -1,
+        "ACCEPTANCE: the warm pick MISSES at the old position");
+  check(s2.drawItemId == pickId && s2.instanceIndex == 1,
+        "the unmoved row still picks, as row 1 (key 1010)");
 
   int rc = 0;
   auto cold = makeRenderer(rc);
