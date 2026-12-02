@@ -1424,6 +1424,12 @@ export class EngineHost {
     // pixel of the canvas is still that pixel, never one past the edge.
     const px = Math.floor(x);
     const row = h - 1 - Math.floor(y);
+    // ENC-1859: the pointer's cell — the canvas pixels the CSS pixel holding
+    // (x, y) covers (a 2x2 block at devicePixelRatio 2). A pointer cannot name
+    // one canvas pixel inside it, so a 1 px mark (points@1 / line2d@1) lit
+    // anywhere in the cell is hit; every other mark still needs (px, row).
+    const cx = pointerCell(x, w, canvas.clientWidth);
+    const cy = pointerCell(y, h, canvas.clientHeight);
     const generation = this.generation;
     this.rendering = true;
     let id: number;

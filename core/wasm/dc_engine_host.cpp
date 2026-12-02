@@ -18,7 +18,8 @@
 //   applyControl(jsonOrObj) -> applyControl(jsonText)  (CommandProcessor)
 //   applyDataBatch(buffer)  -> applyDataBatch(bytes)   (IngestProcessor)
 //   render()                -> render(w,h) -> framebuffer readback (blit to canvas)
-//   pick(x,y)               -> pick(w,h,x,y) -> drawItemId (0 == miss), then
+//   pick(x,y)               -> pick(w,h,x,y,cell x0,y0,x1,y1 — ENC-1859)
+//                              -> drawItemId (0 == miss), then
 //                              pickInstanceIndex() / pickRowId() (ENC-1881)
 //   stats                   -> the per-frame counters below
 //
@@ -595,12 +596,18 @@ public:
   // which do not suspend. Every pick overwrites all three, a miss included, so
   // the caller reads them right after `pick` resolves, before another call can
   // enter (EngineHost.pickAsync holds its single-flight gate across both).
-  double pick(int w, int h, int x, int y) {
+  //
+  // ENC-1859: (x0, y0)-(x1, y1), inclusive and in the same (readback)
+  // coordinates as (x, y), is the pointer's cell — the canvas pixels one CSS
+  // pixel covers. A 1 px mark (points@1 / line2d@1) lit anywhere in it is hit;
+  // every other mark only at (x, y). Pass x, y, x, y for an exact-pixel pick.
+  double pick(int w, int h, int x, int y, int x0, int y0, int x1, int y1) {
     lastPick_ = dc::DawnPickResult{};
     if (w <= 0 || h <= 0) return 0;
     if (!ensureRenderer()) return 0;
     syncAllBuffers();
-    lastPick_ = renderer_->renderPick(scene_, store_, w, h, x, y, nullptr);
+    lastPick_ = renderer_->renderPick(scene_, store_, w, h, x, y,
+                                      dc::DawnPickCell{x0, y0, x1, y1}, nullptr);
     return static_cast<double>(lastPick_.drawItemId);
   }
 
