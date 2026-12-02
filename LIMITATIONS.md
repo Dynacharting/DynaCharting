@@ -25,28 +25,31 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **227** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **53 render
+**Claim.** `cmake -B build && ctest --test-dir build` runs **228** tests and builds **no
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **54 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
 **Why it bites.** "228/228 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 53 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 54 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 281  — all tests that exist
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 282  — all tests that exist
 grep -c '^add_test('  build/core/CTestTestfile.cmake     # 228  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **53** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2302-2965` — verified by counting, not assumed: 53 `add_test(` inside that
-one block, 228 outside, 281 total — restamped by ENC-1838 on 2026-12-01 at `e6e4d57`+ENC-1838,
-which added the default-build `dc_enc1838_keyed_exact` (the gap stays 53). (It was `2294-2957`,
+All **54** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2302-2977` — verified by counting, not assumed: 54 `add_test(` inside that
+one block, 228 outside, 282 total — restamped by ENC-1846 on 2026-12-01 at `49d189d`+ENC-1846,
+which added the Dawn-only `dc_enc1846_pick_redraw` and so moved the **gap** from 53 to 54 with the
+registered half unchanged (this restamp also corrects the Claim's "227", stale since ENC-1838).
+(It was `2302-2965`, 228/281, at ENC-1838's stamp, which added the default-build
+`dc_enc1838_keyed_exact` (the gap stayed 53); `2294-2957`,
 227/280, at ENC-1830's stamp, which added the Dawn-only `dc_enc1830_points_redraw` and so moved the
 **gap** from 52 to 53 with the registered half unchanged; `2294-2944`, 227/279, at ENC-1795's stamp; `2285-2935`, 226/278, at ENC-1786's stamp; `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
@@ -121,7 +124,7 @@ number changed nothing about what the default build proves.
 **And ENC-1249 is the case that shows why the gap matters rather than merely being untidy.** The
 tier-0 check (`scripts/tier0.sh` -> `dc_enc1249_tier0_truthful`) is the one that asserts a chart
 depicts its data — that a rising series rises. It is a claim about pixels, so it needs the
-renderer, so it is inside the 53. A green default `ctest` therefore proves nothing about tier 0
+renderer, so it is inside the 54. A green default `ctest` therefore proves nothing about tier 0
 either. The check exits **3** (never 0) when no adapter comes up, and `scripts/tier0.sh` turns
 that into exit 2 "CANNOT RUN", precisely so it cannot join the class of things this entry is
 about.
@@ -2889,6 +2892,65 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ---
 
+## DC-L-1846 — Dawn picking: a manifest mark's id does not survive the pick, and points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846)* 🟠
+
+> **ENC-1846 (2026-12-01):** item (1) is **RETIRED**. `DawnPickBackend`'s per-geometry pick
+> buffers are now stamped with the `CpuBufferStore` versions they were built from and rebuilt on a
+> bump — `DawnLine2dBackend`'s ENC-569 rule — and each pipeline's draw count mirrors its visible
+> backend (bytes held for line2d / points / triSolid / triGradient / lineAA; the declared count,
+> clamped to the bytes, for the rest). Proved by `dc_enc1846_pick_redraw`: (A) a keyed per-key
+> merge moves one `mark.rect` row in place through `ManifestSceneBinding`; (B) a `triSolid@1`
+> buffer is rewritten in place (the flat path `points@1` and `line2d@1` share); (C) an
+> `instancedRect@1` record moves and the per-instance index pass resolves it. Each picks once to
+> warm the cache, then requires a hit at the new position and a miss at the old one, with controls
+> that frame 1 is the opposite. Red against `origin/main`'s backend (7 failures: every acceptance
+> check on all three paths, plus warm ≠ cold), green with the fix, on Vulkan / RTX 3070 Ti.
+
+1. ~~**A rewritten mark is hit-tested at its first rows.**~~ RETIRED (above). It covered **every**
+   pick pipeline, not only the flat ones the ticket named: a `mark.rect` (`instancedRect@1`) had it
+   too. A `latestPerBucket` rewrite, a keyed merge or a `play.frames@1` frame drew its new rows and
+   picked its old ones.
+2. **A manifest mark's DrawItem id does not survive the pick.** The pick pass encodes an id as
+   24-bit RGB, and a manifest's ids start at `ManifestSceneBinding::kIdBase` = `0x70000000`. So a
+   pick of a manifest mark decodes only the id's low 24 bits — measured by part A: the mark's
+   DrawItem `0x70000011` picks as `17`. `scene.getDrawItem(17)` is null, so the per-instance pass
+   never runs (`instanceIndex` −1), `rowId` is −1, and `GeometryClicked` carries the wrong target.
+   Hit-or-miss is still decidable (non-zero vs zero), which is all part A asserts.
+3. **`points@1` and `line2d@1` are picked as filled triangles.** Every flat pipeline goes through
+   one `pickFlat` pipeline created with `PrimitiveTopology::Triangles`, while the visible backends
+   draw a PointList / LineList, so consecutive vertex triples are hit-tested as the triangle between
+   them — the pick footprint is not the drawn footprint. Found by reading the code while writing the
+   test; not yet measured.
+4. **Two visible backends still cache forever.** `DawnTriAABackend` and `DawnTexturedQuadBackend`
+   have no version check, so a rewritten `triAA@1` / `texturedQuad@1` draws its first bytes —
+   and since ENC-1846 the pick pass hit-tests the NEW bytes, so for these two the mismatch now
+   runs the other way (picked where it is not yet drawn). No manifest mark reaches either pipeline.
+
+**Re-check.**
+```bash
+grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 4 (0 before ENC-1846)
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+  ctest --test-dir build-dawn -R dc_enc1846_pick_redraw --output-on-failure  # passes; prints
+                                                                  # "id=0x70000011, decodable by pick as 17" (item 2)
+grep -n 'kIdBase = ' core/include/dc/manifest/ManifestSceneBinding.hpp       # 0x70000000 (item 2)
+grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
+grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
+```
+Falsification, run once by hand: restoring `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at
+`49d189d`) turns `dc_enc1846_pick_redraw` red — 7 failures.
+
+**Working around it.** (2) Pick a manifest view by position, not by id: a non-zero
+`drawItemId` means "a mark is here", and the view's own scales map the position back to data.
+(3) None. (4) Re-create the renderer after a rewrite.
+
+**Ticket.** ENC-1858 for (2); ENC-1859 for (3); ENC-1860 for (4).
+
+**Verified at** `49d189d` + the ENC-1846 branch, 2026-12-01 — the re-checks above as shown; the
+render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
+(`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
+
+---
+
 ## DC-L-1830 — A `points@1` point is 1 px on the Dawn renderer: `pointSize` and a `mark.point`'s `size` are ignored *(item 1 — a changed buffer drew its first bytes forever — RETIRED by ENC-1830)* 🟡
 
 > **ENC-1830 (2026-12-01):** item (1) is **RETIRED**. `DawnPointsBackend` now has
@@ -2916,17 +2978,17 @@ frames; (6) literal domains or `fit.fixed@1`.
    `width`) — which its catalogue doc says "sets the point size" — draws nothing different on the
    Dawn renderer or in the browser. On a 1200 px canvas the dots are single pixels (the ENC-1830
    proof shots are dilated for viewing).
-3. **Picking still sees the first bytes.** `DawnPickBackend::ensureGeoBuffers`
-   (`core/src/gpu/DawnPickBackend.cpp`) has the same cache-forever shape item (1) had, and the pick
-   pass handles `points@1`, `line2d@1` and `triSolid@1`: a rewritten mark draws its new rows and
-   hit-tests its old ones. Found by ENC-1830's review; ENC-1846.
+3. ~~**Picking still sees the first bytes.**~~ RETIRED by ENC-1846 (DC-L-1846 below).
+   `DawnPickBackend::ensureGeoBuffers` (`core/src/gpu/DawnPickBackend.cpp`) had the same
+   cache-forever shape item (1) had, so a rewritten mark drew its new rows and hit-tested its old
+   ones. Found by ENC-1830's review.
 
 **Re-check.**
 ```bash
 grep -c getCpuDataVersion core/src/gpu/DawnPointsBackend.cpp     # 4 (0 before ENC-1830)
 ctest --test-dir build-dawn -R dc_enc1830_points_redraw --output-on-failure   # passes
 grep -n 'pointSize' core/src/gpu/DawnPointsBackend.cpp            # 3 lines, every one a comment
-grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 0 (item 3)
+grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 4 (0 before ENC-1846; item 3)
 ```
 Falsification, run once by hand: restoring `origin/main`'s `DawnPointsBackend.{hpp,cpp}` (at
 `13be3dc`) turns `dc_enc1830_points_redraw` red — the warm redraw equals frame 1, the cold one does
@@ -2934,9 +2996,9 @@ not.
 
 **Working around it.** (2) In a manifest, draw sized dots as small `mark.rect` boxes
 (`instancedRect@1`); `instancedPointColor@1` has per-point size but no manifest mark unit reaches
-it. (3) None short of re-creating the renderer.
+it. (3) Retired.
 
-**Ticket.** ENC-490 for (2); ENC-1846 for (3).
+**Ticket.** ENC-490 for (2); ENC-1846 retired (3).
 
 **Verified at** `13be3dc` + the ENC-1830 branch, 2026-12-01 — the re-checks above as shown; the
 render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
