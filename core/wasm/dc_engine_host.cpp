@@ -587,13 +587,13 @@ public:
   // GPU color-ID pick at pixel (x,y) over the scene rendered at (w,h). Mirrors
   // EngineHost.pick (which returns { drawItemId } | null); the TS wrapper maps
   // 0 -> null. Brings up the renderer lazily like render().
-  int pick(int w, int h, int x, int y) {
+  double pick(int w, int h, int x, int y) {
     if (w <= 0 || h <= 0) return 0;
     if (!ensureRenderer()) return 0;
     syncAllBuffers();
     dc::DawnPickResult r =
         renderer_->renderPick(scene_, store_, w, h, x, y, nullptr);
-    return static_cast<int>(r.drawItemId);
+    return static_cast<double>(r.drawItemId);
   }
 
   // ---- lifecycle: dispose ------------------------------------------------
