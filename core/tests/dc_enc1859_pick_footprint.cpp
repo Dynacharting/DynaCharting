@@ -219,19 +219,6 @@ void manifestPart(dc::DawnSceneRenderer& r, const char* label, const std::string
   check(m && m->pipeline == pipeline, std::string("the mark draws on ") + pipeline);
   if (!m) return;
   const dc::Id id = m->result.drawItem.id;
-  {
-    const dc::DrawItem* di = h.scene.getDrawItem(id);
-    const dc::Geometry* g = di ? h.scene.getGeometry(di->geometryId) : nullptr;
-    if (g) {
-      const auto n = h.store.getCpuDataSize(g->vertexBufferId);
-      const float* fp = reinterpret_cast<const float*>(h.store.getCpuData(g->vertexBufferId));
-      std::printf("  DEBUG geo vc=%u fmt=%d bytes=%u idx=%llu ic=%u xf=%llu:", g->vertexCount,
-                  static_cast<int>(g->format), n, static_cast<unsigned long long>(g->indexBufferId),
-                  g->indexCount, static_cast<unsigned long long>(di->transformId));
-      for (std::uint32_t i = 0; fp && i < n / 4; ++i) std::printf(" %.3f", fp[i]);
-      std::printf("\n");
-    }
-  }
 
   const Frame f = grab(r, h.scene, h.store);
   check(!f.empty(), "frame read back");
