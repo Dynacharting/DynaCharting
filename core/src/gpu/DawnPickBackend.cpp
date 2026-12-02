@@ -1165,7 +1165,8 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
 
         if (drew) {
           std::uint8_t ipx[4] = {0, 0, 0, 0};
-          device.readPixel(hitX, hitY, ipx);  // where the id pass hit (ENC-1859)
+          // Where the id pass hit; one pixel, not the whole target (ENC-1859).
+          device.readPixelRect(hitX, hitY, 1, 1, ipx);
           const std::uint32_t enc = static_cast<std::uint32_t>(ipx[0]) |
                                     (static_cast<std::uint32_t>(ipx[1]) << 8) |
                                     (static_cast<std::uint32_t>(ipx[2]) << 16);

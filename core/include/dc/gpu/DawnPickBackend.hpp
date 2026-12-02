@@ -125,15 +125,18 @@ class DawnPickBackend {
                             int pickX, int pickY, EventBus* bus = nullptr);
 
   /// ENC-1859: the same pick, with the pointer's cell (DawnPickCell): a hairline
-  /// mark lit anywhere in `cell` is hit too. (pickX, pickY) should lie in it;
-  /// the cell is clamped to the view and to kMaxPickCellSide per side.
+  /// mark lit anywhere in `cell` is hit too. The cell is intersected with the
+  /// view; if it does not contain (pickX, pickY) it is ignored (an exact pick);
+  /// then it is capped at kMaxPickCellSide per side, keeping the pick pixel. It
+  /// is read with one readback (GpuDevice::readPixelRect), and only when the
+  /// pass drew a hairline.
   DawnPickResult renderPick(GpuDevice& device, const Scene& scene,
                             CpuBufferStore& gpu, int viewW, int viewH,
                             int pickX, int pickY, const DawnPickCell& cell,
                             EventBus* bus = nullptr);
 
-  /// A cell side longer than this is clipped to it (around the pick pixel): one
-  /// readback per cell pixel, and no real device pixel ratio comes near it.
+  /// A cell side longer than this is clipped to it (keeping the pick pixel); no
+  /// real device pixel ratio comes near it.
   static constexpr int kMaxPickCellSide = 8;
 
  private:
