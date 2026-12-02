@@ -10,9 +10,10 @@
 //
 // Served by the showcase dev server at /manifest-play.html. `?region=0` skips
 // the region reply; `?play=1` starts playing; `?mark=point` draws dots
-// (ENC-1830); `?play=0&rewrite=<ms>` rewrites the one frame held, with no play. State for a driver:
+// (ENC-1830); `?mark=rect` draws one bar per price (ENC-1881: a click reports
+// the bar's row); `?play=0&rewrite=<ms>` rewrites the one frame held, with no play. State for a driver:
 // window.__manifestPlay; the host is window.__engine.
-import { EngineHost, type ManifestOutcome } from '@repo/dc-wasm';
+import { EngineHost, type ManifestOutcome, type PickResult } from '@repo/dc-wasm';
 import type { DcEngineHostInstance } from '@repo/dc-wasm';
 
 const params = new URLSearchParams(location.search);
@@ -28,11 +29,15 @@ const levelOf = (p: number) => (p < 10 ? 9 - p : p - 10);
 const LIVE_FROM = 100;
 const LIVE_TO = 300; // exclusive
 const REGION_TO = 100; // the region reply fills frames [0, 100)
+const bars = params.get('mark') === 'rect'; // ENC-1881, see the manifest below
+const BAR_HALF = 0.02;
+const FIELDS = bars ? ['size', 'x0', 'x1', 'base'] : ['size'];
+const RECORD_BYTES = 20 + 4 * FIELDS.length + 8; // keys, f32 fields, watermark
 
 const schema = {
   name: 'depth',
   kind: 'depth-frames',
-  fields: [{ name: 'size', dtype: 'STREAM_FIELD_DTYPE_FLOAT32' }],
+  fields: FIELDS.map((name) => ({ name, dtype: 'STREAM_FIELD_DTYPE_FLOAT32' })),
   live: true,
   bufferId: BUFFER_ID,
   recordLayout: 'STREAM_RECORD_LAYOUT_KEYED',
@@ -57,12 +62,19 @@ const schema = {
 const control = params.get('play') === '0';
 // `?mark=point` (ENC-1830): a dot chart instead of a line.
 const dots = params.get('mark') === 'point';
+// `?mark=rect` (ENC-1881): one bar per row, price +/- 0.02 wide, from the
+// bottom of the plot up to its size. The bar's edges and base ride the stream
+// as three more fields (Manifest::build executes no transforms, so a formula
+// column cannot supply them; every y of a fitted mark must bind the fitted
+// scale, DC-L-1697, so the base is a field too). A frame's rows are sorted by
+// (time, price, level), so within the one frame shown row p is price p:
+// a click on bar p picks instanceIndex p.
 const manifest: Record<string, unknown> = {
   version: 'dc-manifest/1',
   id: 'enc1795-manifest-play',
   data: {
     sources: [{ id: 'book', type: 'stream', stream: 'depth', keys: ['time', 'price', 'level'],
-      fields: ['size'], consume: 'latestPerBucket' }],
+      fields: FIELDS, consume: 'latestPerBucket' }],
   },
   layout: { type: 'pane' },
   font: { type: 'resource', src: FONT_URL },
@@ -70,14 +82,20 @@ const manifest: Record<string, unknown> = {
     { id: 'sx', type: 'linear', domain: [99.5, 100.55], range: [-1, 1] },
     { id: 'sy', type: 'linear', range: [-1, 1] },
   ],
-  marks: [
-    // A line by default. `?mark=point` draws the same rows as a dot chart
-    // (points@1), which until ENC-1830 never re-uploaded a changed vertex
-    // buffer and so showed its first frame forever.
-    { id: 'depth', type: dots ? 'point' : 'line', from: 'book',
-      encoding: { x: { scale: 'sx', field: 'price' }, y: { scale: 'sy', field: 'size' },
-        color: { value: '#4fc3f7' } } },
-  ],
+  marks: bars
+    ? [
+        { id: 'depth', type: 'rect', from: 'book',
+          encoding: { x: { scale: 'sx', field: 'x0' }, x2: { scale: 'sx', field: 'x1' },
+            y: { scale: 'sy', field: 'base' }, y2: { scale: 'sy', field: 'size' }, color: { value: '#4fc3f7' } } },
+      ]
+    : [
+        // A line by default. `?mark=point` draws the same rows as a dot chart
+        // (points@1), which until ENC-1830 never re-uploaded a changed vertex
+        // buffer and so showed its first frame forever.
+        { id: 'depth', type: dots ? 'point' : 'line', from: 'book',
+          encoding: { x: { scale: 'sx', field: 'price' }, y: { scale: 'sy', field: 'size' },
+            color: { value: '#4fc3f7' } } },
+      ],
   fit: [{ type: 'fit.fixed@1', scale: 'sy', min: 0, max: 18 }],
   follow: { type: 'follow.holdOnPan@1' },
   axes: [
@@ -91,10 +109,11 @@ const manifest: Record<string, unknown> = {
 // levels hold more, and a wave runs through the book.
 const sizeAt = (n: number, p: number, l: number) =>
   2 + 0.9 * l + 2.5 * (1 + Math.sin(0.12 * n + 0.7 * p)) * (0.6 + 0.4 * Math.cos(0.05 * n + l));
-// KEYED records: [time n int32][price f64][level i64][size f32][watermark i64] = 32 B.
+// KEYED records: [time n int32][price f64][level i64][size f32][watermark i64] = 32 B
+// (with ?mark=rect, [x0 f32][x1 f32][base f32] follow size: 44 B).
 // `phase` shifts the wave, so a rewrite of the same keys carries new sizes.
 function records(from: number, to: number, wm: number, phase = 0): Uint8Array {
-  const out = new Uint8Array((to - from) * PRICES * 32);
+  const out = new Uint8Array((to - from) * PRICES * RECORD_BYTES);
   const dv = new DataView(out.buffer);
   let o = 0;
   for (let n = from; n < to; n++)
@@ -104,8 +123,13 @@ function records(from: number, to: number, wm: number, phase = 0): Uint8Array {
       dv.setFloat64(o + 4, priceOf(p), true);
       dv.setBigInt64(o + 12, BigInt(l), true);
       dv.setFloat32(o + 20, sizeAt(n + phase, p, l), true);
-      dv.setBigInt64(o + 24, BigInt(wm), true);
-      o += 32;
+      if (bars) {
+        dv.setFloat32(o + 24, priceOf(p) - BAR_HALF, true);
+        dv.setFloat32(o + 28, priceOf(p) + BAR_HALF, true);
+        dv.setFloat32(o + 32, 0, true);
+      }
+      dv.setBigInt64(o + RECORD_BYTES - 8, BigInt(wm), true);
+      o += RECORD_BYTES;
     }
   return out;
 }
@@ -131,8 +155,9 @@ type State = {
   rewritten: boolean; // ENC-1830: the ?rewrite=<ms> rewrite has landed
   steps: number;
   ready: boolean;
+  clicks: Array<{ x: number; y: number; hit: PickResult }>; // ENC-1881, ?mark=rect
 };
-const state: State = { outcomes: [], playing: params.get('play') === '1', regionIn: false, rewritten: false, steps: 0, ready: false };
+const state: State = { outcomes: [], playing: params.get('play') === '1', regionIn: false, rewritten: false, steps: 0, ready: false, clicks: [] };
 (window as unknown as { __manifestPlay: State }).__manifestPlay = state;
 
 const canvas = document.getElementById('c') as HTMLCanvasElement;
@@ -178,6 +203,16 @@ if (params.get('region') !== '0' && !control) {
     state.regionIn = true;
     host.markDirty();
   }, 1500);
+}
+
+// ENC-1881: with `?mark=rect`, every click on the canvas is picked and its
+// result kept in state.clicks — the mark's id and the row under the cursor.
+if (bars) {
+  canvas.addEventListener('click', (e) => {
+    const x = (e.offsetX * canvas.width) / canvas.clientWidth;
+    const y = (e.offsetY * canvas.height) / canvas.clientHeight;
+    void host.pickAsync(x, y).then((hit) => state.clicks.push({ x, y, hit }));
+  });
 }
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;

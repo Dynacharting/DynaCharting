@@ -1679,6 +1679,10 @@ console.log("\n[manifest] font.resource@1 (ENC-1796)");
 console.log("\n[surface] render/pick present (browser-validated, not run here)");
 assert(typeof host.render === "function", "render() present");
 assert(typeof host.pick === "function", "pick() present");
+// ENC-1881: the rest of the last pick's result. They do not suspend; with no
+// pick yet, both are the C++ "none" sentinel.
+assert(host.pickInstanceIndex() === -1, "pickInstanceIndex() present, -1 before any pick");
+assert(host.pickRowId() === -1, "pickRowId() present, -1 before any pick");
 assert(typeof host.dispose === "function", "dispose() present");
 assert(typeof host.framebuffer === "function", "framebuffer() present");
 

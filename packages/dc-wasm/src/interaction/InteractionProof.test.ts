@@ -290,7 +290,7 @@ describe("ENC-640 · end-to-end on the real EventSurface (attach)", () => {
   // per-instance refinement is the proof's CPU hit-test (wasm pick = drawItemId only).
   const makeEngine = () => ({
     pickAsync: vi.fn(async (x: number, y: number) =>
-      x >= 0 && x <= 400 && y >= 0 && y <= 400 ? { drawItemId: DRAW_ITEM_ID } : null,
+      x >= 0 && x <= 400 && y >= 0 && y <= 400 ? { drawItemId: DRAW_ITEM_ID, instanceIndex: null, rowId: null } : null,
     ),
   });
   // 400px canvas ↔ data [0,4]: 100px per data unit.

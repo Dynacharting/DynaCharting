@@ -115,6 +115,13 @@ export interface DcEngineHostInstance {
   };
   render(w: number, h: number): number | Promise<number>;
   pick(w: number, h: number, x: number, y: number): number | Promise<number>;
+  /** ENC-1881: the last pick's DawnPickResult::instanceIndex (-1 == none). For a
+   *  manifest mark it is the hit row, in the source's shown, sorted rows. Does not
+   *  suspend; read it right after `pick` resolves. */
+  pickInstanceIndex(): number;
+  /** ENC-1881: the last pick's DawnPickResult::rowId — the durable row id from the
+   *  PickInstanceTable (-1 == none; always -1 for a manifest mark today). */
+  pickRowId(): number;
   dispose(): void;
   framebuffer(): Uint8Array;
   framebufferWidth(): number;
