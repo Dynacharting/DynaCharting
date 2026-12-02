@@ -15,6 +15,7 @@
 #include "dc/scene/Types.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -1057,9 +1058,11 @@ DawnPickResult DawnPickBackend::renderPick(GpuDevice& device, const Scene& scene
             drawInstanceIndexItem(device, scene, gpu, *hit, viewW, viewH);
         device.endRenderPass();
 
+        std::fprintf(stderr, "DBG1846 hit=%u pipe=%s drew=%d\n", id, hit->pipeline.c_str(), drew);
         if (drew) {
           std::uint8_t ipx[4] = {0, 0, 0, 0};
           device.readPixel(pickX, pickY, ipx);
+          std::fprintf(stderr, "DBG1846 ipx=%u,%u,%u,%u\n", ipx[0], ipx[1], ipx[2], ipx[3]);
           const std::uint32_t enc = static_cast<std::uint32_t>(ipx[0]) |
                                     (static_cast<std::uint32_t>(ipx[1]) << 8) |
                                     (static_cast<std::uint32_t>(ipx[2]) << 16);
