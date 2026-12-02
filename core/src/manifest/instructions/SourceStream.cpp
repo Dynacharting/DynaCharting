@@ -102,9 +102,26 @@ std::vector<ParamSpec> params() {
                     "(value = base + n * step, like a bar number), `full` the value "
                     "(the event-time key's as exact grid steps from the first value "
                     "the stream delivers; any other key's narrowed to f32). Absent: "
-                    "the form the records carry.")
-          .map(ParamSpec::of("form", kParamString, "`full` or `compact`.")
-                   .oneOf({"full", "compact"})),
+                    "the form the records carry. For an ORDERED key whose schema "
+                    "offers no compact form but declares a grid, the view declares "
+                    "one: `{\"form\":\"compact\",\"base\":<value>}` holds n = (value - "
+                    "base) / grid, with the schema's grid as the step; the records "
+                    "still carry the full value, and region requests stay in the "
+                    "key's own units. Refused when the schema offers its own compact "
+                    "form or no grid.")
+          .map(ParamSpec::of("form", kParamString | kParamObject,
+                             "`full` or `compact`, or a declared compact form.")
+                   .oneOf({"full", "compact"})
+                   .record({
+                       ParamSpec::of("form", kParamString, "`compact`.")
+                           .req()
+                           .oneOf({"compact"}),
+                       ParamSpec::of("base", kParamNumber | kParamString,
+                                     "Step 0's value, in the key's own units: an INT64 "
+                                     "key's as an integer literal or a decimal string "
+                                     "(both exact), a FLOAT64 key's as a number.")
+                           .req(),
+                   })),
   };
 }
 

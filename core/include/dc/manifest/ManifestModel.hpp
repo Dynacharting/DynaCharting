@@ -158,6 +158,20 @@ struct ManifestModel {
     std::vector<std::string> streamKeys;
     enum class KeyForm { Full, Compact };
     std::unordered_map<std::string, KeyForm> keyForm;
+    // ENC-1895 (Nick, 2026-12-02; amends SPEC D-m) — a compact base the VIEW
+    // declares for a key whose schema offers no compact form but has a grid:
+    // `keyForm: {"time": {"form": "compact", "base": <value>}}`. The step is the
+    // schema's grid. Held as written (like discover.start@1's bounds) and read in
+    // the key's dtype where the manifest meets the schema (the binding), which
+    // then treats the key as offering that compact form, carried FULL.
+    struct DeclaredBase {
+      bool isText{false};
+      bool isInt{false};
+      double num{0.0};
+      std::int64_t i{0};
+      std::string text;
+    };
+    std::unordered_map<std::string, DeclaredBase> keyBase;
     bool keyed() const { return !streamKeys.empty(); }
   };
 
