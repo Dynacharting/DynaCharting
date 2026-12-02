@@ -160,6 +160,13 @@ key as base + n * step), INT64 exact as a decimal string. A queued call's comes 
 outcome. Every decoded record counts, one that lost the merge too; regions and `[x][fields]`
 streams report none. It is the engine's own decode: never re-read a frame outside it.
 
+**The merged keyed state is readable for tests and diagnosis only (ENC-1891, LIMITATIONS.md
+DC-L-1891).** `diagnosticKeyedState(stream)` (C++ binding, Embind, `EngineHost`) is a read-only
+copy of the per-key merge: per KEYED source, one row per held key tuple in tuple order, with every
+declared key exact (INT64 as a decimal string, `bigint` in TS), the winning watermark and the bound
+field values. It renders nothing and changes nothing; `EngineHost` returns null while a render is
+in flight or calls are queued. It is for conformance checks (ENC-1791) — never draw from it.
+
 CMake options: `DC_BUILD_TESTS` (default ON), `DC_WARNINGS_AS_ERRORS` (default OFF), `DC_FETCH_DAWN` (default OFF — see below).
 
 **Note:** Only RapidJSON is needed under `./third_party` for the default build. It is a git
@@ -254,7 +261,7 @@ bash scripts/check-wasm-size.sh   # ok   wasm size 2036150 B (2.04 MB) of budget
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
 LIMITATIONS.md DC-L-1112).** The browser surface is **47 methods** on the single
-Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (ENC-1881 added `pickInstanceIndex`, `pickRowId`; ENC-1795 added `setPlayInput`, `playState`; ENC-1785 added `ingestRegionRanges`; it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
+Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (ENC-1891 added the diagnostic `diagnosticKeyedState`; ENC-1881 added `pickInstanceIndex`, `pickRowId`; ENC-1795 added `setPlayInput`, `playState`; ENC-1785 added `ingestRegionRanges`; it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
 `setViewportInput`, `viewportState`, `getRenderBufferBytes`, `renderBufferVersion`, and ENC-1696
 `setPixelRatio`, `guideWarnings`), and the module holds **87 of `libdc.a`'s 199 translation units** (ENC-1795, whose `play.frames@1` is `PlayFrames.cpp`; 86 of 198 at ENC-1786, whose `discover.start@1` is `DiscoverStart.cpp`; 85 of 197 at ENC-1784, whose per-key merge brings in `KeyedRecords.cpp`; 84 of 197 at ENC-1783, which did not extract it; 84 of 196 at ENC-1796, which added `manifestFont` and `FontResource.cpp`; 83 of 195 at ENC-1718; 80 of 192 at ENC-1696, 76 of 188 at
 ENC-1698, 73 of 185 at ENC-1695, 71 of 183 at ENC-1697, 66 of 178 at
