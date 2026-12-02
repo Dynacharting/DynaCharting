@@ -20,14 +20,7 @@
 // DawnDevice::createBindGroup), so no scene state is mutated.
 //
 // PICKABLE PIPELINES (matches the GL pickable set exactly):
-//   pickFlat       — triSolid@1, triAA@1, triGradient@1   (TriangleList)
-//   pickFlatLines  — line2d@1                              (LineList)
-//   pickFlatPoints — points@1                              (PointList)
-//     ENC-1859: the three flat pipelines share one shader and differ only in
-//     topology, which is the VISIBLE backend's — so a 1 px line or dot is hit
-//     exactly on the pixels it draws (the ENC-1257 rule) and nowhere else. They
-//     used to share one TriangleList pipeline, which filled every three vertices
-//     of a line or dot chart as a triangle (LIMITATIONS.md DC-L-1846 item 3).
+//   pickFlat       — triSolid@1, line2d@1, points@1, triAA@1, triGradient@1
 //   pickInstRect   — instancedRect@1, texturedQuad@1
 //   pickInstCandle — instancedCandle@1
 //   pickLineAA     — lineAA@1
@@ -79,9 +72,8 @@ struct DawnPickResult {
 
 class DawnPickBackend {
  public:
-  /// Build the pick pipelines (flat triangles / lines / points, instRect,
-  /// instCandle, lineAA, and the colour/index variants) on the (Normal, None)
-  /// variant. Returns false if any pipeline failed to compile.
+  /// Build the four pick pipelines (flat / instRect / instCandle / lineAA) on the
+  /// (Normal, None) variant. Returns false if any pipeline failed to compile.
   bool init(GpuDevice& device);
 
   /// ENC-627 (C1): the per-DrawItem row-id side table. Register a DrawItem's
@@ -133,9 +125,7 @@ class DawnPickBackend {
                              int viewH);
 
   // One pick pipeline per geometry kind (see header comment).
-  PipelineHandle pickFlat_{};        // TriangleList
-  PipelineHandle pickFlatLines_{};   // LineList  (line2d@1, ENC-1859)
-  PipelineHandle pickFlatPoints_{};  // PointList (points@1, ENC-1859)
+  PipelineHandle pickFlat_{};
   PipelineHandle pickInstRect_{};
   PipelineHandle pickInstCandle_{};
   PipelineHandle pickLineAA_{};

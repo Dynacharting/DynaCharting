@@ -54,23 +54,12 @@ std::int32_t toOriginalInstanceIndex(const Scene& scene, CpuBufferStore& gpu,
       reinterpret_cast<const std::uint32_t*>(idx)[gatheredIdx]);
 }
 
-// True for the non-instanced "flat" pick pipelines (pos2 geometry, always with
-// the id color). Mirrors GL drawPick's first branch.
+// True for the non-instanced "flat" pick pipelines (pos2 geometry, drawn as
+// triangles/lines/points but always with the id color). Mirrors GL drawPick's
+// first branch.
 bool isFlatPipeline(const std::string& p) {
   return p == "triSolid@1" || p == "line2d@1" || p == "points@1" ||
          p == "triAA@1" || p == "triGradient@1";
-}
-
-// ENC-1859: the topology the VISIBLE backend draws a flat pipeline with, so the
-// pick footprint is the drawn footprint (the ENC-1257 rule). line2d@1 is a
-// LineList and points@1 a PointList (DawnLine2dBackend / DawnPointsBackend), each
-// 1 px wide on Dawn (DC-L-1830 item 2); the rest are TriangleLists. Filling them
-// all as triangles hit-tested every three vertices of a line or dot chart as the
-// triangle between them (LIMITATIONS.md DC-L-1846 item 3).
-PrimitiveTopology flatTopologyOf(const std::string& p) {
-  if (p == "line2d@1") return PrimitiveTopology::Lines;
-  if (p == "points@1") return PrimitiveTopology::Points;
-  return PrimitiveTopology::Triangles;
 }
 
 // ---- Pick WGSL shaders (flat id color; mirror the GL kPick* shaders) --------
@@ -355,7 +344,7 @@ fn fs_main(@location(0) @interpolate(flat) idx1 : u32) -> @location(0) vec4<f32>
 )WGSL";
 
 PipelineHandle makeFlatPipeline(GpuDevice& device, const char* wgsl,
-                                const char* name, PrimitiveTopology topology) {
+                                const char* name) {
   VertexAttribute attr;
   attr.location = 0;
   attr.componentCount = 2;
@@ -371,7 +360,7 @@ PipelineHandle makeFlatPipeline(GpuDevice& device, const char* wgsl,
   desc.vertexSource = wgsl;
   desc.vertexBuffers = &layout;
   desc.vertexBufferCount = 1;
-  desc.topology = topology;
+  desc.topology = PrimitiveTopology::Triangles;
   desc.blend = DeviceBlendMode::Normal;
   desc.clip = ClipMode::None;
   return device.createPipeline(desc);
@@ -407,13 +396,7 @@ PipelineHandle makeRect4Pipeline(GpuDevice& device, const char* wgsl,
 }  // namespace
 
 bool DawnPickBackend::init(GpuDevice& device) {
-  pickFlat_ = makeFlatPipeline(device, kPickFlatWgsl, "pickFlat",
-                               PrimitiveTopology::Triangles);
-  // ENC-1859: line2d@1 / points@1 keep their visible topology (flatTopologyOf).
-  pickFlatLines_ = makeFlatPipeline(device, kPickFlatWgsl, "pickFlatLines",
-                                    PrimitiveTopology::Lines);
-  pickFlatPoints_ = makeFlatPipeline(device, kPickFlatWgsl, "pickFlatPoints",
-                                     PrimitiveTopology::Points);
+  pickFlat_ = makeFlatPipeline(device, kPickFlatWgsl, "pickFlat");
 
   pickInstRect_ = makeRect4Pipeline(device, kPickInstRectWgsl, "pickInstRect",
                                     /*uniformBytes*/ 64);
@@ -527,8 +510,7 @@ bool DawnPickBackend::init(GpuDevice& device) {
     idxInstPointColor_ = device.createPipeline(desc);
   }
 
-  return pickFlat_.valid() && pickFlatLines_.valid() &&
-         pickFlatPoints_.valid() && pickInstRect_.valid() &&
+  return pickFlat_.valid() && pickInstRect_.valid() &&
          pickInstCandle_.valid() && pickLineAA_.valid() &&
          pickInstRectColor_.valid() && pickInstPointColor_.valid() &&
          idxInstRect_.valid() && idxInstRectColor_.valid() &&
@@ -715,20 +697,15 @@ void DawnPickBackend::drawPickItem(GpuDevice& device, const Scene& scene,
     uniforms[1].name = "u_color";
     uniforms[1].data = idColor;
 
-    // ENC-1859: the visible backend's topology, so the footprint is the drawn one.
-    const PrimitiveTopology topo = flatTopologyOf(di.pipeline);
-    const PipelineHandle pipe = topo == PrimitiveTopology::Lines    ? pickFlatLines_
-                                : topo == PrimitiveTopology::Points ? pickFlatPoints_
-                                                                    : pickFlat_;
     BindGroupDesc bg;
-    bg.pipeline = pipe;
+    bg.pipeline = pickFlat_;
     bg.vertexBuffers = &gb.vertexBuffer;
     bg.vertexBufferCount = 1;
     bg.uniforms = uniforms;
     bg.uniformCount = 2;
     BindGroupHandle group = device.createBindGroup(bg);
     if (!group.valid()) return;
-    device.bindPipeline(pipe);
+    device.bindPipeline(pickFlat_);
     DrawParams params;
     params.vertexCount = gb.vertexCount;
     device.draw(group, params);
