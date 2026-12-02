@@ -2892,7 +2892,21 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ---
 
-## DC-L-1846 — Dawn picking: a manifest mark's id does not survive the pick, and points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846)* 🟠
+## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858)* 🟠
+
+> **ENC-1858 (2026-12-01):** item (2) is **RETIRED**. The id pass no longer writes a DrawItem's
+> id into the pixel; it writes the item's **1-based ordinal in that pass's walk** and maps the
+> decoded ordinal back through a per-pass table (`DawnPickBackend::pickOrder_`) to the full id,
+> and `DawnPickResult::drawItemId` is a `dc::Id` (it was `uint32_t`). So the id can be anything
+> 64 bits hold, and only the *number of pickable items in one pass* is bounded by the pixel's 24
+> bits (16,777,215; an item past that is not drawn into the pick pass, so it cannot be hit rather
+> than aliasing another). Proved by `dc_enc1846_pick_redraw` part A, extended: the manifest
+> `mark.rect` DrawItem `0x70000011` must pick as itself, with `instanceIndex` naming the hit row
+> (row 0 = key 1000 before and after its rewrite, row 1 = key 1010), and `GeometryClicked` must
+> carry `0x70000011`. Red against `22ce120`'s backend — 5 failures, the hit decoding as `17` with
+> instance −1 — and green with the fix, on Vulkan / RTX 3070 Ti. `rowId` stays −1 for a manifest
+> mark: `ManifestSceneBinding` registers no `PickInstanceTable` rows, and nothing in this ticket
+> asked it to; the instance index is the row in the source's sorted order.
 
 > **ENC-1846 (2026-12-01):** item (1) is **RETIRED**. `DawnPickBackend`'s per-geometry pick
 > buffers are now stamped with the `CpuBufferStore` versions they were built from and rebuilt on a
@@ -2910,12 +2924,12 @@ frames; (6) literal domains or `fit.fixed@1`.
    pick pipeline, not only the flat ones the ticket named: a `mark.rect` (`instancedRect@1`) had it
    too. A `latestPerBucket` rewrite, a keyed merge or a `play.frames@1` frame drew its new rows and
    picked its old ones.
-2. **A manifest mark's DrawItem id does not survive the pick.** The pick pass encodes an id as
-   24-bit RGB, and a manifest's ids start at `ManifestSceneBinding::kIdBase` = `0x70000000`. So a
-   pick of a manifest mark decodes only the id's low 24 bits — measured by part A: the mark's
-   DrawItem `0x70000011` picks as `17`. `scene.getDrawItem(17)` is null, so the per-instance pass
-   never runs (`instanceIndex` −1), `rowId` is −1, and `GeometryClicked` carries the wrong target.
-   Hit-or-miss is still decidable (non-zero vs zero), which is all part A asserts.
+2. ~~**A manifest mark's DrawItem id does not survive the pick.**~~ RETIRED by ENC-1858 (above).
+   It was: the pick pass encoded an id as 24-bit RGB, and a manifest's ids start at
+   `ManifestSceneBinding::kIdBase` = `0x70000000`, so a pick of a manifest mark decoded only the
+   id's low 24 bits — the mark's DrawItem `0x70000011` picked as `17`. `scene.getDrawItem(17)` was
+   null, so the per-instance pass never ran (`instanceIndex` −1), `rowId` was −1, and
+   `GeometryClicked` carried the wrong target.
 3. **`points@1` and `line2d@1` are picked as filled triangles.** Every flat pipeline goes through
    one `pickFlat` pipeline created with `PrimitiveTopology::Triangles`, while the visible backends
    draw a PointList / LineList, so consecutive vertex triples are hit-tested as the triangle between
@@ -2930,20 +2944,20 @@ frames; (6) literal domains or `fit.fixed@1`.
 ```bash
 grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 4 (0 before ENC-1846)
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
-  ctest --test-dir build-dawn -R dc_enc1846_pick_redraw --output-on-failure  # passes; prints
-                                                                  # "id=0x70000011, decodable by pick as 17" (item 2)
-grep -n 'kIdBase = ' core/include/dc/manifest/ManifestSceneBinding.hpp       # 0x70000000 (item 2)
+  ctest --test-dir build-dawn -R dc_enc1846_pick_redraw --output-on-failure  # passes; part A picks
+                                                                  # id=1879048209 (0x70000011) instance=0 (item 2, retired)
+grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 5 (0 before ENC-1858; item 2)
 grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
 grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
 ```
 Falsification, run once by hand: restoring `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at
-`49d189d`) turns `dc_enc1846_pick_redraw` red — 7 failures.
+`49d189d`) turns `dc_enc1846_pick_redraw` red — 7 failures. Restoring `22ce120`'s
+`DawnPickBackend.cpp` (the raw-id encoding) under ENC-1858's extended test turns it red — 5
+failures, all in part A.
 
-**Working around it.** (2) Pick a manifest view by position, not by id: a non-zero
-`drawItemId` means "a mark is here", and the view's own scales map the position back to data.
-(3) None. (4) Re-create the renderer after a rewrite.
+**Working around it.** (3) None. (4) Re-create the renderer after a rewrite.
 
-**Ticket.** ENC-1858 for (2); ENC-1859 for (3); ENC-1860 for (4).
+**Ticket.** ENC-1858 for (2) (done); ENC-1859 for (3); ENC-1860 for (4).
 
 **Verified at** `49d189d` + the ENC-1846 branch, 2026-12-01 — the re-checks above as shown; the
 render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
