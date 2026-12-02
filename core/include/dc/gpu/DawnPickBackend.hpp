@@ -77,6 +77,21 @@ struct DawnPickResult {
   std::int32_t rowId{-1};
 };
 
+/// ENC-1859: the pixels a pointer position addresses, inclusive, in the pick
+/// target's (readback) coordinates. A pointer reports positions in CSS pixels,
+/// so at a device pixel ratio d one position covers a d x d block of canvas
+/// pixels; the host passes that block. A hairline mark (points@1 / line2d@1,
+/// drawn 1 px wide — isHairlinePipeline) is hit if it lights ANY pixel of the
+/// cell; every other mark only at the exact pick pixel. Of the candidates the
+/// topmost (latest in scene order) wins. A cell of one pixel is the old pick.
+struct DawnPickCell {
+  int x0{0}, y0{0}, x1{0}, y1{0};
+};
+
+/// ENC-1859: pipelines drawn 1 px wide on Dawn (no point size / line width,
+/// DC-L-1830 item 2), whose pick widens to the pointer's cell (DawnPickCell).
+bool isHairlinePipeline(const std::string& pipeline);
+
 class DawnPickBackend {
  public:
   /// Build the pick pipelines (flat triangles / lines / points, instRect,
