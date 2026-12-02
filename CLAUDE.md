@@ -242,7 +242,7 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 1995631 B (2.00 MB) of budget 70000000 B … headroom …  (ENC-1881; 1995276 B at ENC-1858, 1994650 B at ENC-1846, 1993309 B at ENC-1838, 1987590 B at ENC-1830, 1986391 B at ENC-1795, 1947717 B at ENC-1786, 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
+bash scripts/check-wasm-size.sh   # ok   wasm size 1995663 B (2.00 MB) of budget 70000000 B … headroom …  (ENC-1881; 1995276 B at ENC-1858, 1994650 B at ENC-1846, 1993309 B at ENC-1838, 1987590 B at ENC-1830, 1986391 B at ENC-1795, 1947717 B at ENC-1786, 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,

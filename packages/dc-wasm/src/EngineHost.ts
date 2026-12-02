@@ -47,7 +47,8 @@ import {
 } from "./thumbnail";
 import { EventSurface, type EventSurfaceOptions } from "./interaction/EventSurface";
 
-// ---- Public types: re-exported to MATCH @repo/engine-host exactly ----------
+// ---- Public types: re-exported to match @repo/engine-host (retired), except ----
+// ---- PickResult, which since ENC-1881 also carries the row ------------------
 /**
  * A hit, or null for a miss. Mirrors the C++ `dc::DawnPickResult` (ENC-1881):
  *   - `drawItemId` — the hit DrawItem's full id (a manifest mark's id included).
@@ -1329,7 +1330,8 @@ export class EngineHost {
           /* ignore transient pick failures */
         });
     }
-    return this.lastPick;
+    // A copy: the caller may keep or change it without touching lastPick.
+    return this.lastPick ? { ...this.lastPick } : null;
   }
 
   // -------------------- interaction event surface (ENC-634/D4) --------------

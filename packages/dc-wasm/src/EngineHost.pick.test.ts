@@ -281,6 +281,32 @@ describe("EngineHost: a pick reports the row, not just the mark (ENC-1881)", () 
     expect(t.reentries).toEqual([]);
   });
 
+  it("the row is read before the gate opens, not under the frame that takes it", async () => {
+    // Releasing a pick starts a due frame at once (ENC-1873), and core.render()
+    // suspends: a read of the row after the release would enter the core
+    // mid-render, the corruption the gate exists to prevent.
+    const t = harness();
+    t.hp.running = true;
+    const p = t.host.pickAsync(10, 20);
+    await flush();
+    t.hp.frameDirty = true; // data arrived while the pick was suspended
+    t.picks[0].hit(1879048209, 5, -1);
+    await expect(p).resolves.toEqual({ drawItemId: 1879048209, instanceIndex: 5, rowId: null });
+    expect(t.renders).toHaveLength(1); // the frame did take the gate on release
+    expect(t.reentries).toEqual([]);
+  });
+
+  it("the sync pick() hands out a copy, not the host's own result", async () => {
+    const t = harness();
+    const p = t.host.pickAsync(10, 20);
+    await flush();
+    t.picks[0].hit(9, 3, -1);
+    await p;
+    const a = t.host.pick(10, 20)!;
+    a.instanceIndex = 99;
+    expect(t.host.pick(10, 20)).toEqual({ drawItemId: 9, instanceIndex: 3, rowId: null });
+  });
+
   it("a miss is null, whatever the core held from an earlier hit", async () => {
     const t = harness();
     const a = t.host.pickAsync(1, 1);

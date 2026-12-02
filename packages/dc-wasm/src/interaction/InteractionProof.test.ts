@@ -287,7 +287,7 @@ describe("ENC-640 · enter/exit/update transitions on data change", () => {
 // ============================================================================
 describe("ENC-640 · end-to-end on the real EventSurface (attach)", () => {
   // A fake pick engine: any in-bounds pixel hits the instanced DrawItem; the
-  // per-instance refinement is the proof's CPU hit-test (wasm pick = drawItemId only).
+  // per-instance refinement is the proof's CPU hit-test (this proof predates the wasm row, ENC-1881).
   const makeEngine = () => ({
     pickAsync: vi.fn(async (x: number, y: number) =>
       x >= 0 && x <= 400 && y >= 0 && y <= 400 ? { drawItemId: DRAW_ITEM_ID, instanceIndex: null, rowId: null } : null,

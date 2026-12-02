@@ -24,6 +24,8 @@ const stats = host.getStats();
 
 Re-exports the same types (`EngineStats`, `PickResult`, `TransformParams`,
 `EngineHostHudSink`) and `PIPELINES` / pipeline types as `@repo/engine-host`.
+`PickResult` has since grown the hit row: `{ drawItemId, instanceIndex, rowId }`
+(ENC-1881; `null` where the C++ pick reports -1).
 
 ## How the canvas is bound (WebGPU)
 
