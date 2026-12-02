@@ -402,14 +402,13 @@ void partD() {
                 found, wrongly);
     check(found > 0, "D1: the triangle has edge cells to test");
     // CONTROL: the cell scan really runs in this scene. Find the far dot's pixel
-    // (top-left of the readback, clear of the triangle), then pick its
-    // horizontal neighbour in the same aligned 2x2 cell: only the scan reaches it.
+    // within 2 px of where clip (-0.95, 0.95) lands (readback row (1+y)/2*H,
+    // DC-L05), then pick its horizontal neighbour in the same aligned 2x2 cell:
+    // only the scan reaches it.
     int fx = -1, fy = -1;
-    for (int y = 0; y < H && fx < 0; ++y)
-      for (int x = 0; x < W / 4; ++x)
-        if (y < H / 4 || y >= 3 * H / 4) {
-          if (litAt(f, x, y)) { fx = x; fy = y; break; }
-        }
+    for (int y = row(0.95f) - 2; y <= row(0.95f) + 2 && fx < 0; ++y)
+      for (int x = col(-0.95f) - 2; x <= col(-0.95f) + 2; ++x)
+        if (litAt(f, x, y)) { fx = x; fy = y; break; }
     const dc::DawnPickCell dotCell{fx & ~1, fy & ~1, (fx & ~1) + 1, (fy & ~1) + 1};
     const auto viaCell = fx < 0 ? dc::DawnPickResult{}
                                 : r->renderPick(s.scene, s.store, W, H, fx ^ 1, fy, dotCell);
