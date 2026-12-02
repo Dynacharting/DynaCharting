@@ -401,9 +401,23 @@ void partD() {
     std::printf("  D1: %d edge cells (exact pixel off, another pixel on); %d picked the fill\n",
                 found, wrongly);
     check(found > 0, "D1: the triangle has edge cells to test");
-    check(dotCells == 1,
-          "CONTROL: D1: the cell scan ran — the far dot is hit from its cell, off its pixel (" +
-              std::to_string(dotCells) + " cell)");
+    // CONTROL: the cell scan really runs in this scene. Find the far dot's pixel
+    // (top-left of the readback, clear of the triangle), then pick its
+    // horizontal neighbour in the same aligned 2x2 cell: only the scan reaches it.
+    int fx = -1, fy = -1;
+    for (int y = 0; y < H && fx < 0; ++y)
+      for (int x = 0; x < W / 4; ++x)
+        if (y < H / 4 || y >= 3 * H / 4) {
+          if (litAt(f, x, y)) { fx = x; fy = y; break; }
+        }
+    const dc::DawnPickCell dotCell{fx & ~1, fy & ~1, (fx & ~1) + 1, (fy & ~1) + 1};
+    const auto viaCell = fx < 0 ? dc::DawnPickResult{}
+                                : r->renderPick(s.scene, s.store, W, H, fx ^ 1, fy, dotCell);
+    std::printf("  D1: far dot at (%d,%d); %d cells hit it off its pixel; its neighbour (%d,%d) "
+                "with the cell -> %llu\n",
+                fx, fy, dotCells, fx ^ 1, fy, static_cast<unsigned long long>(viaCell.drawItemId));
+    check(fx >= 0 && viaCell.drawItemId == 6,
+          "CONTROL: D1: the cell scan runs — the far dot is hit from its cell, off its pixel");
     check(wrongly == 0, "ACCEPTANCE: a fill is not widened to the cell (exact pixel only)");
   }
   const std::vector<float> fill = {-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1};
