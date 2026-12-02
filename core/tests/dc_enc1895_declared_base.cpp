@@ -172,6 +172,7 @@ dc::ManifestSceneBinding::FrameResult live(Host& h, const std::vector<Rec>& rs) 
   return h.mb.ingestFrame(f.data(), f.size());
 }
 std::vector<float> column(const Host& h, const char* col) {
+  if (!h.mb.manifest()) return {};  // refused at load: nothing held
   const auto id = h.mb.manifest()->columnBufferId("d", col);
   if (!id) return {};
   const auto cs = h.mb.columnSource();
@@ -272,7 +273,8 @@ void testStart() {
   const auto qs = h.mb.takeRegionRequests();
   check(qs.size() == 1 && qs[0].x0 == 870.0 && qs[0].x1 == 931.0,
         "one request, steps [870, 931) from the declared base: " + fmtq(qs));
-  check(qs.size() == 1 && qs[0].ranges.size() == 1 && qs[0].ranges[0].name == "time" &&
+  if (qs.size() != 1) return;
+  check(qs[0].ranges.size() == 1 && qs[0].ranges[0].name == "time" &&
             qs[0].ranges[0].lo.i == at(870) && qs[0].ranges[0].hi.i == at(930),
         "its range is time [14:30, 15:30] in ns, inclusive (61 one-minute buckets)");
   // The reply, FULL ns records, lands at its steps with no live data.
