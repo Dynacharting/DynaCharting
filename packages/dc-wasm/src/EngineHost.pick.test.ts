@@ -321,3 +321,33 @@ describe("EngineHost: a pick reports the row, not just the mark (ENC-1881)", () 
     expect(t.host.pick(2, 2)).toBeNull();
   });
 });
+
+// ENC-1859: a pointer names a CSS pixel, which at devicePixelRatio d covers d x d
+// canvas pixels; the pick is handed that whole cell so a 1 px dot or line lit
+// anywhere in it can be clicked. (Which marks widen is the core's rule.)
+describe("EngineHost: a pick covers the pointer's CSS pixel (ENC-1859)", () => {
+  it("pointerCell: the canvas pixels one CSS pixel covers", () => {
+    expect(pointerCell(10, 300, 300)).toEqual({ lo: 10, hi: 10 }); // ratio 1
+    expect(pointerCell(10, 300, 0)).toEqual({ lo: 10, hi: 10 }); // no layout size
+    expect(pointerCell(358, 600, 300)).toEqual({ lo: 358, hi: 359 }); // ratio 2
+    expect(pointerCell(359, 600, 300)).toEqual({ lo: 358, hi: 359 }); // same CSS pixel
+    expect(pointerCell(360, 600, 300)).toEqual({ lo: 360, hi: 361 }); // the next one
+    expect(pointerCell(599.9, 600, 300)).toEqual({ lo: 598, hi: 599 }); // clamped to the edge
+    // ratio 1.5: CSS pixel 1 covers [1.5, 3) -> canvas pixels 1 and 2.
+    expect(pointerCell(1.5, 450, 300)).toEqual({ lo: 1, hi: 2 });
+    expect(pointerCell(3, 450, 300)).toEqual({ lo: 3, hi: 4 }); // CSS 2 covers [3, 4.5)
+  });
+
+  it("at ratio 2 the cell is the 2x2 block, its rows in readback order", async () => {
+    const t = harness(600, 400);
+    (t.hp.canvas as { clientWidth: number; clientHeight: number }).clientWidth = 300;
+    (t.hp.canvas as { clientWidth: number; clientHeight: number }).clientHeight = 200;
+    // CSS (179, 50) -> canvas (358, 100): presented rows 100..101 are readback
+    // rows 299..298 (h-1-y), so the exact pixel is the cell's TOP readback row.
+    const p = t.host.pickAsync(358, 100);
+    await flush();
+    expect(t.picks[0].args).toEqual([600, 400, 358, 299, 358, 298, 359, 299]);
+    t.picks[0].resolve(0);
+    await p;
+  });
+});
