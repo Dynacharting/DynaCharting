@@ -2564,7 +2564,9 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
         } else if (mine != in.newBases.end()) {
           p.base = mine->second;
         } else {
-          p.base = keyColumnBase(key, kc.keys[p.index].i64[0]);
+          // The value itself, not floored to the grid: a grid is a width with
+          // no declared origin (treaty StreamKey.grid), so none is invented.
+          p.base = kc.keys[p.index].i64[0];
           in.newBases.emplace_back(bk, p.base);
         }
       }

@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:dca5f688b31b158a`
+- Fingerprint: `fnv1a64:cb4cb04211c3b2e3`
 - 36 instructions in 12 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -1738,7 +1738,7 @@ Example:
 
 Category: **scale**
 
-A time scale over an i64 epoch-ms `timestamp` column, or over a source.stream@1 source's ordinal `x` lane (its bar number). Timestamps: domain maths runs in f64 against a CPU-held base epoch, so positions never pass through an overflowing f32 epoch-ms. A stream's x: the stream schema's timeBasis gives each bar its wall-clock time, t = baseMs + x * periodMs, and axis ticks are placed and labelled in that time; the domain, a literal `domain` and the view window stay in bars (the x lane's units). A stream whose schema has no timeBasis is refused by name. A KEYED stream's event-time key: its clock is the key's declared encoding (int64 nanoseconds of event time) — in compact form the column is the step count n and t = base + n * step; in full form it is whole grid steps (1 ns with no grid) from the first value the stream delivers, floored to the grid, and the clock carries that base; the domain and window stay in the column's units. Any other key is refused by name. One scale maps timestamps or one stream column's clock, not both. Binds the first `domainFrom` field.
+A time scale over an i64 epoch-ms `timestamp` column, or over a source.stream@1 source's ordinal `x` lane (its bar number). Timestamps: domain maths runs in f64 against a CPU-held base epoch, so positions never pass through an overflowing f32 epoch-ms. A stream's x: the stream schema's timeBasis gives each bar its wall-clock time, t = baseMs + x * periodMs, and axis ticks are placed and labelled in that time; the domain, a literal `domain` and the view window stay in bars (the x lane's units). A stream whose schema has no timeBasis is refused by name. A KEYED stream's event-time key: its clock is the key's declared encoding (int64 nanoseconds of event time) — in compact form the column is the step count n and t = base + n * step; in full form it is whole grid steps (1 ns with no grid) from the first value the stream delivers, and the clock carries that base; the domain and window stay in the column's units. Any other key is refused by name. One scale maps timestamps or one stream column's clock, not both. Binds the first `domainFrom` field.
 
 | param | type | required | constraints | doc |
 |---|---|---|---|---|

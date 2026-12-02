@@ -402,32 +402,27 @@ int main() {
   }
 
   // ===== H. an off-grid first value (review finding) ======================
+  // A grid is a bucket WIDTH with no declared origin (treaty StreamKey.grid),
+  // so the base is the first value itself, never floored to an invented
+  // origin: on-grid bars after an off-grid first record hold exact half steps.
   {
-    std::printf("H. the base is floored to the grid\n");
+    std::printf("H. an off-grid first value is the base, unfloored\n");
     Host h;
     h.mb.registerStreamSchema(schema(kMinNs));
     check(h.mb.load(manifest()).ok(), "H: loads");
-    // First a record 30 s past the 14:03 grid line, then on-grid bars.
     std::vector<Bar> bs{{kBaseNs + 30 * kSecNs, 100.0f, 1}};
     for (const Bar& b : bars(kBaseNs + kMinNs, kMinNs, 3)) bs.push_back(b);
     const auto f = frame(records(bs, false));
     check(h.mb.ingestFrame(f.data(), f.size()).result.ok(), "H: ingests");
     const auto col = column(h, "bars", "time");
-    check(col == std::vector<float>{0.5f, 1.f, 2.f, 3.f},
-          "H: base floored to 14:03, so on-grid bars are whole steps (0.5 1 2 3) [" +
-              (col.size() == 4 ? str(col[0]) + " " + str(col[1]) : std::string("?")) + "]");
+    check(col == std::vector<float>{0.f, 0.5f, 1.5f, 2.5f},
+          "H: 14:03:30 is the base; 14:04, 14:05, 14:06 are 0.5, 1.5, 2.5 steps, exactly");
     double b = 0, p = 0;
-    check(h.mb.scaleClock("xt", b, p) && b == static_cast<double>(kBaseMs),
-          "H: the clock's base is the floored 14:03");
-    check(dc::keyColumnBase(dc::StreamKey{}, std::numeric_limits<std::int64_t>::min()) ==
-              std::numeric_limits<std::int64_t>::min(),
-          "H: keyColumnBase at INT64_MIN with unit 1 is the value");
-    dc::StreamSchema s;
-    dc::parseStreamSchema(schema(kMinNs), s);
-    check(dc::keyColumnBase(s.keys[0], -kMinNs - 1) == -2 * kMinNs &&
-              dc::keyColumnBase(s.keys[0], std::numeric_limits<std::int64_t>::min() + 5) ==
-                  std::numeric_limits<std::int64_t>::min() + 5,
-          "H: negative values floor down; a floor past INT64_MIN keeps the value");
+    bool times = h.mb.scaleClock("xt", b, p) && col.size() == 4;
+    const double want[4] = {kBaseMs + 30000.0, kBaseMs + 60000.0, kBaseMs + 120000.0,
+                            kBaseMs + 180000.0};
+    for (int i = 0; times && i < 4; ++i) times = b + col[i] * p == want[i];
+    check(times, "H: the clock maps each to its exact ms");
   }
 
   std::printf(g_fail ? "FAILED: %d\n" : "ALL PASSED\n", g_fail);
