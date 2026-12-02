@@ -516,56 +516,21 @@ bool DawnPickBackend::init(GpuDevice& device) {
          idxInstPointColor_.valid();
 }
 
-namespace {
+DawnPickBackend::GeoBuffers& DawnPickBackend::ensureGeoBuffers(
+    GpuDevice& device, const Scene& scene, CpuBufferStore& gpu,
+    const DrawItem& di) {
+  const Id geometryId = di.geometryId;
+  for (auto& kv : geoBuffers_) {
+    if (kv.first == geometryId) return kv.second;
+  }
 
-// ENC-1846: the draw counts the VISIBLE backend for `pipeline` uses, so the pick
-// footprint is the drawn footprint (the ENC-1257 rule) after a rewrite or a
-// regrow too. line2d / points / triSolid / triGradient (ENC-569, ENC-1830) and
-// lineAA count what the CURRENT bytes hold; the rest count the geometry's
-// declared vertexCount / indexCount. Always clamped to what the bytes hold, so
-// a declared count larger than the buffer never reads past it.
-std::uint32_t pickVertexCount(const std::string& pipeline, const Geometry& geo,
-                              std::uint32_t bytes, std::uint32_t stride) {
-  const std::uint32_t held = stride > 0 ? bytes / stride : 0;
-  const bool fromBytes = pipeline == "line2d@1" || pipeline == "points@1" ||
-                         pipeline == "triSolid@1" || pipeline == "triGradient@1" ||
-                         pipeline == "lineAA@1";
-  return fromBytes ? held : std::min(geo.vertexCount, held);
-}
-std::uint32_t pickIndexCount(const std::string& pipeline, const Geometry& geo,
-                             std::uint32_t idxBytes) {
-  const std::uint32_t held = idxBytes / static_cast<std::uint32_t>(sizeof(std::uint32_t));
-  const bool fromBytes = pipeline == "line2d@1" || pipeline == "points@1" ||
-                         pipeline == "triSolid@1" || pipeline == "triGradient@1" ||
-                         pipeline == "lineAA@1";
-  return fromBytes ? held : std::min(geo.indexCount, held);
-}
-
-}  // namespace
-
-// ENC-1846: (re)build gb from the geometry's CURRENT CPU bytes — the mirror of
-// DawnLine2dBackend::buildGeoBuffers (ENC-569). Destroys what it replaces and
-// records the source versions it was built from.
-void DawnPickBackend::buildGeoBuffers(GpuDevice& device, const Scene& scene,
-                                      CpuBufferStore& gpu, const DrawItem& di,
-                                      GeoBuffers& gb) {
-  if (gb.vertexBuffer.valid()) device.destroyBuffer(gb.vertexBuffer);
-  if (gb.indexBuffer.valid()) device.destroyBuffer(gb.indexBuffer);
-  gb = GeoBuffers{};
-
-  const Geometry* geo = scene.getGeometry(di.geometryId);
-  gb.vtxVersion = geo ? gpu.getCpuDataVersion(geo->vertexBufferId) : 0;
-  gb.idxVersion = geo ? gpu.getCpuDataVersion(geo->indexBufferId) : 0;
-  gb.built = true;
+  GeoBuffers gb;
+  const Geometry* geo = scene.getGeometry(geometryId);
   if (geo) {
     const std::uint8_t* vtx = gpu.getCpuData(geo->vertexBufferId);
     const std::uint32_t vtxBytes = gpu.getCpuDataSize(geo->vertexBufferId);
     const std::uint8_t* idx =
         (geo->indexBufferId != 0) ? gpu.getCpuData(geo->indexBufferId) : nullptr;
-    const std::uint32_t idxCount =
-        idx ? pickIndexCount(di.pipeline, *geo,
-                             gpu.getCpuDataSize(geo->indexBufferId))
-            : 0;
     const bool indexed =
         (geo->indexBufferId != 0 && geo->indexCount > 0 && idx != nullptr);
 
@@ -587,11 +552,9 @@ void DawnPickBackend::buildGeoBuffers(GpuDevice& device, const Scene& scene,
         };
         if (indexed) {
           const auto* indices = reinterpret_cast<const std::uint32_t*>(idx);
-          for (std::uint32_t i = 0; i < idxCount; ++i) pushVertex(indices[i]);
+          for (std::uint32_t i = 0; i < geo->indexCount; ++i) pushVertex(indices[i]);
         } else {
-          const std::uint32_t n =
-              pickVertexCount(di.pipeline, *geo, vtxBytes, srcStride);
-          for (std::uint32_t i = 0; i < n; ++i) pushVertex(i);
+          for (std::uint32_t i = 0; i < geo->vertexCount; ++i) pushVertex(i);
         }
       }
       if (!pos.empty()) {
@@ -612,7 +575,7 @@ void DawnPickBackend::buildGeoBuffers(GpuDevice& device, const Scene& scene,
       else if (di.pipeline == "instancedPointColor@1") recStride = 16;  // Point4Color
 
       if (indexed) {
-        const std::uint32_t count = idxCount;
+        const std::uint32_t count = geo->indexCount;
         const auto* indices = reinterpret_cast<const std::uint32_t*>(idx);
         std::vector<std::uint8_t> scratch(
             static_cast<std::size_t>(count) * recStride, 0);
@@ -641,40 +604,19 @@ void DawnPickBackend::buildGeoBuffers(GpuDevice& device, const Scene& scene,
         // uses Pos2Uv4 (16B) whose first 16B == the quad min/max, so a direct
         // upload + 16B instance stride reads the rect correctly.
         gb.vertexBuffer = device.createBuffer(vtxBytes, vtx, vtxBytes);
-        gb.instanceCount = pickVertexCount(di.pipeline, *geo, vtxBytes, recStride);
+        gb.instanceCount = geo->vertexCount;
         if (recStride == 24 && di.pipeline == "instancedCandle@1") {
           const std::size_t drawnBytes = std::min<std::size_t>(
-              vtxBytes, static_cast<std::size_t>(gb.instanceCount) * 24);
+              vtxBytes, static_cast<std::size_t>(geo->vertexCount) * 24);
           gb.pitchData = barPitchFromRecords(vtx, drawnBytes, 24, 0);
           gb.nominalHalfData = medianRecordField(vtx, drawnBytes, 24, 20);
         }
       }
     }
   }
-}
 
-DawnPickBackend::GeoBuffers& DawnPickBackend::ensureGeoBuffers(
-    GpuDevice& device, const Scene& scene, CpuBufferStore& gpu,
-    const DrawItem& di) {
-  GeoBuffers* gb = nullptr;
-  for (auto& kv : geoBuffers_) {
-    if (kv.first == di.geometryId) { gb = &kv.second; break; }
-  }
-  if (!gb) {
-    geoBuffers_.emplace_back(di.geometryId, GeoBuffers{});
-    gb = &geoBuffers_.back().second;
-  }
-
-  // ENC-1846: rebuild when the source bytes moved (DawnLine2dBackend's rule).
-  const Geometry* geo = scene.getGeometry(di.geometryId);
-  const std::uint64_t vtxVer =
-      geo ? gpu.getCpuDataVersion(geo->vertexBufferId) : 0;
-  const std::uint64_t idxVer =
-      geo ? gpu.getCpuDataVersion(geo->indexBufferId) : 0;
-  if (!gb->built || vtxVer != gb->vtxVersion || idxVer != gb->idxVersion) {
-    buildGeoBuffers(device, scene, gpu, di, *gb);
-  }
-  return *gb;
+  geoBuffers_.emplace_back(geometryId, gb);
+  return geoBuffers_.back().second;
 }
 
 void DawnPickBackend::drawPickItem(GpuDevice& device, const Scene& scene,
