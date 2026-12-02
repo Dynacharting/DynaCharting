@@ -2892,6 +2892,64 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ---
 
+## DC-L-1846 — Dawn picking: a manifest mark's id does not survive the pick, and points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846)* 🟠
+
+> **ENC-1846 (2026-12-01):** item (1) is **RETIRED**. `DawnPickBackend`'s per-geometry pick
+> buffers are now stamped with the `CpuBufferStore` versions they were built from and rebuilt on a
+> bump — `DawnLine2dBackend`'s ENC-569 rule — and each pipeline's draw count mirrors its visible
+> backend (bytes held for line2d / points / triSolid / triGradient / lineAA; the declared count,
+> clamped to the bytes, for the rest). Proved by `dc_enc1846_pick_redraw`: (A) a keyed per-key
+> merge moves one `mark.rect` row in place through `ManifestSceneBinding`; (B) a `triSolid@1`
+> buffer is rewritten in place (the flat path `points@1` and `line2d@1` share); (C) an
+> `instancedRect@1` record moves and the per-instance index pass resolves it. Each picks once to
+> warm the cache, then requires a hit at the new position and a miss at the old one, with controls
+> that frame 1 is the opposite. Red against `origin/main`'s backend (7 failures: every acceptance
+> check on all three paths, plus warm ≠ cold), green with the fix, on Vulkan / RTX 3070 Ti.
+
+1. ~~**A rewritten mark is hit-tested at its first rows.**~~ RETIRED (above). It covered **every**
+   pick pipeline, not only the flat ones the ticket named: a `mark.rect` (`instancedRect@1`) had it
+   too. A `latestPerBucket` rewrite, a keyed merge or a `play.frames@1` frame drew its new rows and
+   picked its old ones.
+2. **A manifest mark's DrawItem id does not survive the pick.** The pick pass encodes an id as
+   24-bit RGB, and a manifest's ids start at `ManifestSceneBinding::kIdBase` = `0x70000000`. So a
+   pick of a manifest mark decodes only the id's low 24 bits — measured by part A: the mark's
+   DrawItem `0x70000011` picks as `17`. `scene.getDrawItem(17)` is null, so the per-instance pass
+   never runs (`instanceIndex` −1), `rowId` is −1, and `GeometryClicked` carries the wrong target.
+   Hit-or-miss is still decidable (non-zero vs zero), which is all part A asserts.
+3. **`points@1` and `line2d@1` are picked as filled triangles.** Every flat pipeline goes through
+   one `pickFlat` pipeline created with `PrimitiveTopology::Triangles`, while the visible backends
+   draw a PointList / LineList, so consecutive vertex triples are hit-tested as the triangle between
+   them — the pick footprint is not the drawn footprint. Found by reading the code while writing the
+   test; not yet measured.
+4. **Two visible backends still cache forever.** `DawnTriAABackend` and `DawnTexturedQuadBackend`
+   have no version check, so a rewritten `triAA@1` / `texturedQuad@1` draws its first bytes. No
+   manifest mark reaches either pipeline.
+
+**Re-check.**
+```bash
+grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 4 (0 before ENC-1846)
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+  ctest --test-dir build-dawn -R dc_enc1846_pick_redraw --output-on-failure  # passes; prints
+                                                                  # "id=0x70000011, decodable by pick as 17" (item 2)
+grep -n 'kIdBase = ' core/include/dc/manifest/ManifestSceneBinding.hpp       # 0x70000000 (item 2)
+grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
+grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
+```
+Falsification, run once by hand: restoring `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at
+`49d189d`) turns `dc_enc1846_pick_redraw` red — 7 failures.
+
+**Working around it.** (2) Pick a manifest view by position, not by id: a non-zero
+`drawItemId` means "a mark is here", and the view's own scales map the position back to data.
+(3) None. (4) Re-create the renderer after a rewrite.
+
+**Ticket.** ENC-1858 for (2); ENC-1859 for (3); ENC-1860 for (4).
+
+**Verified at** `49d189d` + the ENC-1846 branch, 2026-12-01 — the re-checks above as shown; the
+render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
+(`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
+
+---
+
 ## DC-L-1830 — A `points@1` point is 1 px on the Dawn renderer: `pointSize` and a `mark.point`'s `size` are ignored *(item 1 — a changed buffer drew its first bytes forever — RETIRED by ENC-1830)* 🟡
 
 > **ENC-1830 (2026-12-01):** item (1) is **RETIRED**. `DawnPointsBackend` now has
