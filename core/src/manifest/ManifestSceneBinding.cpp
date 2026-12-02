@@ -2044,7 +2044,8 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
           return ManifestResult{ManifestStatus::BadParam,
                                 label + ": keyForm prefers 'compact' for key '" + k +
                                     "', but the stream's schema declares no compact form "
-                                    "for it (a manifest never invents an encoding, D-m)",
+                                    "for it (a manifest never invents an encoding, D-m)" +
+                                    declareBaseHint(s.keys[static_cast<std::size_t>(ki)]),
                                 src.id, "data.sources['" + src.id + "'].keyForm"};
         }
       }
@@ -2068,7 +2069,8 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
       if (k.kind != StreamKey::Kind::Ordered)
         why = "is CATEGORICAL (frames are an ordered key's steps)";
       else if (!k.compactOffered)
-        why = "declares no compact form, so it has no step: one compact step is one frame";
+        why = "declares no compact form, so it has no step: one compact step is one frame" +
+              declareBaseHint(k);
       if (!why.empty()) {
         return ManifestResult{ManifestStatus::BadParam,
                               label + ": " + play.instruction + " plays key '" + k.name +
@@ -2122,7 +2124,8 @@ ManifestResult ManifestSceneBinding::checkStreamBinding(const Manifest& m,
                                        ? "prefer `keyForm: {\"" + k.name + "\": \"compact\"}`"
                                        : std::string("the stream's schema declares no compact "
                                                      "form for it (a key with no steps has no "
-                                                     "bars to discover)")),
+                                                     "bars to discover)") +
+                                             declareBaseHint(k)),
                               src.id, "discover"};
       }
     } else if (const auto* d = dk; d && !s.keyed() && !s.hasTimeBasis) {
