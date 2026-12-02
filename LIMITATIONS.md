@@ -25,28 +25,31 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **227** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **53 render
+**Claim.** `cmake -B build && ctest --test-dir build` runs **228** tests and builds **no
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **54 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
 **Why it bites.** "228/228 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 53 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 54 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 281  — all tests that exist
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 282  — all tests that exist
 grep -c '^add_test('  build/core/CTestTestfile.cmake     # 228  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **53** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2302-2965` — verified by counting, not assumed: 53 `add_test(` inside that
-one block, 228 outside, 281 total — restamped by ENC-1838 on 2026-12-01 at `e6e4d57`+ENC-1838,
-which added the default-build `dc_enc1838_keyed_exact` (the gap stays 53). (It was `2294-2957`,
+All **54** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2302-2977` — verified by counting, not assumed: 54 `add_test(` inside that
+one block, 228 outside, 282 total — restamped by ENC-1846 on 2026-12-01 at `49d189d`+ENC-1846,
+which added the Dawn-only `dc_enc1846_pick_redraw` and so moved the **gap** from 53 to 54 with the
+registered half unchanged (this restamp also corrects the Claim's "227", stale since ENC-1838).
+(It was `2302-2965`, 228/281, at ENC-1838's stamp, which added the default-build
+`dc_enc1838_keyed_exact` (the gap stayed 53); `2294-2957`,
 227/280, at ENC-1830's stamp, which added the Dawn-only `dc_enc1830_points_redraw` and so moved the
 **gap** from 52 to 53 with the registered half unchanged; `2294-2944`, 227/279, at ENC-1795's stamp; `2285-2935`, 226/278, at ENC-1786's stamp; `2226-2876`, 220/272, at ENC-1784's stamp, and stale by the time of ENC-1786; `2218-2868`, 219/271, at ENC-1783's stamp; `2194-2844`, 217/269, at ENC-1796's stamp; ENC-1796 found it reading 200/252 and `2021-2671`, stale since before ENC-1693. It was `2021-2671` at ENC-1709's stamp, `2007-2657` before ENC-1709, `1994-2644` before ENC-1691, `1986-2636` before ENC-1680, `1916-2489` at ENC-1249's stamp and `1899-…` before
 that — **re-derive the range, do not quote it.** The four `if (DC_HAS_DAWN)` guards are at 274,
@@ -121,7 +124,7 @@ number changed nothing about what the default build proves.
 **And ENC-1249 is the case that shows why the gap matters rather than merely being untidy.** The
 tier-0 check (`scripts/tier0.sh` -> `dc_enc1249_tier0_truthful`) is the one that asserts a chart
 depicts its data — that a rising series rises. It is a claim about pixels, so it needs the
-renderer, so it is inside the 53. A green default `ctest` therefore proves nothing about tier 0
+renderer, so it is inside the 54. A green default `ctest` therefore proves nothing about tier 0
 either. The check exits **3** (never 0) when no adapter comes up, and `scripts/tier0.sh` turns
 that into exit 2 "CANNOT RUN", precisely so it cannot join the class of things this entry is
 about.
