@@ -507,6 +507,10 @@ export class EngineHost {
     this.manifestFontInFlight = "";
     this.manifestFontLoaded = "";
     this.lastErrors = [];
+    // Picks waiting for the gate resolve to null rather than hang (ENC-1873).
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const wake of waiters) wake();
   }
 
   /** Alias matching engine-host callers that use dispose() naming. */
@@ -1379,7 +1383,7 @@ export class EngineHost {
     // as core.render() (ENC-1873): wait out whatever suspending call is in
     // flight, then hold the gate so nothing else enters the core until the
     // pick resolves. Re-checked after every wake — another waiter may win.
-    while (this.rendering) {
+    while (this.rendering && this.core) {
       await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
     }
     const core = this.core;
