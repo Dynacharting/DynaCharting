@@ -2914,7 +2914,7 @@ frames; (6) literal domains or `fit.fixed@1`.
 > CDP clicks on bars 0, 1, 7, 13, 18, 19 (and 13 near its top) report `1879048209` with
 > `instanceIndex` equal to the bar, the gap between bars 7 and 8 reports `null`; the same run
 > with `origin/main`'s `EngineHost.ts` and wasm reports the id only (7 failures).
-> `EngineHost.pick.test.ts`'s ENC-1881 block is 4 of 5 red against `origin/main`'s `EngineHost.ts`.
+> `EngineHost.pick.test.ts`'s ENC-1881 block is 4 of its first 5 red against `origin/main`'s `EngineHost.ts`; a read of the row after the gate opens turns its gate-order case red.
 
 > **ENC-1873 (2026-12-02):** item (5) is **RETIRED**, and it was three bugs on one path, all in
 > TypeScript — the wasm is unchanged. (a) **The trap.** `core.pick()` suspends under ASYNCIFY exactly
@@ -3018,7 +3018,7 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
 grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 7 (0 before ENC-1858; item 2)
 grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
 grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
-npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 13 passed (5 red before ENC-1873; item 5;
+npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 15 passed (5 red before ENC-1873; item 5;
                                                              # the ENC-1881 block 4 of 5 red before it)
 node packages/dc-wasm/scripts/validate-node.mjs | grep pickInstanceIndex  # PASS (ENC-1881 export)
 # item 5, live: showcase dev server + Chrome with the harness's three hardware flags, then in the
@@ -3528,7 +3528,7 @@ above as shown, plus `pnpm test` 520/520 and `validate-node.mjs` PASS.
 >
 > **Restamped by ENC-1881 (2026-12-02):** `pickInstanceIndex` and `pickRowId` bring the surface to
 > **46 methods**; the census still reads **87 of 199** members extracted, probe == committed artifact
-> byte for byte (sha256 `18c45c94…`), the zero-code subsystem list unchanged.
+> byte for byte (sha256 `ad7c13bd…`), the zero-code subsystem list unchanged.
 >
 > **Restamped by ENC-1795 (2026-12-01):** `setPlayInput` and `playState` bring the surface to
 > **44 methods**; the census reads **87 of 199** members extracted (`PlayFrames.cpp` added), probe
