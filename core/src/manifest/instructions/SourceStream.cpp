@@ -45,6 +45,13 @@
 // `full` the value itself; absent, the form the records carry. The binding
 // refuses a preference the schema does not offer (the manifest never invents an
 // encoding, D-m). LIMITATIONS.md DC-L-1784.
+//
+// ENC-1895 (Nick, 2026-12-02 call; amends D-m) — the one exception: the view
+// manifest DECLARES a compact base for a gridded key whose schema offers no
+// compact form, `keyForm: {"time": {"form": "compact", "base": <value>}}`. The
+// step is the schema's grid; the records still carry the full value. krn's
+// manifest says how to compute, not what to show, so the base is the view's.
+// LIMITATIONS.md DC-L-1895.
 #include "Builtins.hpp"
 
 #include <algorithm>
@@ -193,6 +200,23 @@ ManifestResult apply(const InstructionNode& node, ManifestModel& m) {
         return {ManifestStatus::BadParam,
                 node.where + ": keyForm names '" + name + "', which is not one of 'keys'"};
       }
+      if (e.value.IsObject()) {
+        // ENC-1895: a declared compact form ({form: compact, base}). The base is
+        // held as written; the binding reads it in the key's dtype.
+        decl.keyForm[name] = ManifestModel::Source::KeyForm::Compact;
+        const auto& b = e.value["base"];
+        ManifestModel::Source::DeclaredBase db;
+        db.isText = b.IsString();
+        db.isInt = !db.isText && b.IsInt64();  // an integer literal, held exactly
+        if (db.isText) {
+          db.text = b.GetString();
+        } else {
+          db.num = b.GetDouble();
+          if (db.isInt) db.i = b.GetInt64();
+        }
+        decl.keyBase[name] = std::move(db);
+        continue;
+      }
       decl.keyForm[name] = std::string(e.value.GetString()) == "compact"
                                ? ManifestModel::Source::KeyForm::Compact
                                : ManifestModel::Source::KeyForm::Full;
@@ -248,7 +272,9 @@ void registerSourceStreamV1(InstructionRegistry& r) {
       "sorted by it, and a record replaces a held row only when its watermark is "
       "higher, never by arrival order (`consume` must be `latestPerBucket`). "
       "`keyForm` picks, per key, the exact step count (`compact`) or the value "
-      "(`full`) among the forms the schema declares.";
+      "(`full`) among the forms the schema declares; for an ordered key whose "
+      "schema offers no compact form but a grid, `{\"form\":\"compact\",\"base\":"
+      "<value>}` declares one (step = the grid; records still arrive full).";
   d.example = R"JSON({"version":"dc-manifest/1","id":"ex-source-stream",
 "data":{"sources":[{"id":"bars","type":"stream","stream":"bars",
   "fields":["o","h","l","c"],"consume":"latestPerBucket"}]},
