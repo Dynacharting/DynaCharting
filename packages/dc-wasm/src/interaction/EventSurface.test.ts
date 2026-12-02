@@ -276,6 +276,28 @@ describe("EventSurface — picks in canvas backing pixels (ENC-1873)", () => {
     expect(pickAsync).toHaveBeenLastCalledWith(20, 60);
   });
 
+  it("offsetX/Y divide by clientWidth/Height, not the transformed rect", async () => {
+    // A 400x300 CSS canvas (800x600 backing) under transform: scale(0.5): its
+    // bounding rect is 200x150, but offsetX/Y are untransformed px.
+    const t = makeTarget();
+    const target = Object.assign(t.target, {
+      width: 800,
+      height: 600,
+      clientWidth: 400,
+      clientHeight: 300,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 150 }),
+    });
+    const { engine, pickAsync } = makeEngine([5]);
+    new EventSurface(target, engine, {});
+    t.dispatch("pointermove", { offsetX: 100, offsetY: 50 });
+    await flush();
+    expect(pickAsync).toHaveBeenLastCalledWith(200, 100);
+    // The clientX/Y fallback is measured against the rect, so divides by it.
+    t.dispatch("pointermove", { clientX: 50, clientY: 25 });
+    await flush();
+    expect(pickAsync).toHaveBeenLastCalledWith(200, 100);
+  });
+
   it("a target with no backing size keeps CSS px", async () => {
     const t = makeTarget();
     const { engine, pickAsync } = makeEngine([5]);
@@ -283,5 +305,42 @@ describe("EventSurface — picks in canvas backing pixels (ENC-1873)", () => {
     t.dispatch("pointermove", { offsetX: 10, offsetY: 30 });
     await flush();
     expect(pickAsync).toHaveBeenLastCalledWith(10, 30);
+  });
+});
+
+// ENC-1873: every hover pick holds the engine (a GPU render + readback), so one
+// per pointermove queued them without bound and starved the chart's frames.
+// Hover picks are now paced: at most one per animation frame, one in flight,
+// always at the latest position.
+describe("EventSurface — hover picks are paced and coalesced (ENC-1873)", () => {
+  it("moves between frames collapse to one pick at the latest position", async () => {
+    const t = makeTarget();
+    const resolvers: Array<(v: { drawItemId: number } | null) => void> = [];
+    const pickAsync = vi.fn(
+      (_x: number, _y: number) =>
+        new Promise<{ drawItemId: number } | null>((r) => resolvers.push(r)),
+    );
+    const s = new EventSurface(t.target, { pickAsync }, {});
+    for (let i = 1; i <= 10; i++) t.dispatch("pointermove", { offsetX: i, offsetY: i });
+    expect(pickAsync).not.toHaveBeenCalled(); // not on the pointer event itself
+    await flush();
+    expect(pickAsync).toHaveBeenCalledTimes(1);
+    expect(pickAsync).toHaveBeenLastCalledWith(10, 10);
+
+    // Moves while that pick is in flight wait for it, then for a frame.
+    for (let i = 11; i <= 20; i++) t.dispatch("pointermove", { offsetX: i, offsetY: i });
+    await flush();
+    expect(pickAsync).toHaveBeenCalledTimes(1);
+    resolvers[0]({ drawItemId: 3 }); // stale: a newer move superseded it
+    await flush();
+    await flush();
+    expect(pickAsync).toHaveBeenCalledTimes(2);
+    expect(pickAsync).toHaveBeenLastCalledWith(20, 20);
+    expect((s.store.getAs("hover", "hover") as HoverState).drawItemId).toBeNull();
+    resolvers[1]({ drawItemId: 9 });
+    await flush();
+    await flush();
+    expect(pickAsync).toHaveBeenCalledTimes(2);
+    expect((s.store.getAs("hover", "hover") as HoverState).drawItemId).toBe(9);
   });
 });

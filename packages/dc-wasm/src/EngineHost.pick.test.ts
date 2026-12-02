@@ -150,8 +150,48 @@ describe("EngineHost: a pick holds the single-flight gate (ENC-1873)", () => {
   });
 });
 
+describe("EngineHost: picks do not starve the chart's frames (ENC-1873)", () => {
+  it("a due frame renders after a pick, before the next waiting pick", async () => {
+    const t = harness();
+    t.hp.running = true;
+    const a = t.host.pickAsync(1, 1);
+    await flush();
+    const b = t.host.pickAsync(2, 2); // waits behind a
+    t.hp.frameDirty = true; // data arrived while a was suspended
+    t.picks[0].resolve(0);
+    await a;
+    await flush();
+    // The frame took the gate first; b is still waiting.
+    expect(t.renders).toHaveLength(1);
+    expect(t.picks).toHaveLength(1);
+    t.renders[0].resolve(1);
+    await flush();
+    expect(t.picks).toHaveLength(2);
+    t.picks[1].resolve(0);
+    await b;
+    expect(t.reentries).toEqual([]);
+  });
+
+  it("a pick suspended across shutdown settles into nothing", async () => {
+    const t = harness();
+    const p = t.host.pickAsync(1, 1);
+    await flush();
+    t.host.shutdown();
+    // The gate is open for a re-init at once, not held by the orphaned pick.
+    expect(t.hp.rendering).toBe(false);
+    t.hp.ready = true;
+    t.hp.core = { pick: () => Promise.resolve(5) };
+    t.hp.canvas = { width: 300, height: 200 };
+    await expect(t.host.pickAsync(1, 1)).resolves.toEqual({ drawItemId: 5 });
+    // The old pick settles late: it neither answers nor overwrites lastPick.
+    t.picks[0].resolve(99);
+    await expect(p).resolves.toBeNull();
+    expect(t.hp.lastPick).toBe(5);
+  });
+});
+
 describe("EngineHost: a pick reads the row under the presented pixel (ENC-1873)", () => {
-  it("presented (x, y) picks readback row h-1-y (DC-L05)", async () => {
+  it("presented (x, y) picks readback row h-1-y (DC-L05), flooring to the pixel", async () => {
     const t = harness(300, 200);
     const p = t.host.pickAsync(10.4, 0);
     await flush();
@@ -159,9 +199,9 @@ describe("EngineHost: a pick reads the row under the presented pixel (ENC-1873)"
     t.picks[0].resolve(7);
     await p;
 
-    const q = t.host.pickAsync(0, 199);
+    const q = t.host.pickAsync(299.7, 199.6); // the last half-pixel is still the last pixel
     await flush();
-    expect(t.picks[1].args).toEqual([300, 200, 0, 0]);
+    expect(t.picks[1].args).toEqual([300, 200, 299, 0]);
     t.picks[1].resolve(0);
     await q;
   });

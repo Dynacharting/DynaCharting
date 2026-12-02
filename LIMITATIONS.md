@@ -2915,7 +2915,15 @@ frames; (6) literal domains or `fit.fixed@1`.
 > the vertical mirror of the pixel clicked; `pickAsync` takes a presented pixel and picks row
 > `h-1-y`. (c) **Density.** `EventSurface` passed element-local CSS px, while the pick is in canvas
 > backing px, so at devicePixelRatio 2 a click picked the point at half its coordinates; it now
-> scales by backing size over layout size, for picks only (the brush keeps CSS px). Proved in
+> scales by backing size over layout size, for picks only (the brush keeps CSS px). The independent
+> review found what holding the gate costs: a pick per pointermove held it nearly all the time, and
+> measured in Chrome a playing chart drew **0** frames in 2 s of hovering (20 with the pointer still).
+> Hover picks are now paced by the display — at most one per animation frame, started after that
+> frame's callbacks, one in flight, at the latest position — and a frame that is due renders before
+> the next waiting pick: **20** frames in 2 s of hovering. A call still suspended across `shutdown()`
+> settles into nothing (a generation count) instead of holding the gate of the core that replaced it.
+> Still open, not this ticket: `shutdown()` disposes the core while a call may be suspended in it,
+> as it always has for renders. Proved in
 > Chrome 158 on nvidia / ampere (`adapter.info.isFallbackAdapter` false, the harness's three
 > flags) on `manifest-play.html?play=0&region=0` with the committed `-O3` wasm: a real CDP mouse
 > click on the line through `attachInteraction()` puts `1879048209` (`0x70000011`) in the
