@@ -2564,7 +2564,7 @@ ManifestResult ManifestSceneBinding::gatherKeyed(const StreamSchema& schema,
         } else if (mine != in.newBases.end()) {
           p.base = mine->second;
         } else {
-          p.base = kc.keys[p.index].i64[0];
+          p.base = keyColumnBase(key, kc.keys[p.index].i64[0]);
           in.newBases.emplace_back(bk, p.base);
         }
       }

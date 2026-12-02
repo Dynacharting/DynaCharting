@@ -339,6 +339,15 @@ std::int64_t keyColumnUnit(const StreamKey& k) {
   return k.dtype == StreamKey::Dtype::Int64 && k.hasGrid && k.grid.i > 0 ? k.grid.i : 1;
 }
 
+std::int64_t keyColumnBase(const StreamKey& k, std::int64_t firstValue) {
+  const std::int64_t unit = keyColumnUnit(k);
+  std::int64_t q = firstValue / unit;
+  if (firstValue % unit != 0 && firstValue < 0) --q;  // floor, not truncation
+  const __int128 b = static_cast<__int128>(q) * unit;
+  if (b < std::numeric_limits<std::int64_t>::min()) return firstValue;
+  return static_cast<std::int64_t>(b);
+}
+
 bool streamColumnClock(const StreamSchema& s, const std::string& key, bool compact,
                        double& baseMs, double& periodMs, std::string* why,
                        std::int64_t fullBaseNs) {

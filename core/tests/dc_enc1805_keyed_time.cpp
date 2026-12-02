@@ -21,7 +21,8 @@
 //      (ENC-1838: grid steps from the first value seen).
 //   C. The keyForm preference picks the clock: a FULL-on-wire schema offering
 //      a compact form, preferred `compact`, gets the step-count clock (A's
-//      ticks); a COMPACT-on-wire schema preferred `full` gets the ns clock.
+//      ticks); a COMPACT-on-wire schema preferred `full` gets the full-form
+//      clock (ENC-1838: grid steps from the first value seen).
 //   D. No clock is refused by name, in either order: a key that is not the
 //      event-time key (no declared unit); a manifest loaded first makes that
 //      schema's registration fail.

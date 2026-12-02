@@ -189,6 +189,11 @@ bool streamColumnClock(const StreamSchema& s, const std::string& key, bool compa
 // compact step count.
 bool keyHeldFromBase(const StreamKey& k);
 std::int64_t keyColumnUnit(const StreamKey& k);
+// The base a key is held from, given the first value seen: that value floored
+// to a whole multiple of keyColumnUnit (so later on-grid values are whole units
+// even when the first one is off the grid); the value itself when flooring
+// would leave the int64 range.
+std::int64_t keyColumnBase(const StreamKey& k, std::int64_t firstValue);
 
 // ENC-1785 — one range of a region over a KEYED stream's key space (treaty
 // dataplane.v1 KeyRange, ENC-1759; chart-fill SPEC D-l, D-s (i)). INCLUSIVE
