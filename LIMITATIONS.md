@@ -2707,7 +2707,7 @@ changes nothing. What it does not do:
    `null` while a render is in flight or manifest calls are queued (they have not happened yet):
    read again after they drain.
 4. **A played source (`play.frames@1`) reports every frame's rows**, not the frame drawn.
-5. **Size: +17,534 B of `.wasm`** (2,018,616 → 2,036,150). One Embind method (46 → 47), no new
+5. **Size: +17,814 B of `.wasm`** (2,018,616 → 2,036,430). One Embind method (46 → 47), no new
    translation unit.
 
 **Re-check.**
