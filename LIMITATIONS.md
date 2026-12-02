@@ -2892,7 +2892,7 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ---
 
-## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858)* 🟠
+## DC-L-1846 — Dawn picking: points/lines are picked as triangles, and every browser pick traps *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858)* 🟠
 
 > **ENC-1858 (2026-12-01):** item (2) is **RETIRED**. The id pass no longer writes a DrawItem's
 > id into the pixel; it writes the item's **1-based ordinal in that pass's walk** and maps the
@@ -2939,6 +2939,18 @@ frames; (6) literal domains or `fit.fixed@1`.
    have no version check, so a rewritten `triAA@1` / `texturedQuad@1` draws its first bytes —
    and since ENC-1846 the pick pass hit-tests the NEW bytes, so for these two the mismatch now
    runs the other way (picked where it is not yet drawn). No manifest mark reaches either pipeline.
+5. **Every browser pick traps.** Found by ENC-1858 trying to click a manifest mark in Chrome.
+   In Chrome 149 on a hardware adapter (nvidia / ampere), on the showcase's
+   `manifest-play.html?play=0&region=0`, `await __engine.pickAsync(213, 276)` (a pixel on the
+   line) rejects with `RuntimeError: memory access out of bounds` — at every pixel tried, through
+   `attachInteraction()` with a real mouse click (EventSurface swallows the rejection, so the
+   `selection` signal just stays empty), and with `22ce120`'s committed wasm as well as
+   ENC-1858's. It is not an overlap with the host's in-flight render (a pick that waits it out and
+   holds renders off traps too, first pick on a fresh page) and not `pick`'s `double` return (an
+   `int` debug build traps the same way). In a `-O1 -g` build the top frame is Embind's
+   `dynCall_diiiiii` stub, nothing inside `DcEngineHost::pick`. So the native pick is right (items
+   1, 2) and **no browser user can reach it**. A node run cannot show this: `pick` returns 0 there
+   for want of a device (DC-L07).
 
 **Re-check.**
 ```bash
@@ -2949,19 +2961,24 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
 grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 7 (0 before ENC-1858; item 2)
 grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
 grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
+# item 5: showcase dev server + Chrome with the harness's three hardware flags, then in the
+# page's console on /manifest-play.html?play=0&region=0:
+#   await __engine.pickAsync(213, 276)      // RuntimeError: memory access out of bounds
 ```
 Falsification, run once by hand: restoring `origin/main`'s `DawnPickBackend.{hpp,cpp}` (at
-`49d189d`) turns `dc_enc1846_pick_redraw` red — 7 failures. Restoring `22ce120`'s
-`DawnPickBackend.cpp` (the raw-id encoding) under ENC-1858's extended test turns it red — 5
-failures, all in part A.
+`49d189d`) turns `dc_enc1846_pick_redraw` red — 7 failures. Building ENC-1858's extended test
+against `22ce120`'s `DawnPickBackend.{hpp,cpp}` (the raw-id encoding) turns it red — 5 failures,
+all in part A.
 
-**Working around it.** (3) None. (4) Re-create the renderer after a rewrite.
+**Working around it.** (3) None. (4) Re-create the renderer after a rewrite. (5) None in a
+browser; the native renderer (`DawnSceneRenderer::renderPick`) is unaffected.
 
-**Ticket.** ENC-1858 for (2) (done); ENC-1859 for (3); ENC-1860 for (4).
+**Ticket.** ENC-1858 for (2) (done); ENC-1859 for (3); ENC-1860 for (4); ENC-1873 for (5).
 
-**Verified at** `49d189d` + the ENC-1846 branch, 2026-12-01 — the re-checks above as shown; the
+**Verified at** `22ce120` + the ENC-1858 branch, 2026-12-01 — the re-checks above as shown; the
 render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
-(`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`).
+(`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`); item 5 in Chrome 149 on
+nvidia / ampere. (First verified at `49d189d` + the ENC-1846 branch.)
 
 ---
 

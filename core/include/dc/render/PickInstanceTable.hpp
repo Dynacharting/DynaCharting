@@ -3,7 +3,8 @@
 //
 // WHY
 // ---
-// Today picking returns only a 24-bit per-DrawItem id (DawnPickBackend): an
+// Before C1/ENC-628, picking returned only a per-DrawItem id (DawnPickBackend;
+// a full dc::Id since ENC-1858, a 24-bit one before it): an
 // instanced mark (a treemap, a scatter — one DrawItem, many instances) collapses
 // to ONE id, so "which datum did the user touch?" is unanswerable (RESEARCH §7.3).
 // The encode pass already produces, out of band, one durable row id per emitted
