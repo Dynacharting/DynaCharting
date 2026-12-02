@@ -210,7 +210,7 @@ export class InteractionProof {
    * Resolve the instance under a DATA-space point, or null. Iterates in reverse so
    * the LAST-drawn (topmost) instance wins on overlap — the CPU analogue of the
    * pick pass's front-to-back id resolution. This is the per-instance decode the
-   * shipped wasm cannot do (pick → drawItemId only, see file header).
+   * wasm pick lacked when this was written (it has it since ENC-1881 — see file header).
    */
   resolveInstanceAt(dataX: number, dataY: number): InstanceDatum | null {
     const inst = this.view.instances;

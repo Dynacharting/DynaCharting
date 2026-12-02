@@ -586,8 +586,8 @@ public:
 
   // ---- pick: pick(w,h,x,y) -> drawItemId (0 == miss) --------------------
   // GPU color-ID pick at pixel (x,y) over the scene rendered at (w,h). Mirrors
-  // EngineHost.pick (which returns { drawItemId } | null); the TS wrapper maps
-  // 0 -> null. Brings up the renderer lazily like render().
+  // EngineHost.pick (which returns { drawItemId, instanceIndex, rowId } | null);
+  // the TS wrapper maps 0 -> null. Brings up the renderer lazily like render().
   //
   // ENC-1881: the rest of the DawnPickResult — the hit instance (for a manifest
   // mark, the row in its source's shown, sorted rows) and the durable row id —
@@ -617,6 +617,7 @@ public:
   // EngineHost.shutdown/dispose.
   void dispose() {
     renderer_.reset();
+    lastPick_ = dc::DawnPickResult{};
     framebuffer_.clear();
     fbW_ = fbH_ = 0;
   }
