@@ -3108,16 +3108,21 @@ What it does **not** do:
    writing the test, not changed): one renderer used across two `CpuBufferStore`s that hand out
    the same ids at the same versions serves the second the first's bytes. One store bumps
    versions monotonically, so a browser page cannot hit it; the test uses a renderer per scene.
-6. **At a fractional devicePixelRatio the host's CSS → canvas map is up to ½ canvas px off, so a
-   click one CSS pixel beside a hairline can hit** (open, **ENC-1887**). `EventSurface.pickPx`
-   and the showcase page scale by the canvas's **integer** `clientWidth`, and `pointerCell` follows
-   that ratio to stay consistent with the point it is handed; but at DPR 1.25 the showcase
-   canvas is really 1282.4 CSS px over 1603 canvas px, not 1282. Measured at DPR 1.25 in Chrome:
-   every dot and line cell still hits (20/20, 15/15), but judged by the real geometry 5 of 8
-   clicks exactly one CSS pixel beside the `line2d@1` line hit it, and 13 of 71 empty cells
-   around the dots. Judged by the host's own `clientWidth` model all 61 and 36 empty cells miss,
-   so the cell rule is right and the ratio is the error. Exact-pixel picks of every mark carry the
-   same drift. Integer ratios (1, 2) are unaffected. Workaround: none.
+6. **When the canvas's layout width is not a whole number of CSS px, the host's CSS → canvas map
+   drifts, so a click one CSS pixel beside a hairline can hit** (open, **ENC-1887**).
+   `EventSurface.pickPx` and the showcase page scale by the canvas's **integer** `clientWidth`,
+   and `pointerCell` follows that ratio to stay consistent with the point it is handed; but the
+   real layout width can be fractional — at DPR 1.25 the showcase canvas is 1282.4 CSS px over
+   1603 canvas px, not 1282. The drift grows across the canvas to at most ½ CSS px (DPR / 2
+   canvas px) at the far edge; it can happen at any DPR, including 2, whenever the layout width
+   is fractional. Measured at DPR 1.25 in Chrome: every dot and line cell still hits (20/20,
+   15/15), but judged by the real geometry 5 of 8 clicks exactly one CSS pixel beside the
+   `line2d@1` line hit it, and 13 of 71 empty cells around the dots. Judged by the host's own
+   `clientWidth` model all 61 and 36 empty cells miss, so the cell rule is right and the ratio is
+   the error. Exact-pixel picks of every mark carry the same drift. A whole-number layout width
+   (the DPR 1 and 2 runs above) is unaffected. **Fix EventSurface and `pointerCell` together:**
+   moving only one to a fractional width makes them disagree again (the review measured 1 canvas
+   px unreachable at 640.4 / 640 / 704). Workaround: none.
 
 **Re-check.**
 ```bash
