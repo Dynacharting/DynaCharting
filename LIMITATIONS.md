@@ -2946,7 +2946,7 @@ grep -c getCpuDataVersion core/src/gpu/DawnPickBackend.cpp        # 4 (0 before 
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
   ctest --test-dir build-dawn -R dc_enc1846_pick_redraw --output-on-failure  # passes; part A picks
                                                                   # id=1879048209 (0x70000011) instance=0 (item 2, retired)
-grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 5 (0 before ENC-1858; item 2)
+grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 7 (0 before ENC-1858; item 2)
 grep -n 'PrimitiveTopology::' core/src/gpu/DawnPickBackend.cpp    # every one Triangles (item 3)
 grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
 ```

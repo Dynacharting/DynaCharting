@@ -1,11 +1,13 @@
 // ENC-495 (P3.3) — Dawn/WebGPU GPU color-ID picking (D29.3).
 //
 // The Dawn mirror of GL's renderPick/drawPick + the kPick* shaders
-// (core/src/gl/Renderer.cpp). Pixel-perfect hit testing: each DrawItem's id is
-// encoded as a unique 24-bit RGB color (R=id&0xFF, G=(id>>8)&0xFF,
-// B=(id>>16)&0xFF, each /255) and rendered into a SEPARATE offscreen pick target
+// (core/src/gl/Renderer.cpp). Pixel-perfect hit testing: each pickable DrawItem
+// is encoded as a unique 24-bit RGB color — since ENC-1858 its 1-based ORDINAL in
+// the pass's walk, n (R=n&0xFF, G=(n>>8)&0xFF, B=(n>>16)&0xFF, each /255), not
+// its 64-bit id — and rendered into a SEPARATE offscreen pick target
 // (RenderTargetHandle id 1, via the DawnDevice multi-target support). The pixel
-// under the cursor is read back and decoded to recover the id; id 0 == no hit.
+// under the cursor is read back, decoded to n, and mapped back to the DrawItem's
+// id through the pass's ordinal table; 0 == no hit.
 //
 // PICK-PIPELINE APPROACH (mirrors GL's dedicated pick shaders, one class):
 // GL uses four dedicated pick programs (pickFlat, pickInstRect, pickInstCandle,

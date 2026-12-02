@@ -1,7 +1,8 @@
 // ENC-495 (P3.3) — DawnPickBackend implementation. See header.
 //
-// Renders each pickable DrawItem's id (encoded RGB) into the offscreen pick
-// target and reads back the probed pixel to decode the id. The pick pipelines
+// Renders each pickable DrawItem's walk ordinal (encoded RGB; ENC-1858) into the
+// offscreen pick target, reads back the probed pixel and maps the ordinal back to
+// the DrawItem's id. The pick pipelines
 // reuse the visible backends' vertex GEOMETRY but a FLAT-id fragment color, so
 // the rendered pick buffer is a map of pixel -> DrawItem id (the GL D29.3 design).
 #include "dc/gpu/DawnPickBackend.hpp"
