@@ -311,6 +311,41 @@ export type DiagnosticKeyedState = {
   sources: DiagnosticKeyedSource[];
 };
 
+/**
+ * ENC-1891 — the core's diagnosticKeyedState JSON, with INT64 key values and
+ * watermarks (decimal strings on the wire) as exact `bigint`s.
+ */
+export function parseDiagnosticKeyedState(json: string): DiagnosticKeyedState {
+  type Wire = {
+    stream: string;
+    sources: Array<{
+      source: string;
+      keys: Array<{ name: string; dtype: "INT64" | "FLOAT64" }>;
+      fields: string[];
+      rows: Array<{ key: Array<string | number>; watermark: string; fields: number[] }>;
+      error?: string;
+    }>;
+  };
+  const w = JSON.parse(json) as Wire;
+  return {
+    stream: w.stream,
+    sources: w.sources.map((s) => {
+      const out: DiagnosticKeyedSource = {
+        source: s.source,
+        keys: s.keys,
+        fields: s.fields,
+        rows: s.rows.map((r) => ({
+          key: r.key.map((v, i) => (s.keys[i]?.dtype === "FLOAT64" ? Number(v) : BigInt(v))),
+          watermark: BigInt(r.watermark),
+          fields: r.fields,
+        })),
+      };
+      if (s.error !== undefined) out.error = s.error;
+      return out;
+    }),
+  };
+}
+
 /** The outcome of one manifest-path call. */
 export type ManifestOutcome = {
   op: ManifestOp;
