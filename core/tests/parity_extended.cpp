@@ -83,15 +83,18 @@ static void runPick(const char* name, const SceneBuilder& b, int W, int H,
   bool ok = true;
   for (const auto& row : f.rows) {
     if (g_capture) {
-      std::printf("  [capture %s] probe(%d,%d) expect=%u got=%u\n", name, row.x,
-                  row.y, row.expectId, row.gotId);
+      std::printf("  [capture %s] probe(%d,%d) expect=%llu got=%llu\n", name, row.x,
+                  row.y, static_cast<unsigned long long>(row.expectId),
+                  static_cast<unsigned long long>(row.gotId));
       continue;
     }
     if (!row.match) {
       ok = false;
       std::fprintf(stderr,
-                   "  FAIL [%s] probe(%d,%d) queried y=%d: expect id=%u got id=%u\n",
-                   name, row.x, row.y, row.queriedY, row.expectId, row.gotId);
+                   "  FAIL [%s] probe(%d,%d) queried y=%d: expect id=%llu got id=%llu\n",
+                   name, row.x, row.y, row.queriedY,
+                   static_cast<unsigned long long>(row.expectId),
+                   static_cast<unsigned long long>(row.gotId));
     }
   }
   if (g_capture) { std::printf("[%s] dawn=%s captured\n", name, f.dawnBackend.c_str()); return; }
