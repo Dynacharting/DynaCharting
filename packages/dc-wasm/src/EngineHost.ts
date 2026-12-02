@@ -285,7 +285,19 @@ export class EngineHost {
   // aborts the runtime ("multiple async operations in flight"). This guard
   // serializes renders — a frame that arrives mid-render just leaves frameDirty
   // set so the next tick redraws.
+  //
+  // ENC-1873 — it is the gate for EVERY suspending core call, not only render:
+  // core.pick() suspends the same way (a pick render + readback), and while ANY
+  // suspending call is in flight nothing may enter the core — not another
+  // render, and not a plain sync call either (Embind routes every return through
+  // Asyncify.whenDone() while an operation is suspended, which steals the
+  // suspended call's promise). A pick that did not take this gate let the rAF
+  // tick start core.render() and the page's tick call core.playState() mid-pick,
+  // and every browser pick trapped with "memory access out of bounds".
   private rendering = false;
+  // Callers waiting for the gate above to open (pickAsync). Woken, in order,
+  // each time a suspending call releases it; each re-checks before taking it.
+  private idleWaiters: Array<() => void> = [];
   // Frames rendered at a size the canvas no longer had when they resolved, so
   // painted scaled and redrawn (ENC-1814). A count, for tests and diagnosis.
   private staleFrames = 0;
@@ -1282,14 +1294,10 @@ export class EngineHost {
    */
   pick(x: number, y: number): PickResult {
     if (this.ready && this.core && this.canvas) {
-      const w = this.canvas.width || 1;
-      const h = this.canvas.height || 1;
-      // Fire-and-forget async refresh; update lastPick when it resolves.
-      Promise.resolve(this.core.pick(w, h, Math.round(x), Math.round(y)))
-        .then((id) => {
-          this.lastPick = id > 0 ? id : null;
-          this.hud?.setPick?.(this.lastPick);
-        })
+      // Fire-and-forget async refresh through the single-flight gate
+      // (ENC-1873); pickAsync updates lastPick when it resolves.
+      this.pickAsync(x, y)
+        .then(() => this.hud?.setPick?.(this.lastPick))
         .catch(() => {
           /* ignore transient pick failures */
         });
@@ -1367,11 +1375,39 @@ export class EngineHost {
   /** Async pick that resolves to the fresh result (no staleness). */
   async pickAsync(x: number, y: number): Promise<PickResult> {
     if (!this.ready || !this.core || !this.canvas) return null;
-    const w = this.canvas.width || 1;
-    const h = this.canvas.height || 1;
-    const id = await this.core.pick(w, h, Math.round(x), Math.round(y));
+    // core.pick() suspends (ASYNCIFY), so it takes the same single-flight gate
+    // as core.render() (ENC-1873): wait out whatever suspending call is in
+    // flight, then hold the gate so nothing else enters the core until the
+    // pick resolves. Re-checked after every wake — another waiter may win.
+    while (this.rendering) {
+      await new Promise<void>((resolve) => this.idleWaiters.push(resolve));
+    }
+    const core = this.core;
+    const canvas = this.canvas;
+    if (!this.ready || !core || !canvas) return null; // shut down while waiting
+    const w = canvas.width || 1;
+    const h = canvas.height || 1;
+    this.rendering = true;
+    let id: number;
+    try {
+      id = await core.pick(w, h, Math.round(x), Math.round(y));
+    } finally {
+      this.releaseAsync();
+    }
     this.lastPick = id > 0 ? id : null;
     return this.lastPick !== null ? { drawItemId: this.lastPick } : null;
+  }
+
+  /** Release the single-flight gate a suspending core call held (render or
+   *  pick): apply what was queued while it was suspended, then wake the callers
+   *  waiting for the gate (ENC-1873). */
+  private releaseAsync(): void {
+    this.rendering = false;
+    // Drain any control/data that arrived while the call was suspended.
+    this.drainQueued();
+    const waiters = this.idleWaiters;
+    this.idleWaiters = [];
+    for (const wake of waiters) wake();
   }
 
   // -------------------- stats / debug --------------------
@@ -1449,9 +1485,7 @@ export class EngineHost {
     try {
       status = await core.render(w, h);
     } finally {
-      this.rendering = false;
-      // Drain any control/data that arrived while the render was suspended.
-      this.drainQueued();
+      this.releaseAsync();
     }
     if (status !== 1) {
       this.lastErrors.push({
