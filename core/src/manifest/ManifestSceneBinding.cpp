@@ -2489,6 +2489,7 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
       keyedIn = false;
     } else {
       records += keyedRecords;
+      out.extents = std::move(extents);  // ENC-1890: the keyed records are in
       // ENC-1785: live keyed records discover their steps along each source's
       // discover key, contiguous with the live data before them — the [x]
       // layout's rule (noteLiveAppend), on the step column. Every record seen
@@ -2526,6 +2527,28 @@ ManifestSceneBinding::FrameResult ManifestSceneBinding::ingestFrame(const std::u
     }
   }
   return out;
+}
+
+std::string ManifestSceneBinding::extentsJson(const std::vector<StreamExtent>& extents) {
+  std::string out = "[";
+  for (const StreamExtent& e : extents) {
+    if (out.size() > 1) out += ",";
+    std::string name;
+    for (unsigned char c : e.stream) {
+      if (c == '"' || c == '\\') {
+        name += '\\';
+        name += static_cast<char>(c);
+      } else if (c < 0x20) {
+        char buf[8];
+        std::snprintf(buf, sizeof buf, "\\u%04x", c);
+        name += buf;
+      } else {
+        name += static_cast<char>(c);
+      }
+    }
+    out += R"({"stream":")" + name + R"(","ranges":)" + keyRangesJson(e.ranges) + "}";
+  }
+  return out + "]";
 }
 
 std::size_t ManifestSceneBinding::rowCount(const std::string& sourceId) const {
