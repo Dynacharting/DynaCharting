@@ -136,7 +136,14 @@ class DawnPickBackend {
 
   // Per-geometry scratch GPU buffers for the pick draw, keyed by geometryId.
   // The flat path uploads the raw pos2-strided vertex buffer; the instanced
-  // paths upload the gathered (D26) instance subset. Created lazily and reused.
+  // paths upload the gathered (D26) instance subset. Created lazily and reused
+  // while the source bytes are unchanged.
+  //
+  // ENC-1846: stamped with the CpuBufferStore versions they were built from and
+  // rebuilt on a bump — DawnLine2dBackend's ENC-569 rule. Before it they were
+  // cached forever, so a mark whose rows were rewritten in place (a
+  // latestPerBucket rewrite, a keyed per-key merge, a play.frames@1 frame) was
+  // drawn at its new rows and hit-tested at its first ones.
   struct GeoBuffers {
     BufferHandle vertexBuffer{};   // flat: pos2 vertices; inst: instance records
     BufferHandle indexBuffer{};    // flat indexed draw only (instanced gathers CPU-side)
@@ -150,8 +157,14 @@ class DawnPickBackend {
     // same gathered records, same as DawnInstancedCandleBackend::GeoBuffers.
     float pitchData{0.0f};
     float nominalHalfData{0.0f};
+    // ENC-1846: the source versions these buffers were built from.
+    std::uint64_t vtxVersion{0};
+    std::uint64_t idxVersion{0};
+    bool built{false};
   };
   std::vector<std::pair<Id, GeoBuffers>> geoBuffers_;
+  void buildGeoBuffers(GpuDevice& device, const Scene& scene,
+                       CpuBufferStore& gpu, const DrawItem& di, GeoBuffers& gb);
   GeoBuffers& ensureGeoBuffers(GpuDevice& device, const Scene& scene,
                                CpuBufferStore& gpu, const DrawItem& di);
 
