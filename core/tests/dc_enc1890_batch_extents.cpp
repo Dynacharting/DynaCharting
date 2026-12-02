@@ -33,6 +33,7 @@
 #include "dc/scene/Scene.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
