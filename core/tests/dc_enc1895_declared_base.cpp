@@ -334,9 +334,10 @@ void testPlay() {
   check(has(ps, R"("frame":874)") && has(ps, "\"value\":\"" + i64s(at(874)) + "\"") &&
             has(ps, R"("held":[870,874])") && has(ps, R"("rows":3,"heldRows":15)"),
         "following frame 874 = base + 874 * grid, 3 of 15 rows shown — " + ps);
-  check(h.mb.setPlayInput(R"({"op":"seek","frame":871})").ok() &&
-            has(h.mb.playJson(), "\"value\":\"" + i64s(at(871)) + "\""),
-        "seek 871 shows 14:31 — " + h.mb.playJson());
+  const bool sought = h.mb.setPlayInput(R"({"op":"seek","frame":871})").ok();
+  const std::string ps2 = h.mb.playJson();
+  check(sought && has(ps2, R"("frame":871)") && has(ps2, "\"value\":\"" + i64s(at(871)) + "\""),
+        "seek 871 shows 14:31 — " + ps2);
   // Without the base the same play is refused, and says how to declare one.
   Host r;
   r.mb.registerStreamSchema(schema());
@@ -354,7 +355,8 @@ void testAxis() {
   const auto lr = h.mb.load(manifest(decl(q(kBase)), "", "", xt));
   check(lr.ok(), "scale.time@1 over the declared key loads [" + lr.message + "]");
   double b = 0, p = 0;
-  check(h.mb.scaleClock("sx", b, p) && b == 1792627200000.0 && p == 60000.0,
+  const bool clocked = h.mb.scaleClock("sx", b, p);
+  check(clocked && b == 1792627200000.0 && p == 60000.0,
         "clock: baseMs = the declared base, periodMs = the grid (" + std::to_string(b) + ", " +
             std::to_string(p) + ")");
 }
@@ -385,7 +387,7 @@ void testRefusals() {
        "a schema offering its own compact form is never overridden");
   both(schema("", "{}", false), manifest(decl(q(kBase))), "declares no grid",
        "a key with no grid has no step");
-  both(schema("", "{}", true, true), manifest(decl(q(kBase))), "CATEGORICAL",
+  both(schema("", "{}", false, true), manifest(decl(q(kBase))), "CATEGORICAL",
        "a CATEGORICAL key");
   both(schema(), manifest(decl(R"("17926e14")")), "is not a decimal int64",
        "an unreadable base");
