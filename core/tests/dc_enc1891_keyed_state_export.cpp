@@ -122,7 +122,8 @@ std::string manifest(const std::string& sources, const std::string& play = "") {
   {"id":"sy","type":"linear","range":"height"}],
 "marks":[{"id":"pts","type":"point","from":"book",
    "encoding":{"x":{"scale":"sx","field":"price"},"y":{"scale":"sy","field":"size"}}}],
-"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":20}])";
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":20}],
+"follow":{"type":"follow.live@1"})";
   if (!play.empty()) m += R"(,"play":)" + play;
   return m + "}";
 }
