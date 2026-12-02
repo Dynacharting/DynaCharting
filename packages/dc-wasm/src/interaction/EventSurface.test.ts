@@ -310,8 +310,10 @@ describe("EventSurface — picks in canvas backing pixels (ENC-1873)", () => {
 
 // ENC-1873: every hover pick holds the engine (a GPU render + readback), so one
 // per pointermove queued them without bound and starved the chart's frames.
-describe("EventSurface — hover picks are coalesced (ENC-1873)", () => {
-  it("one hover pick in flight; moves meanwhile collapse to the latest", async () => {
+// Hover picks are now paced: at most one per animation frame, one in flight,
+// always at the latest position.
+describe("EventSurface — hover picks are paced and coalesced (ENC-1873)", () => {
+  it("moves between frames collapse to one pick at the latest position", async () => {
     const t = makeTarget();
     const resolvers: Array<(v: { drawItemId: number } | null) => void> = [];
     const pickAsync = vi.fn(
@@ -319,16 +321,24 @@ describe("EventSurface — hover picks are coalesced (ENC-1873)", () => {
         new Promise<{ drawItemId: number } | null>((r) => resolvers.push(r)),
     );
     const s = new EventSurface(t.target, { pickAsync }, {});
-    t.dispatch("pointermove", { offsetX: 1, offsetY: 1 });
-    for (let i = 2; i <= 10; i++) t.dispatch("pointermove", { offsetX: i, offsetY: i });
+    for (let i = 1; i <= 10; i++) t.dispatch("pointermove", { offsetX: i, offsetY: i });
+    expect(pickAsync).not.toHaveBeenCalled(); // not on the pointer event itself
+    await flush();
+    expect(pickAsync).toHaveBeenCalledTimes(1);
+    expect(pickAsync).toHaveBeenLastCalledWith(10, 10);
+
+    // Moves while that pick is in flight wait for it, then for a frame.
+    for (let i = 11; i <= 20; i++) t.dispatch("pointermove", { offsetX: i, offsetY: i });
     await flush();
     expect(pickAsync).toHaveBeenCalledTimes(1);
     resolvers[0]({ drawItemId: 3 }); // stale: a newer move superseded it
     await flush();
+    await flush();
     expect(pickAsync).toHaveBeenCalledTimes(2);
-    expect(pickAsync).toHaveBeenLastCalledWith(10, 10);
+    expect(pickAsync).toHaveBeenLastCalledWith(20, 20);
     expect((s.store.getAs("hover", "hover") as HoverState).drawItemId).toBeNull();
     resolvers[1]({ drawItemId: 9 });
+    await flush();
     await flush();
     expect(pickAsync).toHaveBeenCalledTimes(2);
     expect((s.store.getAs("hover", "hover") as HoverState).drawItemId).toBe(9);
