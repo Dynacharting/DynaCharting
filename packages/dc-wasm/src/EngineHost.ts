@@ -304,6 +304,8 @@ export type ManifestOutcome = {
    * per-key extent of what it took in (first-seen order). Empty when the call
    * was refused or took no keyed records; absent when it never ran (queued, or
    * dropped by a full queue) — a queued call's comes with its deferred outcome.
+   * Read it even when `ok` is false: records can be in when a later step (the
+   * discover step) failed, and then `extents` reports them.
    */
   extents?: BatchExtent[];
   /** ingestRegion / ingestRegionRanges only: held rows the region superseded. */

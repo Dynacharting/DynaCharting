@@ -2533,20 +2533,8 @@ std::string ManifestSceneBinding::extentsJson(const std::vector<StreamExtent>& e
   std::string out = "[";
   for (const StreamExtent& e : extents) {
     if (out.size() > 1) out += ",";
-    std::string name;
-    for (unsigned char c : e.stream) {
-      if (c == '"' || c == '\\') {
-        name += '\\';
-        name += static_cast<char>(c);
-      } else if (c < 0x20) {
-        char buf[8];
-        std::snprintf(buf, sizeof buf, "\\u%04x", c);
-        name += buf;
-      } else {
-        name += static_cast<char>(c);
-      }
-    }
-    out += R"({"stream":")" + name + R"(","ranges":)" + keyRangesJson(e.ranges) + "}";
+    out += R"({"stream":")" + jsonEscape(e.stream) + R"(","ranges":)" +
+           keyRangesJson(e.ranges) + "}";
   }
   return out + "]";
 }

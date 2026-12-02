@@ -160,7 +160,10 @@ class ManifestSceneBinding {
     // counts, one that lost the per-key merge too: its key has data. Empty when
     // the call was refused, when its keyed merge failed (nothing was taken in),
     // and for frames dropped (unregistered or unbound) or in the [x][fields]
-    // layout (no declared keys). The engine's own decode is the only reader.
+    // layout (no declared keys). NOT tied to `result`: when the records went in
+    // and a later step failed (the discover step, e.g. an eviction), `result`
+    // is a failure and `extents` still reports them — read it on failure too.
+    // The engine's own decode is the only reader.
     std::vector<StreamExtent> extents;
   };
   // ENC-1890 — `extents` as JSON: [{"stream":"…","ranges":[protojson KeyRange…]}…]
