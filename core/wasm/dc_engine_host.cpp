@@ -587,14 +587,28 @@ public:
   // GPU color-ID pick at pixel (x,y) over the scene rendered at (w,h). Mirrors
   // EngineHost.pick (which returns { drawItemId } | null); the TS wrapper maps
   // 0 -> null. Brings up the renderer lazily like render().
+  //
+  // ENC-1881: the rest of the DawnPickResult — the hit instance (for a manifest
+  // mark, the row in its source's shown, sorted rows) and the durable row id —
+  // is kept from the last pick and read with pickInstanceIndex()/pickRowId(),
+  // which do not suspend. Every pick overwrites all three, a miss included, so
+  // the caller reads them right after `pick` resolves, before another call can
+  // enter (EngineHost.pickAsync holds its single-flight gate across both).
   double pick(int w, int h, int x, int y) {
+    lastPick_ = dc::DawnPickResult{};
     if (w <= 0 || h <= 0) return 0;
     if (!ensureRenderer()) return 0;
     syncAllBuffers();
-    dc::DawnPickResult r =
-        renderer_->renderPick(scene_, store_, w, h, x, y, nullptr);
-    return static_cast<double>(r.drawItemId);
+    lastPick_ = renderer_->renderPick(scene_, store_, w, h, x, y, nullptr);
+    return static_cast<double>(lastPick_.drawItemId);
   }
+
+  // DawnPickResult::instanceIndex of the last pick (-1 == none: a miss, or a
+  // pipeline with no per-instance pass — lines, candles, points@1).
+  int pickInstanceIndex() const { return lastPick_.instanceIndex; }
+  // DawnPickResult::rowId of the last pick (-1 == none; a manifest mark
+  // registers no PickInstanceTable rows, so it is -1 there — DC-L-1846).
+  int pickRowId() const { return lastPick_.rowId; }
 
   // ---- lifecycle: dispose ------------------------------------------------
   // Tear down the renderer (frees the WebGPU device + pipelines). The scene /
