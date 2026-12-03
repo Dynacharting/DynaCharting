@@ -2749,13 +2749,22 @@ What it does **not** do, each measured:
    drops such a stale reply by manifest hash, SPEC D-s (iii)), and are cleared as space is asked.
    Two overlapping replies in flight for one source (which `askFor` does not issue) share `held`:
    the first answer forgets the other's chunk steps.
-   **One hole remains, and closing it needs the answer to name its request.** If the lost space
+   ~~**One hole remains, and closing it needs the answer to name its request.** If the lost space
    is asked again (R2) and only THEN does the stale reply's answer land, that answer retires R2
    and discovers the space (review pass 3, probe H: `discovered=[19,120)` with 25 steps holding
    no rows). R2's own reply still fills it when it lands, because records merge whether or not
    the request is in flight. The hole is permanent only if R2's reply then fails. A request id or
    load generation echoed by `answerRegion` would close it; that is a wire/API decision (treaty
-   `RegionEnd`, customer-layer's forwarder), not made here.
+   `RegionEnd`, customer-layer's forwarder), not made here.~~ — **CLOSED by ENC-1916
+   (2026-12-02) for a host that names its requests.** No treaty change was needed: `req_id` was
+   already on `RegionRequest`, `RegionHeader`, `RegionEnd` and `RegionError`. The three calls
+   now take the engine request ids (`RegionRequest.id`) they answer; one whose requests are all
+   closed is ignored (`stale`), and a named answer retires only its own requests and discovers
+   only the space they still hold in flight. The exact four-step race is
+   `dc_enc1916_region_req_id` A; its `--unnamed` twin (`dc_enc1916_region_req_id_unnamed`) drives
+   the same steps through the calls without ids and is pinned to the 3 failures the hole causes.
+   **The forms without ids keep the hole**, unchanged, until customer-layer's forwarder passes
+   `req_id` through (its follow-on ticket) — DC-L-1916.
 7. **Size: +16,824 B of `.wasm`** (2,058,798 → 2,075,622, -O3, merged over ENC-1811). 49 Embind methods; still 87 of
    199 `libdc.a` members extracted (no new TU).
 
@@ -3640,7 +3649,8 @@ What it does **not** do, each measured:
    asks for that space again at once (review finding F3; the `[x][fields]` form still waits for
    the next view or data change, DC-L-1718 (1)). *ENC-1884 (2026-12-02): a reply can now be taken
    in chunks without any of this — `addRegionRecords` per chunk retires nothing, and one
-   `answerRegion` at the end retires and discovers — DC-L-1884.*
+   `answerRegion` at the end retires and discovers — DC-L-1884.* *ENC-1916 (2026-12-02): a call
+   that names its requests retires exactly those, not every request it overlaps — DC-L-1916.*
 4. **Records on unreal steps still land.** A live record whose compact count lies past an INT64
    wrap is held (its column is the exact count) and discovered by live data, but no request ever
    reaches its step and no range can name it: the wrapped value is not on the key's line
