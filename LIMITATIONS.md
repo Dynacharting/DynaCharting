@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **231** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **232** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **55 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "231/231 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "232/232 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 55 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,16 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 286  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 231  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 287  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 232  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **55** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2326-3014` — verified by counting, not assumed: 55 `add_test(` inside that
-one block, 231 outside, 286 total — restamped by ENC-1895 on 2026-12-02 at `61f46da`+ENC-1895,
-which added the default-build `dc_enc1895_declared_base` (the gap stayed 55). (It was
-`2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
+`core/CMakeLists.txt:2334-3022` — verified by counting, not assumed: 55 `add_test(` inside that
+one block, 232 outside, 287 total — restamped by ENC-1884 on 2026-12-02 at `dcdffe7`+ENC-1884,
+which added the default-build `dc_enc1884_region_chunks` (the gap stayed 55). (It was
+`2326-3014`, 231/286, at ENC-1895's stamp, which added the default-build
+`dc_enc1895_declared_base`; `2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
 `dc_enc1891_keyed_state_export`; `2310-2998`, 229/284, at ENC-1890's stamp, which added the default-build `dc_enc1890_batch_extents`; `2302-2990`, 228/283, at ENC-1859's stamp, which added the Dawn-only `dc_enc1859_pick_footprint`
 and so moved the **gap** from 54 to 55 with the registered half unchanged; `2302-2977`, 228/282, at ENC-1846's stamp, which added the
 Dawn-only `dc_enc1846_pick_redraw` (gap 53 → 54) and corrected the Claim's "227", stale since
