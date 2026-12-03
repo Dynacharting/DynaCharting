@@ -2552,7 +2552,7 @@ re-checks above PASS; default `ctest` 212/212. Restamped by ENC-1796 (touched `A
 (touched `ManifestSceneBinding.cpp`), 2026-12-01 on base `8d008bd`: every re-check PASSES;
 default `ctest` 225/225. Amended and restamped by ENC-1811 (touched `AxisV1.cpp`: axis.y@1
 `titleInset`, asserted by `dc_enc1696_axes` D2 and the validate-node.mjs block), 2026-12-02 on
-base `a46ebc9`: every re-check PASSES.
+base `a46ebc9`: every re-check PASSES; default `ctest` 231/231.
 
 ---
 
