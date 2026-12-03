@@ -1,0 +1,22 @@
+ENC-1887: pick maps CSS to canvas px through the fractional content box
+
+At a fractional devicePixelRatio the canvas's layout width is fractional
+(1282.40625 CSS px over 1603 canvas px at 1.25) while clientWidth is an
+integer, so EventSurface.pickPx, pickAsync's pointer cell and the showcase
+page's click handler drifted by up to half a CSS px and a click one CSS
+pixel beside a 1 px line could hit it.
+
+canvasLayoutBox (new, exported) reads the content box from the computed
+style, read live per event (no resize cache to go stale), offset by the
+padding and with border-box sizing taken out; it falls back to clientWidth
+off-DOM. pickPx, pointerCell's caller and manifest-play all use it, so the
+map and the cell agree. pointerCell's span takes the same 1e-6 slack its
+CSS-pixel recovery already had, for widths that are not binary fractions.
+
+Tests: a sweep at 1.25 and 1.5 judged by the real geometry in integers
+(every cell exactly the canvas pixels its CSS pixel covers, every pixel
+reachable, the exact pixel right), with the clientWidth model as its
+negative control; pickAsync's handed cell; canvasLayoutBox's units.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01YLsQj7advs1q6ineu5tzUY
