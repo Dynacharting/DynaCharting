@@ -1,0 +1,429 @@
+// ENC-1884 — a region reply in parts: records per chunk, then the answer
+// (specs/2026-12-01-chart-fill/SPEC.md D-q "the region streams in
+// progressively", D-s, §2.2 I4). addRegionRecords merges a chunk per key and
+// draws it, discovering nothing and retiring nothing; answerRegion discovers
+// the region's ranges and retires the requests they overlap, adding nothing.
+//
+// What it proves:
+//   A. (acceptance) Records added before the answer are held and drawn (the
+//      source's columns and its line's render bytes carry them), while the
+//      request stays in flight and its space undiscovered — panning away and
+//      back asks for nothing. Only the answer retires it and discovers the
+//      space; after it, nothing is asked for again.
+//   B. (acceptance) Records added and never answered (the reply failed): the
+//      space stays undiscovered and the request in flight, so the host asks
+//      it again; the re-sent reply's records merge per key (no duplicate rows,
+//      the higher watermark wins) and its answer retires the request.
+//      Control: a refused chunk retires nothing, unlike a refused
+//      ingestRegionRanges, which retires and re-asks at once (ENC-1785).
+//   C. (acceptance) ingestRegionRanges(records) == addRegionRecords(records)
+//      then answerRegion: same rows, same merged state, same discovered and
+//      in-flight space, same render bytes, same requests queued afterwards —
+//      for a reply with records and an empty (not-ingested) one; and several
+//      chunks equal one.
+//   D. Refusals, by name and with nothing changed: answerRegion with no
+//      manifest, an [x][fields] stream, a malformed range; addRegionRecords of a
+//      record outside the ranges. answerRegion reports 0 records.
+#include "dc/commands/CommandProcessor.hpp"
+#include "dc/manifest/KeyedRecords.hpp"
+#include "dc/manifest/ManifestSceneBinding.hpp"
+#include "dc/manifest/StreamSchema.hpp"
+#include "dc/render/CpuBufferStore.hpp"
+#include "dc/scene/ResourceRegistry.hpp"
+#include "dc/scene/Scene.hpp"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_fail = 0;
+void check(bool cond, const std::string& msg) {
+  std::printf("  %s: %s\n", cond ? "PASS" : "FAIL", msg.c_str());
+  if (!cond) ++g_fail;
+}
+bool has(const std::string& s, const std::string& needle) {
+  return s.find(needle) != std::string::npos;
+}
+
+struct Host {
+  dc::Scene scene;
+  dc::ResourceRegistry reg;
+  dc::CommandProcessor cp{scene, reg};
+  dc::CpuBufferStore store;
+  dc::ManifestSceneBinding mb{cp, scene, store};
+};
+
+struct W {
+  std::vector<std::uint8_t> b;
+  void u(std::uint64_t v, int n) {
+    for (int i = 0; i < n; ++i) b.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+  }
+  void i64(std::int64_t v) { u(static_cast<std::uint64_t>(v), 8); }
+  void i32(std::int32_t v) { u(static_cast<std::uint32_t>(v), 4); }
+  void f32(float f) {
+    std::uint32_t x;
+    std::memcpy(&x, &f, 4);
+    u(x, 4);
+  }
+  void f64(double d) {
+    std::uint64_t x;
+    std::memcpy(&x, &d, 8);
+    u(x, 8);
+  }
+};
+std::vector<std::uint8_t> frame(std::uint32_t bufferId, const std::vector<std::uint8_t>& p) {
+  W w;
+  w.u(1, 1);
+  w.u(bufferId, 4);
+  w.u(0, 4);
+  w.u(p.size(), 4);
+  w.b.insert(w.b.end(), p.begin(), p.end());
+  return w.b;
+}
+
+// The two-key stream of ENC-1785's test: time (int64 ns, COMPACT, one-minute
+// step) x price (float64, FULL) x side (categorical). One field.
+const std::string kSchema = R"JSON({"name":"tp","kind":"depth-heatmap",
+ "fields":[{"name":"size","dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],
+ "live":true,"bufferId":9,"recordLayout":"STREAM_RECORD_LAYOUT_KEYED",
+ "keys":[{"name":"time","dtype":"STREAM_KEY_DTYPE_INT64","kind":"STREAM_KEY_KIND_ORDERED",
+   "grid":{"int64Value":"60000000000"},"eventTime":true,
+   "encoding":{"form":"STREAM_KEY_ENCODING_FORM_COMPACT","compact":{
+     "base":{"int64Value":"1764460800000000000"},"step":{"int64Value":"60000000000"},
+     "countDtype":"STREAM_KEY_COUNT_DTYPE_INT32"}}},
+  {"name":"price","dtype":"STREAM_KEY_DTYPE_FLOAT64","kind":"STREAM_KEY_KIND_ORDERED",
+   "grid":{"float64Value":0.25},"encoding":{}},
+  {"name":"side","dtype":"STREAM_KEY_DTYPE_INT64","kind":"STREAM_KEY_KIND_CATEGORICAL",
+   "encoding":{},"labels":["bid","ask"]}]})JSON";
+const std::string kManifest = R"({"version":"dc-manifest/1","id":"enc1884",
+"data":{"sources":[{"id":"d","type":"stream","stream":"tp","keys":["time","price","side"],
+  "fields":["size"],"consume":"latestPerBucket"}]},
+"scales":[{"id":"sx","type":"linear","domain":[0,50],"range":"width"},
+  {"id":"sy","type":"linear","range":"height"}],
+"marks":[{"id":"m","type":"line","from":"d","pipeline":"line2d@1",
+  "encoding":{"x":{"scale":"sx","field":"time"},"y":{"scale":"sy","field":"price"}}}],
+"fit":[{"type":"fit.fixed@1","scale":"sy","min":90,"max":110}],
+"follow":{"type":"follow.live@1"},
+"discover":[{"type":"discover.onEnter@1","source":"d"}]})";
+
+struct Rec {
+  std::int32_t n;  // time step
+  double price;
+  std::int64_t side;
+  float size;
+  std::int64_t wm;
+};
+std::vector<std::uint8_t> recs(const std::vector<Rec>& rs) {
+  W w;
+  for (const auto& r : rs) {
+    w.i32(r.n);
+    w.f64(r.price);
+    w.i64(r.side);
+    w.f32(r.size);
+    w.i64(r.wm);
+  }
+  return w.b;
+}
+// Steps [from, to), two price levels each.
+std::vector<Rec> grid(int from, int to, std::int64_t wm = 10, float add = 0.0f) {
+  std::vector<Rec> out;
+  for (int n = from; n < to; ++n) {
+    out.push_back({n, 100.0, 0, add + 1.0f + static_cast<float>(n % 7), wm});
+    out.push_back({n, 100.25, 1, add + 2.0f + static_cast<float>(n % 5), wm});
+  }
+  return out;
+}
+bool live(Host& h, const std::vector<Rec>& rs) {
+  const auto f = frame(9, recs(rs));
+  return h.mb.ingestFrame(f.data(), f.size()).result.ok();
+}
+dc::ManifestResult pan(Host& h, double dx) {
+  dc::ViewportInput in;
+  in.op = dc::ViewportInput::Op::Pan;
+  in.dx = dx;
+  return h.mb.setViewportInput(in);
+}
+std::string fmt(const std::vector<dc::ManifestSceneBinding::XInterval>& e) {
+  std::string s;
+  for (const auto& iv : e) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "[%g,%g)", iv.x0, iv.x1);
+    s += buf;
+  }
+  return s.empty() ? "(none)" : s;
+}
+std::vector<std::uint8_t> columnBytes(const Host& h, const char* col) {
+  const auto id = h.mb.manifest()->columnBufferId("d", col);
+  if (!id) return {};
+  const auto cs = h.mb.columnSource();
+  const std::uint8_t* p = cs.data(*id);
+  return p ? std::vector<std::uint8_t>(p, p + cs.size(*id)) : std::vector<std::uint8_t>{};
+}
+// Every render-store buffer's bytes, in id order: what the line draws from.
+std::string renderBytes(const Host& h) {
+  std::string out;
+  for (dc::Id id = 1; id < 200000; ++id) {
+    const std::uint32_t n = h.store.getCpuDataSize(id);
+    if (!n) continue;
+    out += std::to_string(id) + ":" + std::to_string(n) + ":";
+    out.append(reinterpret_cast<const char*>(h.store.getCpuData(id)), n);
+  }
+  return out;
+}
+std::string stateJson(const Host& h) {
+  return dc::ManifestSceneBinding::diagnosticKeyedStateJson(h.mb.diagnosticKeyedState("tp"));
+}
+
+// Answer every queued request EMPTY with the ranges it carried.
+void drainEmpty(Host& h) {
+  for (const auto& q : h.mb.takeRegionRequests())
+    (void)h.mb.ingestRegionRanges("tp", dc::keyRangesJson(q.ranges), nullptr, 0);
+}
+
+// Live steps 100..119, the first look answered empty, then one window back:
+// exactly one request in flight, over steps [n0, n1).
+struct Asked {
+  int n0{0}, n1{0};
+  std::string ranges;
+  bool ok{false};
+};
+Asked setupAsked(Host& h) {
+  Asked a;
+  if (!h.mb.registerStreamSchema(kSchema).ok() || !h.mb.load(kManifest).ok()) return a;
+  if (!live(h, grid(100, 120))) return a;
+  drainEmpty(h);
+  if (!pan(h, -1.0).ok()) return a;
+  const auto q = h.mb.takeRegionRequests();
+  if (q.size() != 1 || q[0].ranges.size() != 1) return a;
+  a.n0 = static_cast<int>(q[0].x0);
+  a.n1 = static_cast<int>(q[0].x1);
+  a.ranges = dc::keyRangesJson(q[0].ranges);
+  a.ok = a.n1 - a.n0 >= 4;
+  return a;
+}
+
+// ===========================================================================
+void testDrawnBeforeAnswer() {
+  std::printf("A. records added before the answer are drawn; only the answer retires\n");
+  Host h;
+  const Asked a = setupAsked(h);
+  check(a.ok, "one request in flight, one window before the live data");
+  if (!a.ok) return;
+  const int mid = (a.n0 + a.n1) / 2;
+  const std::string discovered = fmt(h.mb.discoveredExtents("d"));
+  const std::string render0 = renderBytes(h);
+  const std::size_t rows0 = h.mb.rowCount("d");
+
+  auto p = recs(grid(a.n0, mid, 5));
+  auto r = h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size());
+  check(r.result.ok() && r.ingestedRecords == 2u * static_cast<unsigned>(mid - a.n0),
+        "the first chunk merges" + (r.result.ok() ? std::string() : ": " + r.result.message));
+  check(h.mb.rowCount("d") == rows0 + 2u * static_cast<unsigned>(mid - a.n0),
+        "its rows are held: " + std::to_string(h.mb.rowCount("d")));
+  std::vector<float> t(columnBytes(h, "time").size() / 4);
+  std::memcpy(t.data(), columnBytes(h, "time").data(), 4 * t.size());
+  check(!t.empty() && t.front() == static_cast<float>(a.n0),
+        "the source's first row is the chunk's first step");
+  check(renderBytes(h) != render0, "and the line's render bytes moved: the chunk is drawn");
+  check(h.mb.regionsInFlight("d").size() == 1, "the request is still in flight");
+  check(fmt(h.mb.discoveredExtents("d")) == discovered,
+        "and its space is NOT discovered: " + fmt(h.mb.discoveredExtents("d")));
+  check(h.mb.queuedRegionRequests() == 0, "nothing is asked");
+  pan(h, 0.3);
+  pan(h, -0.3);
+  check(h.mb.queuedRegionRequests() == 0, "panning away and back asks for nothing (in flight)");
+
+  p = recs(grid(mid, a.n1, 5));
+  r = h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size());
+  check(r.result.ok(), "the second chunk merges");
+  check(h.mb.rowCount("d") == 40u + 2u * static_cast<unsigned>(a.n1 - a.n0),
+        "every step of the region is held");
+  check(h.mb.regionsInFlight("d").size() == 1, "still in flight after the last chunk");
+
+  r = h.mb.answerRegion("tp", a.ranges);
+  check(r.result.ok() && r.ingestedRecords == 0,
+        "the answer is accepted and adds nothing" +
+            (r.result.ok() ? std::string() : ": " + r.result.message));
+  check(h.mb.regionsInFlight("d").empty(), "the answer retires the request");
+  check(fmt(h.mb.discoveredExtents("d")) == "[" + std::to_string(a.n0) + ",120)",
+        "and discovers its space: " + fmt(h.mb.discoveredExtents("d")));
+  pan(h, 0.3);
+  pan(h, -0.3);
+  check(h.mb.queuedRegionRequests() == 0, "after it nothing is asked for again");
+}
+
+void testFailedReply() {
+  std::printf("B. records added and never answered: the space is asked again\n");
+  Host h;
+  const Asked a = setupAsked(h);
+  check(a.ok, "one request in flight");
+  if (!a.ok) return;
+  const std::string discovered = fmt(h.mb.discoveredExtents("d"));
+  const int mid = (a.n0 + a.n1) / 2;
+  auto p = recs(grid(a.n0, mid, 5));
+  check(h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size()).result.ok(),
+        "a chunk merges; then the reply fails (no answer)");
+  check(fmt(h.mb.discoveredExtents("d")) == discovered,
+        "the space stays undiscovered: " + fmt(h.mb.discoveredExtents("d")));
+  const auto fl = h.mb.regionsInFlight("d");
+  check(fl.size() == 1 && fl[0].x0 == a.n0 && fl[0].x1 == a.n1,
+        "and the request stays in flight, whole, for the host to ask again: " + fmt(fl));
+  const std::size_t held = h.mb.rowCount("d");
+
+  // The host asks again; the new reply re-sends every record (the first ones at
+  // a higher watermark), then answers.
+  p = recs(grid(a.n0, a.n1, 6, 100.0f));
+  auto r = h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size());
+  check(r.result.ok() && r.replacedRows == 2u * static_cast<unsigned>(mid - a.n0),
+        "the re-sent reply merges per key: the earlier chunk's rows are replaced, not doubled");
+  check(h.mb.rowCount("d") == held + 2u * static_cast<unsigned>(a.n1 - mid),
+        "one row per key tuple: " + std::to_string(h.mb.rowCount("d")));
+  check(has(stateJson(h), "\"watermark\":\"6\"") && !has(stateJson(h), "\"watermark\":\"5\""),
+        "the higher watermark won every key");
+  check(h.mb.answerRegion("tp", a.ranges).result.ok() && h.mb.regionsInFlight("d").empty(),
+        "its answer retires the request");
+
+  // Control: a refused chunk retires nothing (it is part of a reply that has
+  // not ended), unlike a refused whole reply (ENC-1785 review F3).
+  Host c;
+  const Asked b = setupAsked(c);
+  auto bad = grid(b.n0, b.n1, 5);
+  bad.push_back({b.n1, 100.0, 0, 9.0f, 5});
+  p = recs(bad);
+  r = c.mb.addRegionRecords("tp", b.ranges, p.data(), p.size());
+  check(!r.result.ok() && has(r.result.message, "addRegionRecords") &&
+            has(r.result.message, "outside the region"),
+        "control: a chunk with a record outside the ranges is refused: " + r.result.message);
+  check(c.mb.rowCount("d") == 40 && c.mb.regionsInFlight("d").size() == 1 &&
+            c.mb.queuedRegionRequests() == 0,
+        "control: nothing merged, the request still in flight, nothing re-asked");
+  r = c.mb.ingestRegionRanges("tp", b.ranges, p.data(), p.size());
+  check(!r.result.ok() && c.mb.regionsInFlight("d").size() == 1 &&
+            c.mb.queuedRegionRequests() == 1,
+        "control: the same records as one reply retire it and ask again at once");
+}
+
+struct Snap {
+  std::size_t rows;
+  std::string time, price, size, state, discovered, inFlight, render, asked;
+};
+Snap snap(Host& h) {
+  Snap s;
+  s.rows = h.mb.rowCount("d");
+  auto str = [](const std::vector<std::uint8_t>& v) { return std::string(v.begin(), v.end()); };
+  s.time = str(columnBytes(h, "time"));
+  s.price = str(columnBytes(h, "price"));
+  s.size = str(columnBytes(h, "size"));
+  s.state = stateJson(h);
+  s.discovered = fmt(h.mb.discoveredExtents("d"));
+  s.inFlight = fmt(h.mb.regionsInFlight("d"));
+  s.render = renderBytes(h);
+  pan(h, -1.0);  // and what each asks next, one more window back
+  s.asked = h.mb.takeRegionRequestsJson();
+  return s;
+}
+bool same(const Snap& x, const Snap& y, std::string& why) {
+  why.clear();
+  if (x.rows != y.rows) why += " rows";
+  if (x.time != y.time || x.price != y.price || x.size != y.size) why += " columns";
+  if (x.state != y.state) why += " merged-state";
+  if (x.discovered != y.discovered) why += " discovered(" + x.discovered + "|" + y.discovered + ")";
+  if (x.inFlight != y.inFlight) why += " in-flight";
+  if (x.render != y.render) why += " render-bytes";
+  if (x.asked != y.asked) why += " next-requests(" + x.asked + "|" + y.asked + ")";
+  return why.empty();
+}
+
+void testEquivalence() {
+  std::printf("C. ingestRegionRanges == addRegionRecords then answerRegion\n");
+  for (int mode = 0; mode < 3; ++mode) {
+    const char* what = mode == 0 ? "a reply with records" : mode == 1 ? "an empty reply"
+                                                                       : "three chunks";
+    Host one, two;
+    const Asked a = setupAsked(one);
+    const Asked b = setupAsked(two);
+    check(a.ok && b.ok && a.ranges == b.ranges, std::string(what) + ": two identical views");
+    if (!a.ok || !b.ok) continue;
+    // Some of the region is a key the live data already holds at a lower
+    // watermark — no: the region lies before the data; overlap it instead with
+    // a re-send at a higher watermark inside the region.
+    std::vector<Rec> rs = mode == 1 ? std::vector<Rec>{} : grid(a.n0, a.n1, 5);
+    const auto p = recs(rs);
+    auto r1 = one.mb.ingestRegionRanges("tp", a.ranges, p.empty() ? nullptr : p.data(), p.size());
+    check(r1.result.ok(), std::string(what) + ": ingestRegionRanges accepted");
+    if (mode == 2) {
+      const std::size_t stride = p.size() / rs.size();
+      const std::size_t k = rs.size();
+      const std::size_t cuts[4] = {0, k / 3, 2 * k / 3, k};
+      for (int c = 0; c < 3; ++c) {
+        auto r = two.mb.addRegionRecords("tp", b.ranges, p.data() + cuts[c] * stride,
+                                         (cuts[c + 1] - cuts[c]) * stride);
+        check(r.result.ok(), std::string(what) + ": chunk " + std::to_string(c) + " merges");
+      }
+    } else {
+      auto r2 = two.mb.addRegionRecords("tp", b.ranges, p.empty() ? nullptr : p.data(), p.size());
+      check(r2.result.ok() && r2.ingestedRecords == r1.ingestedRecords,
+            std::string(what) + ": addRegionRecords takes the same records");
+    }
+    check(two.mb.answerRegion("tp", b.ranges).result.ok(), std::string(what) + ": answered");
+    std::string why;
+    const Snap s1 = snap(one), s2 = snap(two);
+    check(same(s1, s2, why), std::string(what) + ": the same end state" + why);
+  }
+}
+
+void testRefusals() {
+  std::printf("D. refusals, by name, with nothing changed\n");
+  {
+    Host h;
+    auto r = h.mb.answerRegion("tp", std::vector<dc::KeyRange>{});
+    check(!r.result.ok() && has(r.result.message, "answerRegion") &&
+              has(r.result.message, "no manifest"),
+          "answerRegion with no manifest: " + r.result.message);
+  }
+  Host h;
+  const Asked a = setupAsked(h);
+  check(a.ok, "one request in flight");
+  auto r = h.mb.answerRegion("tp", R"([{"key":"nope","lo":{"int64Value":"1"},"hi":{"int64Value":"2"}}])");
+  check(!r.result.ok() && has(r.result.message, "answerRegion"),
+        "a range over no key is refused: " + r.result.message);
+  check(h.mb.regionsInFlight("d").size() == 1, "and retired nothing");
+  r = h.mb.answerRegion("bars", "[]");
+  check(!r.result.ok() && has(r.result.message, "answerRegion"),
+        "an unknown stream is refused: " + r.result.message);
+  r = h.mb.addRegionRecords("tp", "not json", nullptr, 0);
+  check(!r.result.ok() && has(r.result.message, "addRegionRecords"),
+        "addRegionRecords with malformed ranges is refused: " + r.result.message);
+
+  Host x;  // an [x][fields] stream has no keys to range over
+  const std::string bars = R"({"name":"bars","kind":"ohlc","fields":[{"name":"c",
+    "dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],"live":true,"bufferId":7})";
+  const std::string m = R"({"version":"dc-manifest/1","id":"x","data":{"sources":[{"id":"b",
+    "type":"stream","stream":"bars","fields":["c"]}]},"scales":[{"id":"sx","type":"linear",
+    "domain":[0,10],"range":"width"},{"id":"sy","type":"linear","range":"height"}],
+    "marks":[{"id":"m","type":"line","from":"b","pipeline":"line2d@1","encoding":{
+    "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"c"}}}]})";
+  const bool loaded = x.mb.registerStreamSchema(bars).ok() && x.mb.load(m).ok();
+  check(loaded, "an [x][fields] view loads");
+  r = x.mb.answerRegion("bars", std::vector<dc::KeyRange>{});
+  check(!r.result.ok() && has(r.result.message, "[x][fields]"),
+        "answerRegion on an [x][fields] stream is refused: " + r.result.message);
+  r = x.mb.addRegionRecords("bars", std::vector<dc::KeyRange>{}, nullptr, 0);
+  check(!r.result.ok() && has(r.result.message, "[x][fields]"),
+        "and so is addRegionRecords: " + r.result.message);
+}
+
+}  // namespace
+
+int main() {
+  testDrawnBeforeAnswer();
+  testFailedReply();
+  testEquivalence();
+  testRefusals();
+  std::printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
+  return g_fail ? 1 : 0;
+}
