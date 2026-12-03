@@ -454,16 +454,19 @@ describe("EngineHost + EventSurface: fractional layout width (ENC-1887)", () => 
   it("control: the integer clientWidth model gets cells wrong at 1.25 and 1.5", () => {
     // The pre-ENC-1887 map. If this ever passes, the sweep above can no longer
     // tell the two models apart and proves nothing.
+    // At 853.328125 / 1.5 the cells happen to coincide, but the exact pixel
+    // drifts (258 positions); every case must fail on one or the other.
     const old = cases.map(([css, dpr]) => sweep(css, dpr, "clientWidth"));
-    expect(old.filter((r) => r.wrong === 0)).toEqual([]);
+    expect(old.filter((r) => r.wrong + r.missedExact === 0)).toEqual([]);
+    expect(old[0].wrong).toBeGreaterThan(0); // the measured 1.25 canvas: cells too
   });
 
   it("pickAsync hands the core the cell from the fractional width", async () => {
     // 1282.40625 x 711.203125 CSS px over 1603 x 889 at DPR 1.25. CSS pixel
-    // 1279 covers canvas [1598.8, 1600.05) -> pixels 1598..1600; by the
-    // clientWidth model (1282) it is [1599.06, 1600.31) -> 1599..1600, which
-    // drops 1598 and so lets a line drawn there go unhit from it — and gives
-    // pixel 1598 to CSS pixel 1278's neighbour instead.
+    // 1279 covers canvas [1598.76, 1600.01) -> pixels 1598..1599; by the
+    // clientWidth model (1282) it was [1599.25, 1600.50) -> 1599..1600, which
+    // takes in pixel 1600 — CSS pixel 1280's — so a click one CSS pixel left
+    // of a 1 px line at x 1600 hit it.
     vi.stubGlobal("getComputedStyle", () => ({ width: "1282.40625px", height: "711.203125px" }));
     const t = harness(1603, 889);
     Object.assign(t.hp.canvas as object, { nodeType: 1, clientWidth: 1282, clientHeight: 711 });
@@ -473,7 +476,8 @@ describe("EngineHost + EventSurface: fractional layout width (ENC-1887)", () => 
     await flush();
     const want = realCell(1279, 1282.40625, 1603);
     const wantY = realCell(10, 711.203125, 889);
-    expect(want).toEqual({ lo: 1598, hi: 1600 });
+    expect(want).toEqual({ lo: 1598, hi: 1599 });
+    expect(pointerCell((1279 * 1603) / 1282, 1603, 1282)).toEqual({ lo: 1599, hi: 1600 }); // the old map
     expect(t.picks[0].args).toEqual([
       1603, 889, Math.floor(x), 889 - 1 - Math.floor(y),
       want.lo, 889 - 1 - wantY.hi, want.hi, 889 - 1 - wantY.lo,
