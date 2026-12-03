@@ -2724,22 +2724,36 @@ What it does **not** do, each measured:
    to one stream a chunk of N records reports 2N. A forwarder summing it against
    `RegionEnd.count` (ENC-1884's follow-on note) must count wire records itself, or divide by the
    sources bound.
-6. **Size: +12,289 B of `.wasm`** (2,057,892 → 2,070,181, -O3). 49 Embind methods; still 87 of
+6. **An answer whose chunks were dropped before it discovers less, and is coarse about it**
+   (review finding, ENC-1884). Between a chunk and its answer the chunk's rows can go:
+   `evictOutside` / `discover.bound@1`, or a reload, `clearManifest` or a discover-key change.
+   Unhandled, the answer marked that space discovered-and-empty with its records gone, so it was
+   never asked again (reproduced: `discovered=[19,69)` with only 44..68 held). Now the binding keeps
+   per source the steps of chunks added and not yet answered: an answer does not discover steps
+   whose chunk rows were evicted, and after a reload / clear / key change the **next** answer for
+   that source discovers nothing. It still retires its request, so the space is asked again at
+   once (`dc_enc1884_region_chunks` E; disabling the bookkeeping turns 3 checks red). It is coarse
+   two ways, both costing at most one extra ask, never a hole: the steps remembered are the
+   chunk's whole region along the discover key, not the steps its records hold; and there is no
+   reply id, so a chunk of a reply that is never answered marks the source, and the next answer
+   over those steps (or, after a reset, the next answer at all) pays for it. `ingestRegionRanges`
+   obeys the same rule, so the two forms stay equivalent.
+7. **Size: +16,630 B of `.wasm`** (2,057,892 → 2,074,522, -O3). 49 Embind methods; still 87 of
    199 `libdc.a` members extracted (no new TU).
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–D: drawn before the answer, failed reply, equivalence, refusals
+ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E: drawn before the answer, failed reply, equivalence, refusals, dropped before the answer
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 49
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2070181 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2074522 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
 `answerRegion` and re-send on timeout; (5) count wire records (`len / stride`) in the forwarder.
 
-**Ticket.** None for (1)–(4); (5) is for the customer-layer follow-on that switches ENC-1787's
+**Ticket.** None for (1)–(4), (6), (7); (5) is for the customer-layer follow-on that switches ENC-1787's
 forwarder to the split calls.
 
 **Verified at** the ENC-1884 branch (base `a46ebc9`), 2026-12-02 — every re-check above as shown.
