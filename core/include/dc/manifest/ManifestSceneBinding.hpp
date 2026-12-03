@@ -342,7 +342,12 @@ class ManifestSceneBinding {
   // answerRegion: the reply is complete. Discover `ranges` (as ingestRegion
   // does, never-ingested sub-ranges inside them answered empty) and retire
   // every in-flight request they overlap along the discover key. Adds no
-  // records; ingestedRecords is 0. Refused, with nothing retired: no manifest;
+  // records; ingestedRecords is 0. Space whose chunks were added and then
+  // dropped before the answer — evicted (evictOutside, discover.bound@1), or
+  // gone with a reload / clear / discover-key change — is NOT discovered: its
+  // request is still retired, so it is asked again. (Whole-call ingestRegion
+  // obeys the same rule, so the two forms stay equivalent.)
+  // Refused, with nothing retired: no manifest;
   // an unknown or [x][fields] stream, or one no loaded source uses; a malformed
   // range.
   RegionResult answerRegion(const std::string& stream, const std::vector<KeyRange>& ranges);
