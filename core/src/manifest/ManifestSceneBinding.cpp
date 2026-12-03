@@ -1550,6 +1550,71 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::answerRegion(
   return answerRegion(stream, ranges);
 }
 
+// ENC-1916 — the JSON forms naming their requests.
+ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegionRanges(
+    const std::string& stream, const std::string& rangesJson, const std::uint8_t* records,
+    std::size_t len, const std::string& idsJson) {
+  RegionResult out;
+  if (auto f = refuseInFrame("ingestRegionRanges"); !f.ok()) {
+    out.result = f;
+    return out;
+  }
+  std::vector<KeyRange> ranges;
+  if (ManifestResult r = parseRegionRanges("ingestRegionRanges", stream, rangesJson, ranges);
+      !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  RequestIds ids;
+  if (ManifestResult r = parseRequestIds("ingestRegionRanges", idsJson, ids); !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  return ingestRegion(stream, ranges, records, len, ids);
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::addRegionRecords(
+    const std::string& stream, const std::string& rangesJson, const std::uint8_t* records,
+    std::size_t len, const std::string& idsJson) {
+  RegionResult out;
+  if (auto f = refuseInFrame("addRegionRecords"); !f.ok()) {
+    out.result = f;
+    return out;
+  }
+  std::vector<KeyRange> ranges;
+  if (ManifestResult r = parseRegionRanges("addRegionRecords", stream, rangesJson, ranges);
+      !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  RequestIds ids;
+  if (ManifestResult r = parseRequestIds("addRegionRecords", idsJson, ids); !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  return addRegionRecords(stream, ranges, records, len, ids);
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::answerRegion(
+    const std::string& stream, const std::string& rangesJson, const std::string& idsJson) {
+  RegionResult out;
+  if (auto f = refuseInFrame("answerRegion"); !f.ok()) {
+    out.result = f;
+    return out;
+  }
+  std::vector<KeyRange> ranges;
+  if (ManifestResult r = parseRegionRanges("answerRegion", stream, rangesJson, ranges); !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  RequestIds ids;
+  if (ManifestResult r = parseRequestIds("answerRegion", idsJson, ids); !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  return answerRegion(stream, ranges, ids);
+}
+
 ManifestResult ManifestSceneBinding::planRegion(const char* who, const std::string& stream,
                                                 const std::vector<KeyRange>& ranges,
                                                 RegionPlan& plan) const {
@@ -1821,13 +1886,64 @@ ManifestResult ManifestSceneBinding::mergeRegionRecords(const char* who, const R
 ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
     std::size_t len) {
+  return regionWhole(stream, ranges, records, len, nullptr);
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
+    const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
+    std::size_t len, const RequestIds& ids) {
+  return regionWhole(stream, ranges, records, len, &ids);
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::addRegionRecords(
+    const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
+    std::size_t len) {
+  return regionChunk(stream, ranges, records, len, nullptr);
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::addRegionRecords(
+    const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
+    std::size_t len, const RequestIds& ids) {
+  return regionChunk(stream, ranges, records, len, &ids);
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::answerRegion(
+    const std::string& stream, const std::vector<KeyRange>& ranges) {
+  return regionAnswer(stream, ranges, nullptr);
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::answerRegion(
+    const std::string& stream, const std::vector<KeyRange>& ranges, const RequestIds& ids) {
+  return regionAnswer(stream, ranges, &ids);
+}
+
+// ENC-1916: with ids, a reply whose requests are all closed is ignored whole;
+// otherwise it retires exactly its open requests and discovers only the space
+// they held in flight.
+ManifestSceneBinding::RegionResult ManifestSceneBinding::regionWhole(
+    const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
+    std::size_t len, const RequestIds* ids) {
   RegionResult out;
   RegionPlan plan;
   if (ManifestResult r = planRegion("ingestRegion", stream, ranges, plan); !r.ok()) {
     out.result = r;
     return out;
   }
-  retireRegion(plan);
+  std::unordered_map<std::string, std::vector<XInterval>> space;
+  if (ids) {
+    std::unordered_set<std::uint64_t> open;
+    if (ManifestResult r = openOf("ingestRegion", plan, *ids, open); !r.ok()) {
+      out.result = r;
+      return out;
+    }
+    if (open.empty()) {
+      out.stale = true;
+      return out;
+    }
+    retireNamed(plan, open, space);
+  } else {
+    retireRegion(plan);
+  }
   if (ManifestResult r = mergeRegionRecords("ingestRegion", plan, ranges, records, len, out);
       !r.ok()) {
     // A refusal here has retired requests: run the discover step so what it
@@ -1838,19 +1954,30 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     (void)discoverStep();
     return out;
   }
-  discoverRegion(plan);
+  discoverRegion(plan, ids ? &space : nullptr);
   if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
   return out;
 }
 
-ManifestSceneBinding::RegionResult ManifestSceneBinding::addRegionRecords(
+ManifestSceneBinding::RegionResult ManifestSceneBinding::regionChunk(
     const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
-    std::size_t len) {
+    std::size_t len, const RequestIds* ids) {
   RegionResult out;
   RegionPlan plan;
   if (ManifestResult r = planRegion("addRegionRecords", stream, ranges, plan); !r.ok()) {
     out.result = r;
     return out;
+  }
+  if (ids) {
+    std::unordered_set<std::uint64_t> open;
+    if (ManifestResult r = openOf("addRegionRecords", plan, *ids, open); !r.ok()) {
+      out.result = r;
+      return out;
+    }
+    if (open.empty()) {  // a chunk of a superseded reply: never applied
+      out.stale = true;
+      return out;
+    }
   }
   if (ManifestResult r = mergeRegionRecords("addRegionRecords", plan, ranges, records, len, out);
       !r.ok()) {
@@ -1873,16 +2000,31 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::addRegionRecords(
   return out;
 }
 
-ManifestSceneBinding::RegionResult ManifestSceneBinding::answerRegion(
-    const std::string& stream, const std::vector<KeyRange>& ranges) {
+ManifestSceneBinding::RegionResult ManifestSceneBinding::regionAnswer(
+    const std::string& stream, const std::vector<KeyRange>& ranges, const RequestIds* ids) {
   RegionResult out;
   RegionPlan plan;
   if (ManifestResult r = planRegion("answerRegion", stream, ranges, plan); !r.ok()) {
     out.result = r;
     return out;
   }
-  retireRegion(plan);
-  discoverRegion(plan);
+  if (ids) {
+    std::unordered_set<std::uint64_t> open;
+    if (ManifestResult r = openOf("answerRegion", plan, *ids, open); !r.ok()) {
+      out.result = r;
+      return out;
+    }
+    if (open.empty()) {  // the answer of a superseded reply: never applied
+      out.stale = true;
+      return out;
+    }
+    std::unordered_map<std::string, std::vector<XInterval>> space;
+    retireNamed(plan, open, space);
+    discoverRegion(plan, &space);
+  } else {
+    retireRegion(plan);
+    discoverRegion(plan);
+  }
   if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
   return out;
 }
@@ -2055,8 +2197,11 @@ std::string ManifestSceneBinding::takeRegionRequestsJson() {
 
 std::vector<ManifestSceneBinding::XInterval> ManifestSceneBinding::regionsInFlight(
     const std::string& sourceId) const {
+  std::vector<XInterval> out;
   auto it = inFlight_.find(sourceId);
-  return it == inFlight_.end() ? std::vector<XInterval>{} : it->second;
+  if (it != inFlight_.end())
+    for (const Flight& f : it->second) out.push_back(XInterval{f.x0, f.x1});
+  return out;
 }
 
 // Queue one region request per piece of [w0, w1) (discover-axis steps) not in
@@ -2089,9 +2234,14 @@ void ManifestSceneBinding::askFor(const std::string& sourceId, const ManifestMod
       kr.hi = stepValue(*key, static_cast<std::int64_t>(w.x1) - 1);
       q.ranges.push_back(std::move(kr));
     }
-    queue_.push_back(std::move(q));
     // Unmerged: each request is retired whole by the reply that answers it.
-    inFlight_[sourceId].push_back(w);
+    Flight f;
+    f.x0 = w.x0;
+    f.x1 = w.x1;
+    f.id = q.id;
+    inFlight_[sourceId].push_back(f);
+    open_[q.id] = sourceId;  // ENC-1916
+    queue_.push_back(std::move(q));
     // ENC-1884: asked anew, so its answer may discover it (regionChunks_).
     if (auto ch = regionChunks_.find(sourceId); ch != regionChunks_.end()) {
       subtractExtent(ch->second.lost, w);
