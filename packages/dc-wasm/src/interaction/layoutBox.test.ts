@@ -69,6 +69,36 @@ describe("canvasLayoutBox (ENC-1887)", () => {
     expect(canvasLayoutBox(null)).toBeNull();
   });
 
+  it("untransformed, the width is the whole device pixels it is painted over", () => {
+    // Measured in Chrome 158 at DPR 1.25: computed "1283.2px", rect 1283.2000732
+    // (float32) — the painted span is 1604 device px, i.e. exactly 1283.2.
+    vi.stubGlobal("devicePixelRatio", 1.25);
+    withComputedStyle({ width: "1283.2px", height: "571.2px" });
+    const el = { nodeType: 1, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1283.2000732421875, height: 571.2000122070312 }) };
+    expect(canvasLayoutBox(el)).toEqual({ left: 0, top: 0, width: 1604 / 1.25, height: 714 / 1.25 });
+    // The serialized string is rounded: a 1000.203125 px box reads "1000.2px"
+    // and is painted over round(1250.25) = 1250 device px.
+    withComputedStyle({ width: "1000.2px", height: "100px" });
+    const el2 = { nodeType: 1, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1000.203125, height: 100 }) };
+    expect(canvasLayoutBox(el2)!.width).toBe(1250 / 1.25);
+  });
+
+  it("snaps the content box's edges where they fall, not just its size", () => {
+    // Content from viewport x 0.3 to 10.3 at DPR 1.25: device px round(0.375)=0
+    // to round(12.875)=13, so 13 device px = 10.4 CSS px are painted.
+    vi.stubGlobal("devicePixelRatio", 1.25);
+    withComputedStyle({ width: "10px", height: "8px", paddingLeft: "0.3px" });
+    const el = { nodeType: 1, getBoundingClientRect: () => ({ left: 0, top: 0, width: 10.3, height: 8 }) };
+    expect(canvasLayoutBox(el)).toEqual({ left: 0.3, top: 0, width: 13 / 1.25, height: 8 });
+  });
+
+  it("under a CSS transform the rect disagrees and the computed size is kept", () => {
+    vi.stubGlobal("devicePixelRatio", 1.25);
+    withComputedStyle({ width: "1000.2px", height: "100px" });
+    const el = { nodeType: 1, getBoundingClientRect: () => ({ left: 0, top: 0, width: 500.1015625, height: 50 }) };
+    expect(canvasLayoutBox(el)).toEqual({ left: 0, top: 0, width: 1000.2, height: 100 });
+  });
+
   it("a throwing getComputedStyle falls back", () => {
     withComputedStyle(() => {
       throw new Error("not an element");

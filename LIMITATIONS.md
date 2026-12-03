@@ -3212,7 +3212,7 @@ retirement verified at `aabf3cf` + the ENC-1859 branch, 2026-12-02 (DC-L-1859).
 
 ---
 
-## DC-L-1859 — A 1 px dot or line is picked on its drawn pixels, widened to the pointer's CSS pixel — and no further 🟡
+## DC-L-1859 — A 1 px dot or line is picked on its drawn pixels, widened to the pointer's CSS pixel — and no further *(item 6 — a fractional layout width drifted the pick — RETIRED by ENC-1887)* 🟡
 
 **Claim.** The pick footprint of a **hairline** — a `points@1` dot or a `line2d@1` line, both
 drawn exactly 1 canvas px wide on Dawn (DC-L-1830 (2)) — is decided (ENC-1859, ruled by Nick
@@ -3262,8 +3262,35 @@ What it does **not** do:
    writing the test, not changed): one renderer used across two `CpuBufferStore`s that hand out
    the same ids at the same versions serves the second the first's bytes. One store bumps
    versions monotonically, so a browser page cannot hit it; the test uses a renderer per scene.
-6. **When the canvas's layout width is not a whole number of CSS px, the host's CSS → canvas map
-   drifts, so a click one CSS pixel beside a hairline can hit** (open, **ENC-1887**).
+6. ~~**When the canvas's layout width is not a whole number of CSS px, the host's CSS → canvas map
+   drifts, so a click one CSS pixel beside a hairline can hit** (open, **ENC-1887**).~~
+   **RETIRED by ENC-1887 (2026-12-02).** `EventSurface.pickPx`, `pickAsync`'s `pointerCell` and the
+   showcase page now all take the canvas's size from one function, `canvasLayoutBox`
+   (`packages/dc-wasm/src/interaction/layoutBox.ts`). It reads the content box from the computed
+   style, offset by the padding, which is the frame `offsetX/Y` use. When no CSS transform scales
+   the box, it **snaps that size to the whole device pixels the canvas is painted over**: Chrome
+   paints a canvas into its rect pixel-snapped. Neither raw source is exact. The computed width is
+   a string rounded to 6 significant digits (`"1283.2px"`; a 1000.203125 px box reads
+   `"1000.2px"`, the independent review's counterexample). The bounding rect is float32
+   (1283.2000732), which lands an exact boundary (CSS 260 → canvas 325 at 1.25) a hair short.
+   `pointerCell`'s span takes the same 1e-6 slack as its CSS-pixel recovery; at snapped widths
+   399 of 7069 swept cells are wrong without it (a vitest case).
+   **A second cause was found live: Chrome rounds a MouseEvent's `offsetX/Y`.** A `click` or
+   `mousedown` at x 467.5 reports `offsetX` 468 and `clientX` 467, which names the neighbouring
+   CSS pixel. A PointerEvent carries the exact 467.5. `EventSurface` already listened to pointer
+   events. The showcase page picked on `click`, and now picks on `pointerup` (primary button). A
+   host that picks from a `click`'s offsets reintroduces up to half a CSS px of error.
+   Measured in Chrome 158 on nvidia / ampere (`adapter.info.isFallbackAdapter` false). Real CDP
+   clicks were made at each CSS pixel + 0.5 (and + 0.1 / + 0.9), on
+   `/manifest-play.html?play=0&region=0&mark=line2d|point`, and judged by the drawn pixels
+   located by colour in the canvas-only raster. At DPR 1.25 (1283.2 CSS px over 1604 canvas px)
+   every one of 2525 line cells and 47 dot cells hits; 0 of 2459 and 0 of 123 cells exactly one
+   CSS pixel beside them hit. At DPR 1.5 (569.33 CSS px tall) the line is 2122 / 2122 and
+   0 / 2470, the dots 28 / 28 and 0 / 95. Control, the same harness with `origin/main`'s three
+   files: at + 0.25 (the width drift alone) 73 of 492 beside-line cells hit; at + 0.5 (adding the
+   click rounding) 207 hit and 244 of 505 line cells miss; the dots at 1.25 hit 21 of 123 beside
+   cells and only 5 of 47 drawn ones; at 1.5 196 of 494 beside-line cells hit.
+   *Original text, kept:*
    `EventSurface.pickPx` and the showcase page scale by the canvas's **integer** `clientWidth`,
    and `pointerCell` follows that ratio to stay consistent with the point it is handed; but the
    real layout width can be fractional — at DPR 1.25 the showcase canvas is 1282.4 CSS px over
@@ -3283,9 +3310,10 @@ What it does **not** do:
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
   ctest --test-dir build-dawn -R dc_enc1859_pick_footprint --output-on-failure  # passes
 grep -c 'isHairlinePipeline' core/src/gpu/DawnPickBackend.cpp      # 3 (0 before ENC-1859)
-npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-1859 block passes
+npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-1859 and ENC-1887 blocks pass
+npx vitest run packages/dc-wasm/src/interaction/layoutBox.test.ts  # ENC-1887: passes
 # live: showcase dev server + Chrome with the harness's three flags, at --force-device-scale-factor
-# 1 and 2, /manifest-play.html?play=0&region=0&mark=point (or mark=line2d): click the CSS pixel
+# 1, 1.25, 1.5 and 2, /manifest-play.html?play=0&region=0&mark=point (or mark=line2d): click the CSS pixel
 # holding a drawn dot / line pixel -> __manifestPlay.clicks.at(-1).hit.drawItemId 1879048209;
 # a CSS pixel holding none of them (beside it, or between dots) -> null.
 ```
@@ -3302,7 +3330,7 @@ its 60 pixels; the raw line 656 undrawn pixels); with the cell candidate disable
 (every hairline cell check and D2); with the cell widening every pipeline — D1 fails (17 of 17
 edge cells pick the fill).
 
-**Ticket.** ENC-1859 (done). (6) ENC-1887. Hover / snap tolerance: none (not decided).
+**Ticket.** ENC-1859 (done). (6) ENC-1887 (done). Hover / snap tolerance: none (not decided).
 
 **Verified at** `aabf3cf` + the ENC-1859 branch, 2026-12-02 — the native test on Vulkan / NVIDIA
 GeForce RTX 3070 Ti and on lavapipe; in Chrome 158 on nvidia / ampere
@@ -3314,7 +3342,8 @@ The same run with `origin/main`'s wasm and `EngineHost.ts`: 3 of 20 dots and 0 o
 hit, and 19 (DPR 1) / 15 (DPR 2) empty cells between dots hit. At DPR 1.25 (1603 × 889): every
 dot and line cell hits; for the empty cells see item (6). Re-run on the final branch, after the
 independent review's fixes (single-rectangle readback, exact `pointerCell`, the clamp): the
-counts above unchanged at DPR 1 and 2.
+counts above unchanged at DPR 1 and 2. Item 6's retirement verified at `a46ebc9` + the ENC-1887
+branch, 2026-12-02, in Chrome 158 on nvidia / ampere at DPR 1.25 and 1.5 (the counts in item 6).
 
 ---
 
