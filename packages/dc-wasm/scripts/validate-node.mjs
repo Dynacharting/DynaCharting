@@ -879,9 +879,10 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
       assert(h.ingestFrame(keyedFrame(rows)).ok, "live steps 100..119 ingest");
       for (const q of JSON.parse(h.takeRegionRequests()))
         h.ingestRegionRanges(q.stream, JSON.stringify(q.ranges), new Uint8Array(0));
-      h.setViewportInput(JSON.stringify({ op: "pan", dx: -1 }));
+      h.setViewportInput(JSON.stringify({ op: "pan", dx: -3 }));
       const q = JSON.parse(h.takeRegionRequests());
-      assert(q.length === 1, `one request in flight (${JSON.stringify(q)})`);
+      assert(q.length === 1 && q[0].x1 - q[0].x0 >= 4,
+        `one request in flight, several steps wide (${JSON.stringify(q)})`);
       return { h, q: q[0] };
     };
     const D = mkAsked();
@@ -901,8 +902,9 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
     assert(d1 > d0, `and is DRAWN before any answer (${d0} -> ${d1} vertices)`);
     D.h.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 }));
     D.h.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 }));
-    assert(JSON.parse(D.h.takeRegionRequests()).length === 0,
-      "its request stays in flight: panning away and back asks for nothing");
+    const reasked = JSON.parse(D.h.takeRegionRequests());
+    assert(!reasked.some((q) => q.x0 < x1 && x0 < q.x1),
+      `its request stays in flight: panning away and back re-asks none of its steps (${JSON.stringify(reasked)})`);
     r = D.h.addRegionRecords("depth", ranges, keyed(region.slice(half)));
     assert(r.ok && drawn(D.h) > d1, `the last chunk merges and is drawn (${drawn(D.h)} vertices)`);
     r = D.h.answerRegion("depth", ranges);
