@@ -156,4 +156,26 @@ CandleBodyResolution resolveCandleBodyClip(
     float pitchData, float nominalHalfData, float xScale, int viewportW,
     const BarSizingConfig& cfg = BarSizingConfig{});
 
+// ENC-1815 — the candle wick's half-width in clip units, before the
+// `maxMarkHalfClip` cap: 1 layout px (a 2 px wick) times `pxScale`, the draw
+// item's device px per layout px. Shared by the visible and the pick backend so
+// the pick footprint stays the drawn one. pxScale 1 is the pre-ENC-1815 value
+// bit for bit (2/W); a non-positive or non-finite pxScale is treated as 1.
+inline float candleWickHalfClip(int viewportW, float pxScale) {
+  if (viewportW <= 0) return 0.0f;
+  const float s = (pxScale > 0.0f && pxScale <= 1e6f) ? pxScale : 1.0f;
+  return 2.0f * s / static_cast<float>(viewportW);
+}
+
+// ENC-1815 — instancedPointColor@1's per-row size is LAYOUT px. Its shaders
+// convert px -> clip through u_viewportSize, so they are handed the viewport
+// measured in layout px (device px / pxScale): the dot is then size * pxScale
+// device px. Same guard as above; pxScale 1 passes the viewport unchanged.
+inline void pointViewportLayoutPx(int viewportW, int viewportH, float pxScale,
+                                  float out[2]) {
+  const float s = (pxScale > 0.0f && pxScale <= 1e6f) ? pxScale : 1.0f;
+  out[0] = static_cast<float>(viewportW) / s;
+  out[1] = static_cast<float>(viewportH) / s;
+}
+
 }  // namespace dc
