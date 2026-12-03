@@ -553,6 +553,10 @@ int main() {
     check(d1->lineWidth == 1.0f, "F2: ratio 1: the data line is the compiled 1 px" + tag);
     check(d2->lineWidth == 2.0f * d1->lineWidth,
           "F2: ratio 2: the data line is twice the device px (" + str(d2->lineWidth) + ")" + tag);
+    // ENC-1815: and the scale the backends apply to the pixel sizes that are not
+    // fields (candle wick, per-row point size) rides the same path.
+    check(d1->pxScale == 1.0f && d2->pxScale == 2.0f,
+          "F2 (ENC-1815): pxScale is the ratio (1 / " + str(d2->pxScale) + ")" + tag);
     // Live change: restyled, not re-encoded.
     const dc::Geometry* g = h1.scene.getGeometry(d1->geometryId);
     const auto ver = g ? h1.store.getCpuDataVersion(g->vertexBufferId) : 0;
@@ -562,9 +566,10 @@ int main() {
           "F2: ...without re-encoding it (render bytes untouched)" + tag);
     // A later ingest re-applies the compiled style: still scaled, not doubled again.
     h1.mb.ingestColumns("s", rows(41));
-    check(markLine(h1) && markLine(h1)->lineWidth == 2.0f,
+    check(markLine(h1) && markLine(h1)->lineWidth == 2.0f && markLine(h1)->pxScale == 2.0f,
           "F2: an ingest after the change keeps 2 px (scaled once)" + tag);
-    check(h1.mb.setPixelRatio(1.0).ok() && markLine(h1) && markLine(h1)->lineWidth == 1.0f,
+    check(h1.mb.setPixelRatio(1.0).ok() && markLine(h1) && markLine(h1)->lineWidth == 1.0f &&
+              markLine(h1)->pxScale == 1.0f,
           "F2: back to ratio 1 is back to 1 px" + tag);
   }
 
