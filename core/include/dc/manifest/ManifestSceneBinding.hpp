@@ -966,8 +966,13 @@ class ManifestSceneBinding {
     std::uint64_t id{0};
   };
   std::unordered_map<std::string, std::vector<Flight>> inFlight_;  // per source
-  // ENC-1916: the open requests (see RequestIds), id -> source id.
-  std::unordered_map<std::uint64_t, std::string> open_;
+  // ENC-1916: the open requests (see RequestIds): their source, and the
+  // space they asked for (discover-key steps).
+  struct OpenRequest {
+    std::string sourceId;
+    XInterval asked;
+  };
+  std::unordered_map<std::uint64_t, OpenRequest> open_;
   // Remove `iv` from a source's in-flight pieces (a split piece keeps its id).
   static void subtractFlights(std::vector<Flight>& fl, XInterval iv);
   // Close every open request of `sourceId`.

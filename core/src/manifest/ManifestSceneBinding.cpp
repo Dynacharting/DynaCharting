@@ -1697,25 +1697,27 @@ void ManifestSceneBinding::retireRegion(const RegionPlan& plan) {
 }
 
 void ManifestSceneBinding::retireOverlapping(const std::string& sourceId, double x0, double x1) {
-  auto it = inFlight_.find(sourceId);
-  if (it == inFlight_.end()) return;
-  auto& fl = it->second;
-  // The pieces it overlaps go, as before ENC-1916; a request closes once it
-  // has no piece left in flight.
-  std::unordered_set<std::uint64_t> hit;
-  for (const Flight& e : fl)
-    if (e.x0 < x1 && x0 < e.x1) hit.insert(e.id);
-  if (hit.empty()) return;
+  auto& fl = inFlight_[sourceId];
+  // The pieces it overlaps go, as before ENC-1916. A request of this source
+  // whose ASKED space the answer overlaps closes once it has no piece left in
+  // flight — including one live data had already covered (review finding).
   fl.erase(std::remove_if(fl.begin(), fl.end(),
                           [&](const Flight& e) { return e.x0 < x1 && x0 < e.x1; }),
            fl.end());
-  for (const Flight& e : fl) hit.erase(e.id);
-  for (std::uint64_t id : hit) open_.erase(id);
+  std::unordered_set<std::uint64_t> left;
+  for (const Flight& e : fl) left.insert(e.id);
+  for (auto o = open_.begin(); o != open_.end();) {
+    const OpenRequest& r = o->second;
+    if (r.sourceId == sourceId && r.asked.x0 < x1 && x0 < r.asked.x1 && !left.count(o->first))
+      o = open_.erase(o);
+    else
+      ++o;
+  }
 }
 
 void ManifestSceneBinding::closeRequests(const std::string& sourceId) {
   for (auto it = open_.begin(); it != open_.end();) {
-    if (it->second == sourceId)
+    if (it->second.sourceId == sourceId)
       it = open_.erase(it);
     else
       ++it;
@@ -1776,7 +1778,7 @@ ManifestResult ManifestSceneBinding::openOf(const char* who, const RegionPlan& p
     auto it = open_.find(id);
     if (it == open_.end()) continue;
     for (const RegionAlong& a : plan.along)
-      if (a.sourceId == it->second) open.insert(id);
+      if (a.sourceId == it->second.sourceId) open.insert(id);
   }
   return {};
 }
@@ -1825,7 +1827,13 @@ void ManifestSceneBinding::discoverRegion(
     }
     if (ch != regionChunks_.end()) {
       for (const XInterval& l : ch->second.lost) subtractExtent(pieces, l);
-      subtractExtent(ch->second.held, iv);  // this reply has ended
+      // This reply has ended. A named one ended only its own requests: another
+      // open request's chunks there stay held (review finding, ENC-1916).
+      if (within) {
+        for (const XInterval& p : pieces) subtractExtent(ch->second.held, p);
+      } else {
+        subtractExtent(ch->second.held, iv);
+      }
       if (ch->second.held.empty() && ch->second.lost.empty()) regionChunks_.erase(ch);
     }
     if (a.discovers)
@@ -2244,7 +2252,7 @@ void ManifestSceneBinding::askFor(const std::string& sourceId, const ManifestMod
     f.x1 = w.x1;
     f.id = q.id;
     inFlight_[sourceId].push_back(f);
-    open_[q.id] = sourceId;  // ENC-1916
+    open_[q.id] = OpenRequest{sourceId, w};  // ENC-1916
     queue_.push_back(std::move(q));
     // ENC-1884: asked anew, so its answer may discover it (regionChunks_).
     if (auto ch = regionChunks_.find(sourceId); ch != regionChunks_.end()) {
