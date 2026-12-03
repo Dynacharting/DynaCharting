@@ -1700,12 +1700,16 @@ void ManifestSceneBinding::retireOverlapping(const std::string& sourceId, double
   auto it = inFlight_.find(sourceId);
   if (it == inFlight_.end()) return;
   auto& fl = it->second;
+  // The pieces it overlaps go, as before ENC-1916; a request closes once it
+  // has no piece left in flight.
   std::unordered_set<std::uint64_t> hit;
   for (const Flight& e : fl)
     if (e.x0 < x1 && x0 < e.x1) hit.insert(e.id);
   if (hit.empty()) return;
-  fl.erase(std::remove_if(fl.begin(), fl.end(), [&](const Flight& e) { return hit.count(e.id); }),
+  fl.erase(std::remove_if(fl.begin(), fl.end(),
+                          [&](const Flight& e) { return e.x0 < x1 && x0 < e.x1; }),
            fl.end());
+  for (const Flight& e : fl) hit.erase(e.id);
   for (std::uint64_t id : hit) open_.erase(id);
 }
 
