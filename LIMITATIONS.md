@@ -3060,14 +3060,19 @@ frames; (6) literal domains or `fit.fixed@1`.
 > versions of the vertex and index buffers they were built from and rebuild on a bump —
 > `DawnLine2dBackend`'s ENC-569 rule, as `DawnInstancedRectBackend` applies it for the instanced
 > case. Only *when* they upload changed: the draw counts are still the geometry's declared ones,
-> which for `triAA@1` is also what the pick pass draws (ENC-1846). Proved by
+> not clamped to the bytes held (the pick pass draws `min(declared, held)`, ENC-1846; the two
+> differ only for a geometry declaring more than its buffer holds, as before this ticket). Still
+> not seen by this rule, here as in every sibling backend: a count-only command
+> (`setGeometryVertexCount`) and a rebind to another buffer id whose version happens to equal the
+> old one's. Proved by
 > `dc_enc1860_triaa_texquad_redraw` on one warm renderer, through the command path (no manifest
 > unit reaches either pipeline): (A) a `triAA@1` `pos2_alpha` buffer, (B) a `texturedQuad@1`
-> `pos2_uv4` record, and (C) a `texturedQuad@1` D26 gather whose **index** buffer alone is
-> rewritten — each in place, same size, moving the drawing from the left half to the right. Each
-> requires the warm redraw to equal a cold renderer's draw and not be frame 1, with a control that
-> the cold draw differs from frame 1. Red against `a46ebc9`'s backends (9 failures: the three
-> acceptance checks on all three parts — the warm redraw was frame 1 pixel for pixel), green with
+> `pos2_uv4` record, (C) a `texturedQuad@1` D26 gather and (D) an indexed `triAA@1`, each of
+> whose **index** buffer alone is rewritten — each in place, same size, moving the drawing from
+> the left half to the right. Each requires the warm redraw to equal a cold renderer's draw and
+> not be frame 1, with a control that the cold draw differs from frame 1. Red against
+> `a46ebc9`'s backends (12 failures: the three acceptance checks on all four parts — the warm
+> redraw was frame 1 pixel for pixel), green with
 > the fix, on Vulkan / NVIDIA GeForce RTX 3070 Ti. With it every Dawn backend checks the version:
 > `grep -L getCpuDataVersion core/src/gpu/Dawn*Backend.cpp` prints nothing.
 

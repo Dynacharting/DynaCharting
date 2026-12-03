@@ -16,6 +16,8 @@
 //      place, moving the quad from the left half to the right half.
 //   C. texturedQuad@1, D26 indexed gather: only the INDEX buffer is rewritten,
 //      selecting the right-hand record instead of the left-hand one.
+//   D. triAA@1, indexed: only the INDEX buffer is rewritten, drawing the
+//      right-hand triangle instead of the left-hand one.
 // and requires:
 //   * ACCEPTANCE: the warm renderer's redraw equals a cold renderer's draw (fresh
 //     device, empty caches) of the same scene, and is not frame 1 again;
@@ -221,6 +223,28 @@ void partC(dc::DawnSceneRenderer& warm) {
   });
 }
 
+// D. triAA@1, indexed: two triangles (left, right) in one vertex buffer; the
+// index buffer draws one. Only the INDEX buffer is rewritten.
+void partD(dc::DawnSceneRenderer& warm) {
+  std::printf("-- D: triAA@1 index buffer rewritten in place --\n");
+  Host h;
+  bool ok = scaffold(h, 8) && h.cmd(R"({"cmd":"createBuffer","id":40,"byteLength":72})") &&
+            h.cmd(R"({"cmd":"createBuffer","id":41,"byteLength":12})");
+  const float tris[] = {-0.8f, -0.5f, 1.f, -0.2f, -0.5f, 1.f, -0.5f, 0.5f, 1.f,
+                        0.2f,  -0.5f, 1.f, 0.8f,  -0.5f, 1.f, 0.5f,  0.5f, 1.f};
+  h.store.setCpuData(40, tris, sizeof(tris));
+  const std::uint32_t drawLeft[] = {0, 1, 2};
+  h.store.setCpuData(41, drawLeft, sizeof(drawLeft));
+  ok = ok &&
+       h.cmd(R"({"cmd":"createGeometry","id":400,"vertexBufferId":40,"vertexCount":6,"format":"pos2_alpha","indexBufferId":41,"indexCount":3})") &&
+       h.cmd(R"({"cmd":"bindDrawItem","drawItemId":8,"pipeline":"triAA@1","geometryId":400})");
+  check(ok, "D: indexed triAA scene builds");
+  prove("D", warm, h, 41, [&] {
+    const std::uint32_t drawRight[] = {3, 4, 5};
+    h.store.setCpuData(41, drawRight, sizeof(drawRight));
+  });
+}
+
 }  // namespace
 
 int main() {
@@ -243,6 +267,7 @@ int main() {
   partA(*warm);
   partB(*warm);
   partC(*warm);
+  partD(*warm);
 
   std::printf("=== ENC-1860: %s ===\n", g_fail ? "FAILED" : "all passed");
   return g_fail ? 1 : 0;
