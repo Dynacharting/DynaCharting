@@ -405,7 +405,9 @@ void testRefusals() {
     "type":"stream","stream":"bars","fields":["c"],"consume":"append"}]},"scales":[{"id":"sx","type":"linear",
     "domain":[0,10],"range":"width"},{"id":"sy","type":"linear","range":"height"}],
     "marks":[{"id":"m","type":"line","from":"b","pipeline":"line2d@1","encoding":{
-    "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"c"}}}]})";
+    "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"c"}}}],
+    "fit":[{"type":"fit.fixed@1","scale":"sy","min":0,"max":200}],
+    "follow":{"type":"follow.live@1"}})";
   const auto rs = x.mb.registerStreamSchema(bars);
   const auto lm = rs.ok() ? x.mb.load(m) : rs;
   check(lm.ok(), "an [x][fields] view loads" + (lm.ok() ? std::string() : ": " + lm.message));
