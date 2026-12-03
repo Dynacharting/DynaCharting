@@ -295,6 +295,24 @@ export interface DcEngineHostInstance {
     rangesJson: string,
     records: Uint8Array,
   ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
+  /**
+   * ENC-1884 — one chunk of a KEYED region reply: merged per key and drawn,
+   * held to `rangesJson` (the reply header's ranges). Discovers nothing and
+   * retires no request; `answerRegion` does that at the reply's end.
+   */
+  addRegionRecords(
+    stream: string,
+    rangesJson: string,
+    records: Uint8Array,
+  ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
+  /**
+   * ENC-1884 — the reply is complete: its ranges are discovered (empty where no
+   * record came) and every request they overlap is retired. Adds no records.
+   */
+  answerRegion(
+    stream: string,
+    rangesJson: string,
+  ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
   delete(): void;
 }
 

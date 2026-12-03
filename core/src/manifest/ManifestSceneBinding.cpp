@@ -759,6 +759,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   queue_.clear();  // ENC-1718: requests were for the previous view
   inFlight_.clear();
+  resetRegionChunks();  // ENC-1884: chunks of an unanswered reply are gone
   startAsked_.clear();  // ENC-1786: the new manifest's starting ranges are asked anew
   if (ManifestResult s = sync(*manifest_); !s.ok()) return s;
   return discoverStep();
@@ -1488,7 +1489,22 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
 
 // ===========================================================================
 // ENC-1785 — a region over N keys (chart-fill SPEC D-g, D-l, D-s (i), (ii))
+// ENC-1884 — and the same reply in parts: records per chunk, then the answer
 // ===========================================================================
+ManifestResult ManifestSceneBinding::parseRegionRanges(const char* who, const std::string& stream,
+                                                       const std::string& rangesJson,
+                                                       std::vector<KeyRange>& ranges) const {
+  const StreamSchema* schema = streamSchemaByName(stream);
+  if (!schema) {
+    return fail(ManifestStatus::DanglingRef, std::string(who) +
+                                                 ": no stream schema is registered for stream '" +
+                                                 stream + "'");
+  }
+  if (ManifestResult r = parseKeyRanges(rangesJson, *schema, ranges); !r.ok())
+    return fail(r.status, std::string(who) + ": " + r.message);
+  return {};
+}
+
 ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegionRanges(
     const std::string& stream, const std::string& rangesJson, const std::uint8_t* records,
     std::size_t len) {
@@ -1497,35 +1513,54 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegionRanges(
     out.result = f;
     return out;
   }
-  const StreamSchema* schema = streamSchemaByName(stream);
-  if (!schema) {
-    out.result = fail(ManifestStatus::DanglingRef,
-                      "ingestRegionRanges: no stream schema is registered for stream '" +
-                          stream + "'");
-    return out;
-  }
   std::vector<KeyRange> ranges;
-  if (ManifestResult r = parseKeyRanges(rangesJson, *schema, ranges); !r.ok()) {
-    out.result = fail(r.status, "ingestRegionRanges: " + r.message);
+  if (ManifestResult r = parseRegionRanges("ingestRegionRanges", stream, rangesJson, ranges);
+      !r.ok()) {
+    out.result = r;
     return out;
   }
   return ingestRegion(stream, ranges, records, len);
 }
 
-ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
-    const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
+ManifestSceneBinding::RegionResult ManifestSceneBinding::addRegionRecords(
+    const std::string& stream, const std::string& rangesJson, const std::uint8_t* records,
     std::size_t len) {
   RegionResult out;
-  auto refuse = [&](ManifestStatus st, std::string msg) {
-    out.result = fail(st, "ingestRegion: " + std::move(msg));
-    out.ingestedRecords = out.replacedRows = 0;
-    out.firstChangedRow = static_cast<std::size_t>(-1);
-    return out;
-  };
-  if (auto f = refuseInFrame("ingestRegion"); !f.ok()) {
+  if (auto f = refuseInFrame("addRegionRecords"); !f.ok()) {
     out.result = f;
     return out;
   }
+  std::vector<KeyRange> ranges;
+  if (ManifestResult r = parseRegionRanges("addRegionRecords", stream, rangesJson, ranges);
+      !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  return addRegionRecords(stream, ranges, records, len);
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::answerRegion(
+    const std::string& stream, const std::string& rangesJson) {
+  RegionResult out;
+  if (auto f = refuseInFrame("answerRegion"); !f.ok()) {
+    out.result = f;
+    return out;
+  }
+  std::vector<KeyRange> ranges;
+  if (ManifestResult r = parseRegionRanges("answerRegion", stream, rangesJson, ranges); !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  return answerRegion(stream, ranges);
+}
+
+ManifestResult ManifestSceneBinding::planRegion(const char* who, const std::string& stream,
+                                                const std::vector<KeyRange>& ranges,
+                                                RegionPlan& plan) const {
+  auto refuse = [&](ManifestStatus st, std::string msg) {
+    return fail(st, std::string(who) + ": " + std::move(msg));
+  };
+  if (auto f = refuseInFrame(who); !f.ok()) return f;
   if (!manifest_)
     return refuse(ManifestStatus::MissingSection, "no manifest is loaded (call loadManifest first)");
   const StreamSchema* schema = streamSchemaByName(stream);
@@ -1562,26 +1597,20 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
                       "the range over '" + r.name + "' is not a finite [lo, hi] with lo <= hi");
     }
   }
-  std::vector<const ManifestModel::Source*> bound;
+  plan = RegionPlan{};
+  plan.schema = schema;
   for (const auto& src : manifest_->model().sources)
-    if (src.stream == stream) bound.push_back(&src);
-  if (bound.empty()) {
+    if (src.stream == stream) plan.bound.push_back(&src);
+  if (plan.bound.empty()) {
     return refuse(ManifestStatus::DanglingRef,
                   "no source of the loaded manifest uses stream '" + stream + "'");
   }
-
   // Per bound source with a discover key: the steps this region spans along
   // it, and whether it covers ALL of every other key (then it discovers them).
-  struct Along {
-    std::string sourceId;
-    std::int64_t n0{0}, n1{0};
-    bool discovers{false};
-  };
-  std::vector<Along> along;
-  for (const auto* src : bound) {
+  for (const auto* src : plan.bound) {
     const StreamKey* k = discoverKeyOf(*src, *schema);
     if (!k || !k->compactOffered) continue;  // checkStreamBinding guarantees both
-    Along a;
+    RegionAlong a;
     a.sourceId = src->id;
     validSteps(*k, a.n0, a.n1);  // a key not named: every requestable step
     a.discovers = true;
@@ -1591,12 +1620,16 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
       else
         a.discovers = false;  // part of another key's space only
     }
-    along.push_back(a);
+    plan.along.push_back(a);
   }
-  // ENC-1718's rule, along the discover key: this reply answers every request
-  // it overlaps — accepted or refused, whole or partial. A request is retired
-  // whole, so whatever the reply did not discover is asked for again.
-  for (const Along& a : along) {
+  return {};
+}
+
+// ENC-1718's rule, along the discover key: an answer retires every request it
+// overlaps — accepted or refused, whole or partial. A request is retired whole,
+// so whatever the reply did not discover is asked for again.
+void ManifestSceneBinding::retireRegion(const RegionPlan& plan) {
+  for (const RegionAlong& a : plan.along) {
     if (!(a.n1 > a.n0)) continue;
     auto& fl = inFlight_[a.sourceId];
     const double x0 = static_cast<double>(a.n0), x1 = static_cast<double>(a.n1);
@@ -1604,49 +1637,155 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
                             [&](const XInterval& e) { return e.x0 < x1 && x0 < e.x1; }),
              fl.end());
   }
+}
 
-  // A refusal from here on has retired requests: run the discover step so what
-  // it retired is asked for again at once, not on the next unrelated change
-  // (review finding, ENC-1785). Nothing was merged or discovered.
-  auto refuseRetired = [&](ManifestStatus st, std::string msg) {
-    refuse(st, std::move(msg));
-    (void)discoverStep();
-    return out;
+// Discovered — with or without records (discovered-and-empty, SPEC D-s (ii)) —
+// except space whose chunks were added and then dropped before this answer
+// (ENC-1884 review): it stays undiscovered, so it is asked again.
+void ManifestSceneBinding::discoverRegion(const RegionPlan& plan) {
+  for (const RegionAlong& a : plan.along) {
+    if (!(a.n1 > a.n0)) continue;
+    const XInterval iv{static_cast<double>(a.n0), static_cast<double>(a.n1)};
+    auto ch = regionChunks_.find(a.sourceId);
+    if (ch == regionChunks_.end()) {
+      if (a.discovers) addExtent(rows_[a.sourceId].extents, iv);
+      continue;
+    }
+    RegionChunks& c = ch->second;
+    if (a.discovers) {
+      if (c.reset) {
+        c.reset = false;  // this answer is the one that straddled the reset
+      } else {
+        std::vector<XInterval> pieces{iv};
+        for (const XInterval& d : c.dropped) subtractExtent(pieces, d);
+        for (const XInterval& p : pieces) addExtent(rows_[a.sourceId].extents, p);
+      }
+    }
+    subtractExtent(c.held, iv);
+    subtractExtent(c.dropped, iv);
+    if (c.held.empty() && c.dropped.empty() && !c.reset) regionChunks_.erase(ch);
+  }
+}
+
+void ManifestSceneBinding::resetRegionChunks(const std::string& sourceId) {
+  auto ch = regionChunks_.find(sourceId);
+  if (ch == regionChunks_.end()) return;
+  RegionChunks& c = ch->second;
+  if (!c.held.empty() || !c.dropped.empty()) c.reset = true;
+  c.held.clear();
+  c.dropped.clear();
+  if (!c.reset) regionChunks_.erase(ch);
+}
+
+void ManifestSceneBinding::resetRegionChunks() {
+  std::vector<std::string> ids;
+  for (const auto& [id, c] : regionChunks_) ids.push_back(id);
+  for (const auto& id : ids) resetRegionChunks(id);
+}
+
+ManifestResult ManifestSceneBinding::mergeRegionRecords(const char* who, const RegionPlan& plan,
+                                                        const std::vector<KeyRange>& ranges,
+                                                        const std::uint8_t* records,
+                                                        std::size_t len, RegionResult& out) {
+  auto refuse = [&](ManifestStatus st, std::string msg) {
+    return fail(st, std::string(who) + ": " + std::move(msg));
   };
-  if (!records && len != 0) return refuseRetired(ManifestStatus::BadParam, "null records");
+  if (!records && len != 0) return refuse(ManifestStatus::BadParam, "null records");
+  const StreamSchema& schema = *plan.schema;
   KeyedColumns kc;
-  if (ManifestResult r = decodeKeyedRecords(*schema, records, len, kc); !r.ok())
-    return refuseRetired(r.status, r.message);
+  if (ManifestResult r = decodeKeyedRecords(schema, records, len, kc); !r.ok())
+    return refuse(r.status, r.message);
   for (std::size_t row = 0; row < kc.count; ++row) {
     std::string why;
     if (!insideRanges(kc, row, ranges, &why))
-      return refuseRetired(ManifestStatus::BadParam,
-                           "record " + std::to_string(row) + ": " + why);
+      return refuse(ManifestStatus::BadParam, "record " + std::to_string(row) + ": " + why);
   }
   std::vector<KeyedIn> ins;
-  for (const auto* src : bound) {
-    ins.push_back(KeyedIn{src, src->id, schema->keys, {}, {}, {}, {}});
+  for (const auto* src : plan.bound) {
+    ins.push_back(KeyedIn{src, src->id, schema.keys, {}, {}, {}, {}});
     ins.back().cols.resize(src->columns.size());
-    if (ManifestResult r = gatherKeyed(*schema, kc, ins.back()); !r.ok())
-      return refuseRetired(r.status, "source '" + src->id + "': " + r.message);
+    if (ManifestResult r = gatherKeyed(schema, kc, ins.back()); !r.ok())
+      return refuse(r.status, "source '" + src->id + "': " + r.message);
   }
   KeyedOutcome ko;
   if (kc.count) {
     ManifestResult r = mergeKeyed(ins, /*live=*/false, ko);
     if (!r.ok()) {
-      r.message = "ingestRegion: " + r.message;
-      out.result = r;
-      return out;
+      r.message = std::string(who) + ": " + r.message;
+      return r;
     }
   }
-  // Discovered — with or without records (discovered-and-empty, SPEC D-s (ii)).
-  for (const Along& a : along)
-    if (a.discovers && a.n1 > a.n0)
-      addExtent(rows_[a.sourceId].extents,
-                XInterval{static_cast<double>(a.n0), static_cast<double>(a.n1)});
-  out.ingestedRecords = kc.count * bound.size();
+  out.ingestedRecords = kc.count * plan.bound.size();
   out.replacedRows = ko.rewritten;
   out.firstChangedRow = ko.firstChanged;
+  return {};
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
+    const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
+    std::size_t len) {
+  RegionResult out;
+  RegionPlan plan;
+  if (ManifestResult r = planRegion("ingestRegion", stream, ranges, plan); !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  retireRegion(plan);
+  if (ManifestResult r = mergeRegionRecords("ingestRegion", plan, ranges, records, len, out);
+      !r.ok()) {
+    // A refusal here has retired requests: run the discover step so what it
+    // retired is asked for again at once, not on the next unrelated change
+    // (review finding, ENC-1785). Nothing was merged or discovered.
+    out = RegionResult{};
+    out.result = r;
+    (void)discoverStep();
+    return out;
+  }
+  discoverRegion(plan);
+  if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
+  return out;
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::addRegionRecords(
+    const std::string& stream, const std::vector<KeyRange>& ranges, const std::uint8_t* records,
+    std::size_t len) {
+  RegionResult out;
+  RegionPlan plan;
+  if (ManifestResult r = planRegion("addRegionRecords", stream, ranges, plan); !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  if (ManifestResult r = mergeRegionRecords("addRegionRecords", plan, ranges, records, len, out);
+      !r.ok()) {
+    out = RegionResult{};
+    out.result = r;
+    return out;
+  }
+  // Remember the steps this chunk's region spans, until its answer: if their
+  // rows are dropped first, the answer must not discover them (discoverRegion).
+  if (out.ingestedRecords) {
+    for (const RegionAlong& a : plan.along)
+      if (a.n1 > a.n0)
+        addExtent(regionChunks_[a.sourceId].held,
+                  XInterval{static_cast<double>(a.n0), static_cast<double>(a.n1)});
+  }
+  // The data moved (and with it, maybe, a followed view): run the discover step
+  // like every other ingest. The region's own requests are still in flight, so
+  // it asks for none of its space again.
+  if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
+  return out;
+}
+
+ManifestSceneBinding::RegionResult ManifestSceneBinding::answerRegion(
+    const std::string& stream, const std::vector<KeyRange>& ranges) {
+  RegionResult out;
+  RegionPlan plan;
+  if (ManifestResult r = planRegion("answerRegion", stream, ranges, plan); !r.ok()) {
+    out.result = r;
+    return out;
+  }
+  retireRegion(plan);
+  discoverRegion(plan);
   if (ManifestResult r = discoverStep(); !r.ok()) out.result = r;
   return out;
 }
@@ -1743,6 +1882,17 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
     if (c.x1 > c.x0) clipped.push_back(c);
   }
   rows.extents = std::move(clipped);
+  // ENC-1884 (review): chunks added and not yet answered lose their rows
+  // outside the bound too; their answer must not discover those steps.
+  if (auto ch = regionChunks_.find(sourceId); ch != regionChunks_.end()) {
+    RegionChunks& c = ch->second;
+    std::vector<XInterval> outside = c.held;
+    subtractExtent(outside, XInterval{x0, x1});
+    for (const XInterval& o : outside) {
+      addExtent(c.dropped, o);
+      subtractExtent(c.held, o);
+    }
+  }
   out.evictedRows = n - keep.size();
   return out;
 }
@@ -2274,6 +2424,7 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
       }
       if (same) continue;
       inFlight_.erase(src.id);
+      resetRegionChunks(src.id);  // ENC-1884: its steps changed meaning
       queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
                                   [&](const RegionRequest& q) { return q.source == src.id; }),
                    queue_.end());
@@ -4013,6 +4164,7 @@ void ManifestSceneBinding::clear() {
   playFrame_ = 0;
   queue_.clear();        // ENC-1718
   inFlight_.clear();
+  resetRegionChunks();   // ENC-1884
   startAsked_.clear();   // ENC-1786
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();

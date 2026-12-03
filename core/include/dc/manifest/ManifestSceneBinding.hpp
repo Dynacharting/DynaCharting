@@ -306,7 +306,9 @@ class ManifestSceneBinding {
   // retires every in-flight request it overlaps along that key, accepted or
   // refused; what it did not discover is asked for again. So answer one request
   // with ONE call: covered records and never-ingested sub-ranges together, as
-  // one reply over the request's ranges.
+  // one reply over the request's ranges — or, to draw a reply as its chunks
+  // arrive, with addRegionRecords per chunk and one answerRegion at its end
+  // (ENC-1884, below).
   //
   // Refused, with nothing merged or discovered: no manifest; an unknown or
   // [x][fields] stream, or one no loaded source uses; a malformed range (as
@@ -319,6 +321,37 @@ class ManifestSceneBinding {
   // form).
   RegionResult ingestRegionRanges(const std::string& stream, const std::string& rangesJson,
                                   const std::uint8_t* records, std::size_t len);
+
+  // ENC-1884 — the same reply in parts, so a region fills in as its chunks
+  // arrive (chart-fill SPEC D-q: "the region streams in progressively").
+  // ingestRegion(stream, ranges, records) is exactly addRegionRecords(stream,
+  // ranges, records) followed by answerRegion(stream, ranges).
+  //
+  // addRegionRecords: merge a batch of the region's records per key, the
+  // higher watermark winning (ENC-1784), and draw them. It marks NO space
+  // discovered and retires NO request: the region's requests stay in flight
+  // until it is answered. Call it any number of times, one per chunk; records
+  // already merged stay valid whatever happens to the rest of the reply (SPEC
+  // D-g, D-h), and a reply that never completes leaves its space undiscovered.
+  // Refused, with nothing merged: as ingestRegion (the records are held to the
+  // same `ranges`, the reply header's). A refused chunk retires nothing.
+  RegionResult addRegionRecords(const std::string& stream, const std::vector<KeyRange>& ranges,
+                                const std::uint8_t* records, std::size_t len);
+  RegionResult addRegionRecords(const std::string& stream, const std::string& rangesJson,
+                                const std::uint8_t* records, std::size_t len);
+  // answerRegion: the reply is complete. Discover `ranges` (as ingestRegion
+  // does, never-ingested sub-ranges inside them answered empty) and retire
+  // every in-flight request they overlap along the discover key. Adds no
+  // records; ingestedRecords is 0. Space whose chunks were added and then
+  // dropped before the answer — evicted (evictOutside, discover.bound@1), or
+  // gone with a reload / clear / discover-key change — is NOT discovered: its
+  // request is still retired, so it is asked again. (Whole-call ingestRegion
+  // obeys the same rule, so the two forms stay equivalent.)
+  // Refused, with nothing retired: no manifest;
+  // an unknown or [x][fields] stream, or one no loaded source uses; a malformed
+  // range.
+  RegionResult answerRegion(const std::string& stream, const std::vector<KeyRange>& ranges);
+  RegionResult answerRegion(const std::string& stream, const std::string& rangesJson);
 
   struct EvictResult {
     ManifestResult result;
@@ -355,8 +388,9 @@ class ManifestSceneBinding {
   // whole bar [x, x + 1) (ENC-1718's rule; ENC-1717 recorded [x, nextafter(x))),
   // so live data and a region that starts at the next bar touch, with no sliver.
   //
-  // A request leaves the in-flight set when ingestRegion covers it (with or
-  // without records: an empty reply is discovered-and-empty), when the bound
+  // A request leaves the in-flight set when ingestRegion or answerRegion
+  // covers it (with or without records: an empty reply is discovered-and-empty;
+  // addRegionRecords never retires one, ENC-1884), when the bound
   // evicts it, or on load / clear. Nothing here knows a transport: the host
   // polls takeRegionRequests() and answers with ingestRegion().
   //
@@ -723,6 +757,56 @@ class ManifestSceneBinding {
     std::size_t firstChanged{static_cast<std::size_t>(-1)};
   };
   ManifestResult mergeKeyed(std::vector<KeyedIn>& ins, bool live, KeyedOutcome& outcome);
+
+  // ENC-1884 — the parts of a KEYED region reply (ingestRegion, addRegionRecords,
+  // answerRegion). A bound source with a discover key: the steps the region
+  // spans along it, and whether it covers ALL of every other key (then it
+  // discovers them).
+  struct RegionAlong {
+    std::string sourceId;
+    std::int64_t n0{0}, n1{0};
+    bool discovers{false};
+  };
+  struct RegionPlan {
+    const StreamSchema* schema{nullptr};
+    std::vector<const ManifestModel::Source*> bound;
+    std::vector<RegionAlong> along;
+  };
+  // Check the call and the ranges; fill `plan`. Messages are prefixed `who: `.
+  ManifestResult planRegion(const char* who, const std::string& stream,
+                            const std::vector<KeyRange>& ranges, RegionPlan& plan) const;
+  // Parse `rangesJson` against the stream's schema (`who: ` prefixed refusal).
+  ManifestResult parseRegionRanges(const char* who, const std::string& stream,
+                                   const std::string& rangesJson,
+                                   std::vector<KeyRange>& ranges) const;
+  // Retire every in-flight request the plan overlaps along its discover key.
+  void retireRegion(const RegionPlan& plan);
+  // Decode, range-check and merge the records (nothing changed when refused).
+  ManifestResult mergeRegionRecords(const char* who, const RegionPlan& plan,
+                                    const std::vector<KeyRange>& ranges,
+                                    const std::uint8_t* records, std::size_t len,
+                                    RegionResult& out);
+  // Mark the plan's discovered steps (with or without records) — less any
+  // whose added chunks were dropped before this answer (regionChunks_).
+  void discoverRegion(const RegionPlan& plan);
+  // ENC-1884 (review): per source, the discover-key steps of chunks added by
+  // addRegionRecords and not yet answered. Rows can be dropped between a chunk
+  // and its answer; the answer must then not mark that space discovered, or
+  // it would be discovered-and-empty with its records gone, never asked again.
+  //   held    — steps of chunks added and (as far as we know) still held;
+  //   dropped — steps of such chunks whose rows evictOutside dropped;
+  //   reset   — chunks were added, then the view was reloaded / cleared or the
+  //             discover key changed (old steps mean nothing now): the next
+  //             answer for this source discovers nothing.
+  // Keyed by source id; survives load/clear (that is the point).
+  struct RegionChunks {
+    std::vector<XInterval> held;
+    std::vector<XInterval> dropped;
+    bool reset{false};
+  };
+  std::unordered_map<std::string, RegionChunks> regionChunks_;
+  void resetRegionChunks(const std::string& sourceId);  // one source
+  void resetRegionChunks();                             // every source
 
   // ENC-1795 — play. Whether `sourceId` is the played source; the frame shown
   // over merged state `st` (false: none — following, and nothing held); and the
