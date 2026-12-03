@@ -1990,7 +1990,7 @@ void ManifestSceneBinding::askFor(const std::string& sourceId, const ManifestMod
     inFlight_[sourceId].push_back(w);
     // ENC-1884: asked anew, so its answer may discover it (regionChunks_).
     if (auto ch = regionChunks_.find(sourceId); ch != regionChunks_.end()) {
-      subtractExtent(ch->second.lost, w);
+      /*FALSIFY*/;
       if (ch->second.held.empty() && ch->second.lost.empty()) regionChunks_.erase(ch);
     }
   }
