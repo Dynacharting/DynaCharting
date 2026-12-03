@@ -1627,12 +1627,106 @@ ManifestResult ManifestSceneBinding::planRegion(const char* who, const std::stri
 void ManifestSceneBinding::retireRegion(const RegionPlan& plan) {
   for (const RegionAlong& a : plan.along) {
     if (!(a.n1 > a.n0)) continue;
-    auto& fl = inFlight_[a.sourceId];
-    const double x0 = static_cast<double>(a.n0), x1 = static_cast<double>(a.n1);
-    fl.erase(std::remove_if(fl.begin(), fl.end(),
-                            [&](const XInterval& e) { return e.x0 < x1 && x0 < e.x1; }),
-             fl.end());
+    retireOverlapping(a.sourceId, static_cast<double>(a.n0), static_cast<double>(a.n1));
   }
+}
+
+void ManifestSceneBinding::retireOverlapping(const std::string& sourceId, double x0, double x1) {
+  auto it = inFlight_.find(sourceId);
+  if (it == inFlight_.end()) return;
+  auto& fl = it->second;
+  std::unordered_set<std::uint64_t> hit;
+  for (const Flight& e : fl)
+    if (e.x0 < x1 && x0 < e.x1) hit.insert(e.id);
+  if (hit.empty()) return;
+  fl.erase(std::remove_if(fl.begin(), fl.end(), [&](const Flight& e) { return hit.count(e.id); }),
+           fl.end());
+  for (std::uint64_t id : hit) open_.erase(id);
+}
+
+void ManifestSceneBinding::closeRequests(const std::string& sourceId) {
+  for (auto it = open_.begin(); it != open_.end();) {
+    if (it->second == sourceId)
+      it = open_.erase(it);
+    else
+      ++it;
+  }
+}
+
+void ManifestSceneBinding::subtractFlights(std::vector<Flight>& fl, XInterval iv) {
+  if (!(iv.x1 > iv.x0)) return;
+  std::vector<Flight> out;
+  out.reserve(fl.size() + 1);
+  for (const Flight& e : fl) {
+    if (e.x1 <= iv.x0 || iv.x1 <= e.x0) {
+      out.push_back(e);
+      continue;
+    }
+    if (e.x0 < iv.x0) {
+      Flight l = e;
+      l.x1 = iv.x0;
+      out.push_back(l);
+    }
+    if (iv.x1 < e.x1) {
+      Flight r = e;
+      r.x0 = iv.x1;
+      out.push_back(r);
+    }
+  }
+  fl = std::move(out);
+}
+
+ManifestResult ManifestSceneBinding::parseRequestIds(const char* who, const std::string& idsJson,
+                                                     RequestIds& ids) {
+  ids.clear();
+  rapidjson::Document d;
+  d.Parse(idsJson.c_str(), idsJson.size());
+  auto bad = [&](const std::string& why) {
+    return fail(ManifestStatus::BadParam,
+                std::string(who) + ": the request ids must be a JSON array of the ids " +
+                    "takeRegionRequests gave (non-negative integers): " + why);
+  };
+  if (d.HasParseError() || !d.IsArray()) return bad("'" + idsJson + "' is not a JSON array");
+  for (const auto& v : d.GetArray()) {
+    if (!v.IsUint64()) return bad("an element is not a non-negative integer");
+    ids.push_back(v.GetUint64());
+  }
+  return {};
+}
+
+ManifestResult ManifestSceneBinding::openOf(const char* who, const RegionPlan& plan,
+                                            const RequestIds& ids,
+                                            std::unordered_set<std::uint64_t>& open) const {
+  open.clear();
+  if (ids.empty()) {
+    return fail(ManifestStatus::BadParam,
+                std::string(who) + ": name at least one request id (the ids takeRegionRequests "
+                                   "gave), or call the form without ids");
+  }
+  for (std::uint64_t id : ids) {
+    auto it = open_.find(id);
+    if (it == open_.end()) continue;
+    for (const RegionAlong& a : plan.along)
+      if (a.sourceId == it->second) open.insert(id);
+  }
+  return {};
+}
+
+void ManifestSceneBinding::retireNamed(
+    const RegionPlan& plan, const std::unordered_set<std::uint64_t>& open,
+    std::unordered_map<std::string, std::vector<XInterval>>& space) {
+  for (const RegionAlong& a : plan.along) {
+    auto& sp = space[a.sourceId];
+    auto it = inFlight_.find(a.sourceId);
+    if (it == inFlight_.end()) continue;
+    auto& fl = it->second;
+    for (const Flight& e : fl)
+      if (open.count(e.id)) addExtent(sp, XInterval{e.x0, e.x1});
+    fl.erase(
+        std::remove_if(fl.begin(), fl.end(), [&](const Flight& e) { return open.count(e.id); }),
+        fl.end());
+  }
+  for (std::uint64_t id : open) open_.erase(id);
 }
 
 // Discovered — with or without records (discovered-and-empty, SPEC D-s (ii)) —
@@ -1640,12 +1734,26 @@ void ManifestSceneBinding::retireRegion(const RegionPlan& plan) {
 // answer, and no request has asked for them since (ENC-1884 review). An answer
 // over them retires its request but leaves them undiscovered, so they are
 // asked again; the re-ask (askFor) clears them, and its answer discovers.
-void ManifestSceneBinding::discoverRegion(const RegionPlan& plan) {
+// ENC-1916: a named answer discovers only `within`, the space its requests
+// still held in flight.
+void ManifestSceneBinding::discoverRegion(
+    const RegionPlan& plan, const std::unordered_map<std::string, std::vector<XInterval>>* within) {
   for (const RegionAlong& a : plan.along) {
     if (!(a.n1 > a.n0)) continue;
     const XInterval iv{static_cast<double>(a.n0), static_cast<double>(a.n1)};
     auto ch = regionChunks_.find(a.sourceId);
     std::vector<XInterval> pieces{iv};
+    if (within) {
+      // pieces = iv ∩ within[source]
+      std::vector<XInterval> in;
+      auto w = within->find(a.sourceId);
+      if (w != within->end())
+        for (const XInterval& e : w->second) {
+          const XInterval c{std::max(e.x0, iv.x0), std::min(e.x1, iv.x1)};
+          if (c.x1 > c.x0) addExtent(in, c);
+        }
+      pieces = std::move(in);
+    }
     if (ch != regionChunks_.end()) {
       for (const XInterval& l : ch->second.lost) subtractExtent(pieces, l);
       subtractExtent(ch->second.held, iv);  // this reply has ended
