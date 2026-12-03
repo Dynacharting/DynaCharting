@@ -2749,6 +2749,13 @@ What it does **not** do, each measured:
    drops such a stale reply by manifest hash, SPEC D-s (iii)), and are cleared as space is asked.
    Two overlapping replies in flight for one source (which `askFor` does not issue) share `held`:
    the first answer forgets the other's chunk steps.
+   **One hole remains, and closing it needs the answer to name its request.** If the lost space
+   is asked again (R2) and only THEN does the stale reply's answer land, that answer retires R2
+   and discovers the space (review pass 3, probe H: `discovered=[19,120)` with 25 steps holding
+   no rows). R2's own reply still fills it when it lands, because records merge whether or not
+   the request is in flight. The hole is permanent only if R2's reply then fails. A request id or
+   load generation echoed by `answerRegion` would close it; that is a wire/API decision (treaty
+   `RegionEnd`, customer-layer's forwarder), not made here.
 7. **Size: +16,824 B of `.wasm`** (2,058,798 → 2,075,622, -O3, merged over ENC-1811). 49 Embind methods; still 87 of
    199 `libdc.a` members extracted (no new TU).
 
