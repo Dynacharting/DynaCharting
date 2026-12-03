@@ -320,6 +320,32 @@ class ManifestSceneBinding {
   RegionResult ingestRegionRanges(const std::string& stream, const std::string& rangesJson,
                                   const std::uint8_t* records, std::size_t len);
 
+  // ENC-1884 — the same reply in parts, so a region fills in as its chunks
+  // arrive (chart-fill SPEC D-q: "the region streams in progressively").
+  // ingestRegion(stream, ranges, records) is exactly addRegionRecords(stream,
+  // ranges, records) followed by answerRegion(stream, ranges).
+  //
+  // addRegionRecords: merge a batch of the region's records per key, the
+  // higher watermark winning (ENC-1784), and draw them. It marks NO space
+  // discovered and retires NO request: the region's requests stay in flight
+  // until it is answered. Call it any number of times, one per chunk; records
+  // already merged stay valid whatever happens to the rest of the reply (SPEC
+  // D-g, D-h), and a reply that never completes leaves its space undiscovered.
+  // Refused, with nothing merged: as ingestRegion (the records are held to the
+  // same `ranges`, the reply header's). A refused chunk retires nothing.
+  RegionResult addRegionRecords(const std::string& stream, const std::vector<KeyRange>& ranges,
+                                const std::uint8_t* records, std::size_t len);
+  RegionResult addRegionRecords(const std::string& stream, const std::string& rangesJson,
+                                const std::uint8_t* records, std::size_t len);
+  // answerRegion: the reply is complete. Discover `ranges` (as ingestRegion
+  // does, never-ingested sub-ranges inside them answered empty) and retire
+  // every in-flight request they overlap along the discover key. Adds no
+  // records; ingestedRecords is 0. Refused, with nothing retired: no manifest;
+  // an unknown or [x][fields] stream, or one no loaded source uses; a malformed
+  // range.
+  RegionResult answerRegion(const std::string& stream, const std::vector<KeyRange>& ranges);
+  RegionResult answerRegion(const std::string& stream, const std::string& rangesJson);
+
   struct EvictResult {
     ManifestResult result;
     std::size_t evictedRows{0};
