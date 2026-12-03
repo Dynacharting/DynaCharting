@@ -966,8 +966,13 @@ export class EngineHost {
         };
         break;
       }
-      case "ingestRegionRanges": {
-        const r = core.ingestRegionRanges(op.stream, op.ranges, op.bytes);
+      case "ingestRegionRanges":
+      case "addRegionRecords":
+      case "answerRegion": {
+        const r =
+          op.op === "answerRegion"
+            ? core.answerRegion(op.stream, op.ranges)
+            : core[op.op](op.stream, op.ranges, op.bytes);
         out = {
           op: op.op,
           ok: r.ok,
