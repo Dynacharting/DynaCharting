@@ -750,6 +750,37 @@ class ManifestSceneBinding {
   };
   ManifestResult mergeKeyed(std::vector<KeyedIn>& ins, bool live, KeyedOutcome& outcome);
 
+  // ENC-1884 — the parts of a KEYED region reply (ingestRegion, addRegionRecords,
+  // answerRegion). A bound source with a discover key: the steps the region
+  // spans along it, and whether it covers ALL of every other key (then it
+  // discovers them).
+  struct RegionAlong {
+    std::string sourceId;
+    std::int64_t n0{0}, n1{0};
+    bool discovers{false};
+  };
+  struct RegionPlan {
+    const StreamSchema* schema{nullptr};
+    std::vector<const ManifestModel::Source*> bound;
+    std::vector<RegionAlong> along;
+  };
+  // Check the call and the ranges; fill `plan`. Messages are prefixed `who: `.
+  ManifestResult planRegion(const char* who, const std::string& stream,
+                            const std::vector<KeyRange>& ranges, RegionPlan& plan) const;
+  // Parse `rangesJson` against the stream's schema (`who: ` prefixed refusal).
+  ManifestResult parseRegionRanges(const char* who, const std::string& stream,
+                                   const std::string& rangesJson,
+                                   std::vector<KeyRange>& ranges) const;
+  // Retire every in-flight request the plan overlaps along its discover key.
+  void retireRegion(const RegionPlan& plan);
+  // Decode, range-check and merge the records (nothing changed when refused).
+  ManifestResult mergeRegionRecords(const char* who, const RegionPlan& plan,
+                                    const std::vector<KeyRange>& ranges,
+                                    const std::uint8_t* records, std::size_t len,
+                                    RegionResult& out);
+  // Mark the plan's discovered steps (with or without records).
+  void discoverRegion(const RegionPlan& plan);
+
   // ENC-1795 — play. Whether `sourceId` is the played source; the frame shown
   // over merged state `st` (false: none — following, and nothing held); and the
   // replacement that makes the drawn columns of `src` that frame's rows of `st`
