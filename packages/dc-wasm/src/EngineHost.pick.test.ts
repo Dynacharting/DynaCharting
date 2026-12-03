@@ -18,8 +18,10 @@
 // instance (a manifest mark's row) and the durable row id — read from the core
 // after the pick resolves, while the gate is still held.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { EngineHost, pointerCell } from "./EngineHost";
+import { EventSurface } from "./interaction/EventSurface";
+import { canvasLayoutBox } from "./interaction/layoutBox";
 
 type Pending = { resolve: (v: number) => void; reject: (e: unknown) => void };
 type PickPending = Pending & {
