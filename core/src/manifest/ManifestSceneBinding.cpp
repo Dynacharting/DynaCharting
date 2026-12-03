@@ -759,6 +759,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   queue_.clear();  // ENC-1718: requests were for the previous view
   inFlight_.clear();
+  resetRegionChunks();  // ENC-1884: chunks of an unanswered reply are gone
   startAsked_.clear();  // ENC-1786: the new manifest's starting ranges are asked anew
   if (ManifestResult s = sync(*manifest_); !s.ok()) return s;
   return discoverStep();
@@ -1881,6 +1882,17 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
     if (c.x1 > c.x0) clipped.push_back(c);
   }
   rows.extents = std::move(clipped);
+  // ENC-1884 (review): chunks added and not yet answered lose their rows
+  // outside the bound too; their answer must not discover those steps.
+  if (auto ch = regionChunks_.find(sourceId); ch != regionChunks_.end()) {
+    RegionChunks& c = ch->second;
+    std::vector<XInterval> outside = c.held;
+    subtractExtent(outside, XInterval{x0, x1});
+    for (const XInterval& o : outside) {
+      addExtent(c.dropped, o);
+      subtractExtent(c.held, o);
+    }
+  }
   out.evictedRows = n - keep.size();
   return out;
 }
@@ -2412,6 +2424,7 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
       }
       if (same) continue;
       inFlight_.erase(src.id);
+      resetRegionChunks(src.id);  // ENC-1884: its steps changed meaning
       queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
                                   [&](const RegionRequest& q) { return q.source == src.id; }),
                    queue_.end());
@@ -4151,6 +4164,7 @@ void ManifestSceneBinding::clear() {
   playFrame_ = 0;
   queue_.clear();        // ENC-1718
   inFlight_.clear();
+  resetRegionChunks();   // ENC-1884
   startAsked_.clear();   // ENC-1786
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();
