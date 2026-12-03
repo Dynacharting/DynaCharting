@@ -856,6 +856,11 @@ export class EngineHost {
    * discovered-and-empty, and it is not asked for again. Answer a request with
    * ONE call (covered records and never-ingested space together): a reply
    * retires every request it overlaps. Queued like any manifest call.
+   *
+   * ENC-1916 — pass `requests` (the `id`s of the RegionRequests this reply
+   * answers) and a reply that outlived them — the view reloaded, or the engine
+   * asked again — is ignored (`stale: true`); the reply then retires exactly
+   * those requests and discovers only the space they still hold in flight.
    */
   ingestRegionRanges(
     stream: string,
@@ -877,6 +882,8 @@ export class EngineHost {
    * leaves its space undiscovered, so it is asked again, and the records
    * already added stay. `ingestedRecords` is per bound source, as for
    * `ingestRegionRanges`. Queued like any manifest call, and never dropped.
+   * ENC-1916 — with `requests`, a chunk whose requests are all closed is
+   * ignored (`stale: true`), never merged.
    */
   addRegionRecords(
     stream: string,
@@ -895,6 +902,10 @@ export class EngineHost {
    * (never-ingested space inside them included), and every request they
    * overlap is retired. Adds no records. `ingestRegionRanges(s, r, records)`
    * is exactly `addRegionRecords(s, r, records)` then `answerRegion(s, r)`.
+   * ENC-1916 — with `requests`, it retires exactly the open ones among them and
+   * discovers only the space they hold in flight; all closed, it is ignored
+   * (`stale: true`). Without, a stale answer can retire the request that
+   * replaced it (LIMITATIONS.md DC-L-1916).
    */
   answerRegion(stream: string, ranges: KeyRange[] | string, requests?: RegionRequestIds): ManifestOutcome {
     const json = typeof ranges === "string" ? ranges : JSON.stringify(ranges);
@@ -995,7 +1006,7 @@ export class EngineHost {
       case "addRegionRecords":
       case "answerRegion": {
         // ENC-1916: with ids, the overload that names its requests.
-        const r =
+        const r: { ok: boolean; error: string; ingestedRecords: number; replacedRows: number; stale?: boolean } =
           op.op === "answerRegion"
             ? op.ids === undefined
               ? core.answerRegion(op.stream, op.ranges)

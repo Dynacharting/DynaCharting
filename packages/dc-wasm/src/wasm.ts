@@ -296,6 +296,16 @@ export interface DcEngineHostInstance {
     records: Uint8Array,
   ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
   /**
+   * ENC-1916 — the same, naming the requests it answers: `idsJson` a JSON array
+   * of RegionRequest ids. All of them closed: ignored, `stale` true.
+   */
+  ingestRegionRanges(
+    stream: string,
+    rangesJson: string,
+    records: Uint8Array,
+    idsJson: string,
+  ): DcRegionNamedResult;
+  /**
    * ENC-1884 — one chunk of a KEYED region reply: merged per key and drawn,
    * held to `rangesJson` (the reply header's ranges). Discovers nothing and
    * retires no request; `answerRegion` does that at the reply's end.
@@ -305,6 +315,13 @@ export interface DcEngineHostInstance {
     rangesJson: string,
     records: Uint8Array,
   ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
+  /** ENC-1916 — the same, naming its requests (a chunk of a closed one is ignored). */
+  addRegionRecords(
+    stream: string,
+    rangesJson: string,
+    records: Uint8Array,
+    idsJson: string,
+  ): DcRegionNamedResult;
   /**
    * ENC-1884 — the reply is complete: its ranges are discovered (empty where no
    * record came) and every request they overlap is retired. Adds no records.
@@ -313,8 +330,23 @@ export interface DcEngineHostInstance {
     stream: string,
     rangesJson: string,
   ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
+  /**
+   * ENC-1916 — the same, naming its requests: it retires exactly the open ones
+   * and discovers only the space they hold in flight; all closed: ignored.
+   */
+  answerRegion(stream: string, rangesJson: string, idsJson: string): DcRegionNamedResult;
   delete(): void;
 }
+
+/** ENC-1916 — a region call that named its requests. */
+export type DcRegionNamedResult = {
+  ok: boolean;
+  error: string;
+  ingestedRecords: number;
+  replacedRows: number;
+  /** None of the named requests was open: the call was ignored. */
+  stale: boolean;
+};
 
 /** The instantiated Emscripten Module: the Embind class + the HEAP view. */
 export interface DcEngineHostModule {
