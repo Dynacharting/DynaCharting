@@ -380,8 +380,9 @@ describe("EngineHost: a pick covers the pointer's CSS pixel (ENC-1859)", () => {
 });
 
 // ENC-1887: at a fractional devicePixelRatio the canvas's layout width is
-// fractional (Chrome lays out in 1/64 px: 1282.40625 CSS px over 1603 canvas px
-// at 1.25) while clientWidth is an integer. The pointer -> pick-pixel map
+// fractional (here widths in 1/64 px, e.g. 1282.40625 CSS px over 1603 canvas px
+// at 1.25, so the expected cells are exact in integers) while clientWidth is an
+// integer. These stub only the computed style (no rect, so no snapping). The pointer -> pick-pixel map
 // (EventSurface.pickPx) and the pointer's cell (pickAsync's pointerCell) must
 // both use the real width, or a click one CSS pixel beside a 1 px line picks
 // it. Judged here by the REAL geometry: canvas pixel k covers CSS
@@ -459,6 +460,28 @@ describe("EngineHost + EventSurface: fractional layout width (ENC-1887)", () => 
     const old = cases.map(([css, dpr]) => sweep(css, dpr, "clientWidth"));
     expect(old.filter((r) => r.wrong + r.missedExact === 0)).toEqual([]);
     expect(old[0].wrong).toBeGreaterThan(0); // the measured 1.25 canvas: cells too
+  });
+
+  it("snapped widths (device px / ratio): exact boundaries stay exact", () => {
+    // canvasLayoutBox returns devicePx / dpr, so canvas pixel boundaries fall
+    // on c * dpr — integers every 4 CSS px at 1.25 — computed in floating point
+    // as c * size / (size / dpr), a hair either side. The slack in pointerCell's
+    // span is what keeps the cell from taking in the neighbour's pixel: without
+    // it 399 of these 7069 cells were wrong. Exact answer in integers, dpr = p/q.
+    const cases: Array<[number, number, number]> = [
+      [1604, 5, 4], [1603, 5, 4], [1250, 5, 4], [1280, 3, 2], [961, 3, 2], [1919, 7, 4], [1001, 11, 10],
+    ];
+    for (const [size, p, q] of cases) {
+      const css = size / (p / q);
+      let wrong = 0;
+      for (let c = 0; c < Math.ceil(css); c++) {
+        const cell = pointerCell(((c + 0.5) * size) / css, size, css);
+        const lo = Math.floor((c * p) / q);
+        const hi = Math.min(size - 1, Math.ceil(((c + 1) * p) / q) - 1);
+        if (cell.lo !== lo || cell.hi !== hi) wrong++;
+      }
+      expect({ size, p, q, wrong }).toEqual({ size, p, q, wrong: 0 });
+    }
   });
 
   it("pickAsync hands the core the cell from the fractional width", async () => {
