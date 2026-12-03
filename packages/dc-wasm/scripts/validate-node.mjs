@@ -925,6 +925,51 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
       x.dispose?.();
       x.delete?.();
     }
+
+    // ENC-1916 — the reply names its requests, on the shipped module: the
+    // four-step race (a chunk of R1, the view reloads, the engine re-asks the
+    // space as R2, R1's late chunk and answer land) leaves R2's space
+    // undiscovered and R2 in flight, so its own reply still fills it.
+    console.log("\n[manifest] a region reply names its requests; a stale one is ignored (ENC-1916)");
+    const F = mkAsked();
+    const r1 = F.q;
+    const r1ranges = JSON.stringify(r1.ranges);
+    const ids = (q) => JSON.stringify([q.id]);
+    const reg = (a, b, wm) => {
+      const out = [];
+      for (let n = a; n < b; n++) out.push([n, 100.5, 0, 7, 9], [n, 100.75, 1, 8, wm]);
+      return out;
+    };
+    const mid = Math.floor((r1.x0 + r1.x1) / 2);
+    let s = F.h.addRegionRecords("depth", r1ranges, keyed(reg(r1.x0, mid, 3)), ids(r1));
+    assert(s.ok && !s.stale && s.ingestedRecords > 0, `1. R1's first chunk, named, merges (${s.error || s.ingestedRecords})`);
+    assert(F.h.loadManifest(JSON.stringify(discView)).ok && F.h.ingestFrame(keyedFrame(rows)).ok,
+      "2. the view reloads mid-reply");
+    for (const q of JSON.parse(F.h.takeRegionRequests()))
+      F.h.ingestRegionRanges(q.stream, JSON.stringify(q.ranges), new Uint8Array(0), ids(q));
+    F.h.setViewportInput(JSON.stringify({ op: "pan", dx: -3 }));
+    const r2s = JSON.parse(F.h.takeRegionRequests());
+    const r2 = r2s.find((q) => q.x0 < r1.x1 && r1.x0 < q.x1);
+    assert(r2 && r2.id !== r1.id, `3. the engine re-asks R1's space as a new request (${JSON.stringify(r2s)})`);
+    s = F.h.addRegionRecords("depth", r1ranges, keyed(reg(mid, r1.x1, 3)), ids(r1));
+    assert(s.ok && s.stale === true && s.ingestedRecords === 0, `4. R1's late chunk is ignored: stale (${JSON.stringify(s)})`);
+    s = F.h.answerRegion("depth", r1ranges, ids(r1));
+    assert(s.ok && s.stale === true, `4. R1's late answer is ignored: stale (${JSON.stringify(s)})`);
+    F.h.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 }));
+    F.h.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 }));
+    const again = JSON.parse(F.h.takeRegionRequests());
+    assert(r2 && !again.some((q) => q.x0 < r2.x1 && r2.x0 < q.x1),
+      `R2 is still in flight: none of its space is asked again (the host's ledger re-sends it) (${JSON.stringify(again)})`);
+    if (r2) {
+      s = F.h.ingestRegionRanges("depth", JSON.stringify(r2.ranges), keyed(reg(r2.x0, r2.x1, 4)), ids(r2));
+      assert(s.ok && !s.stale && s.ingestedRecords > 0, `R2's re-sent reply is applied (${s.error || s.ingestedRecords})`);
+      s = F.h.answerRegion("depth", JSON.stringify(r2.ranges), ids(r2));
+      assert(s.ok && s.stale === true, "and a second answer to R2 is stale");
+    }
+    const nb = F.h.answerRegion("depth", r1ranges, "[]");
+    assert(!nb.ok && nb.error.includes("answerRegion"), `an empty id list is refused by name (${nb.error})`);
+    F.h.dispose?.();
+    F.h.delete?.();
   }
 
   // ENC-1786 — discover.start@1 (chart-fill SPEC D-s (iv)): a view loaded with
