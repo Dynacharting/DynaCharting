@@ -213,7 +213,14 @@ if (params.get('region') !== '0' && !control) {
 // ENC-1881: every click on the canvas is picked and its result kept in
 // state.clicks — the mark's id and the row under the cursor. (Rect-only until
 // ENC-1859, which clicks dots and a 1 px line2d@1 line the same way.)
-canvas.addEventListener('click', (e) => {
+// ENC-1887: a click is taken at its POINTERUP, not the `click` event. Chrome
+// reports a MouseEvent's (click, mousedown) offsetX/Y ROUNDED to whole CSS px —
+// measured at DPR 1.25: a pointer at x 467.5 gives click offsetX 468 (and
+// clientX 467), naming the neighbouring CSS pixel — while a PointerEvent carries
+// the exact fractional position (467.5). EventSurface listens to pointer events
+// for the same reason.
+canvas.addEventListener('pointerup', (e) => {
+  if (e.button !== 0) return;
   // ENC-1887: through the canvas's fractional content box, the size pickAsync's
   // pointer cell divides back by — never the integer clientWidth, which at a
   // fractional devicePixelRatio drifts by up to half a CSS px.
