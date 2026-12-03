@@ -2518,12 +2518,28 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
 > in `sync` and restyled in place on a ratio change (no re-encode; the render bytes do not move).
 > Ratio 1 is byte-identical to before. *(Of those fields the Dawn backends honour `lineWidth`,
 > the dash pattern and `cornerRadius`; `points@1` still ignores `pointSize` — ENC-490.)*
-> **Still NOT scaled — two pixel widths that are not draw-item fields** (found by ENC-1813's
+> ~~**Still NOT scaled — two pixel widths that are not draw-item fields** (found by ENC-1813's
 > review, out of its scope): (a) a `candle` mark's **wick** is a fixed 2-device-px half-width
 > inside `instancedCandle@1` (`DawnInstancedCandleBackend.cpp`, `2.0f / viewW`), so at ratio 2
 > it is half its physical width; (b) `instancedPointColor@1`'s per-row **size** column is pixels
 > packed into the vertex bytes (`EncodePass.cpp`) and is never multiplied by the ratio.
-> Ticket: none yet.
+> Ticket: none yet.~~ — **struck 2026-12-02 (ENC-1815): both now scale.** `DrawItem::pxScale`
+> (device px per layout px, default 1) is set by the binding with the other pixel styles; the
+> candle wick (`dc::candleWickHalfClip`) and the per-row point size (`dc::pointViewportLayoutPx`,
+> both `dc/render/PixelScale.hpp`) multiply by it in the visible AND the pick backend, so the
+> pick footprint stays the drawn one. Ratio 1 is bit-identical (measured: same canvas SHA-256
+> before and after in Chrome on the hardware adapter). **What is still true:** no manifest mark
+> compiles to `instancedPointColor@1` (the mark units are point / line / rect / candle, and
+> `mark.point@1` is `points@1`), so a per-row point size gets the ratio only from a draw item
+> whose `pxScale` is set — and nothing on the control path sets it (a control-path draw item is
+> device px, as its `lineWidth` is, F3). A manifest coloured-point mark would need no further
+> plumbing. *(Also unchanged, all device px: `BarSizing`'s gap floor and 24 px body ceiling,
+> and the doji body floor `kMinBodyHeightPx` = 2 (`CandleBodyFloor.hpp`) — so at ratio 2 a
+> doji's body floor is 1 layout px under a 2-layout-px wick. And `pxScale` is runtime only: it
+> is not in `getSceneDocument` / the scene serializers, so an exported ratio-2 scene carries
+> its line widths in device px but re-imports with wicks and per-row point sizes at pxScale 1.)*
+> Re-check: `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json ctest --test-dir
+> build-dawn -R dc_enc1815_px_scale` (wick 2 -> 4 px, dot 6 -> 12 px, pick = drawn at 2).
 
 **Re-check.**
 ```bash
