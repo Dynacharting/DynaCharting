@@ -23,7 +23,8 @@ const withFont = params.get('font') !== '0';
 // `?baseMs=&periodMs=` move it (ENC-1810 shot second labels like 18:58:30).
 const BASE_MS = Number(params.get('baseMs') ?? Date.UTC(2026, 11, 1, 9, 30));
 const PERIOD_MS = params.get('periodMs') ?? '60000';
-const BARS = 150;
+// `?bars=<n>` draws fewer, wider bars (ENC-1815 measured the wick at DPR 1 and 2).
+const BARS = Number(params.get('bars') ?? 150);
 const BUFFER_ID = 7;
 
 const schema = {
