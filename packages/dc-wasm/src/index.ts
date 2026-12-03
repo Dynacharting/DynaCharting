@@ -202,6 +202,8 @@ export type {
   DcEngineHostFactory,
   DcControlResult,
   DcEngineStatsRaw,
+  DcRegionResult,
+  DcRegionNamedResult,
 } from "./wasm";
 
 // ENC-715: GPU text (textSDF@1) authoring helper — wraps the core SDF glyph-atlas

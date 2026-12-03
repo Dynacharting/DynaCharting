@@ -192,9 +192,9 @@ struct Asked {
   std::string ranges;
   bool ok{false};
 };
-Asked setupAsked(Host& h) {
+Asked setupAsked(Host& h, const std::string& manifest = kManifest) {
   Asked a;
-  if (!h.mb.registerStreamSchema(kSchema).ok() || !h.mb.load(kManifest).ok()) return a;
+  if (!h.mb.registerStreamSchema(kSchema).ok() || !h.mb.load(manifest).ok()) return a;
   if (!live(h, grid(100, 120))) return a;
   drainEmpty(h);
   if (!pan(h, -1.0).ok()) return a;

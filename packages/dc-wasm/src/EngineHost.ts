@@ -39,6 +39,7 @@ import {
   type DcEngineHostFactory,
   type DcEngineHostInstance,
   type DcEngineHostModule,
+  type DcRegionResult,
 } from "./wasm";
 import {
   DEFAULT_THUMB_W,
@@ -1007,6 +1008,7 @@ export class EngineHost {
           error: r.ok ? "" : r.error,
           deferred,
           ingestedRecords: r.ingestedRecords,
+          parsedRecords: r.parsedRecords,
           replacedRows: r.replacedRows,
         };
         break;
@@ -1015,7 +1017,7 @@ export class EngineHost {
       case "addRegionRecords":
       case "answerRegion": {
         // ENC-1916: with ids, the overload that names its requests.
-        const r: { ok: boolean; error: string; ingestedRecords: number; replacedRows: number; stale?: boolean } =
+        const r: DcRegionResult & { stale?: boolean } =
           op.op === "answerRegion"
             ? op.ids === undefined
               ? core.answerRegion(op.stream, op.ranges)
@@ -1029,6 +1031,7 @@ export class EngineHost {
           error: r.ok ? "" : r.error,
           deferred,
           ingestedRecords: r.ingestedRecords,
+          parsedRecords: r.parsedRecords,
           replacedRows: r.replacedRows,
           ...(op.ids === undefined ? {} : { stale: r.stale }),
         };
