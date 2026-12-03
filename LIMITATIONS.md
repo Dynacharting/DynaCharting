@@ -2819,9 +2819,12 @@ What it does **not** do, each measured:
    `answerRegion`, with or without ids) now also reports **`parsedRecords`**: the records the
    engine decoded from that call's payload, counted once, before the per-source fan-out. Summed
    over a reply's chunks it is the reply's wire record count, so the forwarder checks
-   `RegionEnd.count` against it and the record layout stays in the engine. It is 0 for
-   `answerRegion`, a refused call and a stale (ENC-1916) one — a stale chunk is never decoded, so
-   a forwarder still counting a superseded reply sees 0, not its records.
+   `RegionEnd.count` against it and the record layout stays in the engine. It counts what was
+   **merged**: 0 for `answerRegion`, a stale (ENC-1916) call — never decoded, so a forwarder
+   still counting a superseded reply sees 0, not its records — and a call refused before merging.
+   A call that merged and then failed its discover step (a `discover.bound@1` eviction failing)
+   returns `ok: false` **with** its count, as `ingestedRecords` always has: sum it whatever `ok`
+   says (independent review, ENC-1929).
    `dc_enc1884_region_chunks` F binds two sources to one stream (chunk of 50 → parsed 50,
    ingested 100; summed = the wire count) with a one-source control; validate-node's ENC-1929
    block shows the same on the shipped module.
@@ -2880,6 +2883,8 @@ stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2
 customer-layer forwarder's count check).
 
 **Verified at** the ENC-1884 branch (base `a46ebc9`), 2026-12-02 — every re-check above as shown.
+Restamped on the ENC-1929 branch (base `ce90732`), 2026-12-02: the region-chunk ctest (A–F, plus
+the `[x][fields]` two-source check in D), both validate-node lines and the size line, as shown.
 Restamped on the ENC-1916 branch (base `4733412`), 2026-12-02: `dc_enc1884_region_chunks` passes
 unchanged and the shipped module's ENC-1884 block reports 0 FAIL; (6)'s last hole is closed for
 named calls (above).

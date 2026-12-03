@@ -397,7 +397,9 @@ export type ManifestOutcome = {
    * counted ONCE — before the per-source fan-out that multiplies
    * `ingestedRecords` by the sources bound to the stream. Sum it over a reply's
    * chunks to check RegionEnd's `count`; the record layout stays in the engine.
-   * 0 when the call was refused or stale, and for answerRegion.
+   * It counts what was merged: 0 for answerRegion, a stale call and one refused
+   * before merging; a call that merged and then failed its discover step has
+   * `ok` false WITH its count — so sum it whatever `ok` says.
    */
   parsedRecords?: number;
   /**

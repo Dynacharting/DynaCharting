@@ -348,7 +348,9 @@ export type DcRegionResult = {
    * ENC-1929 — records parsed from this call's payload, counted ONCE, before
    * the per-source fan-out (ingestedRecords = parsedRecords × bound sources).
    * Sum it over a reply's chunks to check RegionEnd's `count` without knowing
-   * the record layout. 0 when refused or stale, and for answerRegion.
+   * the record layout. It counts what was merged: 0 for answerRegion, a stale
+   * call and one refused before merging; a call that merged and then failed its
+   * discover step has `ok` false WITH its count — sum it whatever `ok` says.
    */
   parsedRecords: number;
   replacedRows: number;

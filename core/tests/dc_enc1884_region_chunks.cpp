@@ -436,6 +436,31 @@ void testRefusals() {
   r = x.mb.addRegionRecords("bars", std::vector<dc::KeyRange>{}, nullptr, 0);
   check(!r.result.ok() && has(r.result.message, "[x][fields]"),
         "and so is addRegionRecords: " + r.result.message);
+
+  // ENC-1929 (review): the [x][fields] ingestRegion reports parsedRecords too,
+  // before the fan-out — two sources of the bars stream.
+  Host y;
+  std::string m2 = m;
+  const std::string src = R"("consume":"append"}]})";
+  const auto at = m2.find(src);
+  check(at != std::string::npos, "F[x]: the bars manifest has a source to add a second beside");
+  if (at == std::string::npos) return;
+  m2.replace(at, src.size(),
+             R"("consume":"append"},{"id":"b2","type":"stream","stream":"bars","fields":["c"],"consume":"append"}]})");
+  const auto ry = y.mb.registerStreamSchema(bars);
+  const auto ly = ry.ok() ? y.mb.load(m2) : ry;
+  check(ly.ok(), "F[x]: two sources of an [x][fields] stream load" +
+                     (ly.ok() ? std::string() : ": " + ly.message));
+  W xs;
+  for (int i = 0; i < 3; ++i) {
+    xs.f32(static_cast<float>(i));
+    xs.f32(100.0f + i);
+  }
+  r = y.mb.ingestRegion("bars", 0.0, 3.0, xs.b.data(), xs.b.size());
+  check(r.result.ok() && r.parsedRecords == 3 && r.ingestedRecords == 6,
+        "F[x]: ingestRegion([x][fields]) parsed " + std::to_string(r.parsedRecords) +
+            " of 3 wire records, ingested " + std::to_string(r.ingestedRecords) +
+            (r.result.ok() ? std::string() : ": " + r.result.message));
 }
 
 void testDroppedBeforeAnswer() {
