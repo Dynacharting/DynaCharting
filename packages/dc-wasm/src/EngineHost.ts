@@ -243,6 +243,9 @@ export type ManifestOp =
   | "setPlayInput"
   | "ingestRegion"
   | "ingestRegionRanges"
+  // ENC-1884 — a region reply in parts, on the same queue.
+  | "addRegionRecords"
+  | "answerRegion"
   // ENC-1812 — device px per layout px (ENC-1696), on the same queue.
   | "setPixelRatio"
   // ENC-1796 — the declared font was resolved and loaded (or why not). Always
@@ -366,7 +369,10 @@ export type ManifestOutcome = {
    * discover step) failed, and then `extents` reports them.
    */
   extents?: BatchExtent[];
-  /** ingestRegion / ingestRegionRanges only: held rows the region superseded. */
+  /**
+   * ingestRegion / ingestRegionRanges / addRegionRecords only: held rows the
+   * region (or chunk) superseded.
+   */
   replacedRows?: number;
   /** manifestFont only: the `src` it concerns. */
   font?: string;
@@ -377,7 +383,8 @@ type PendingManifestOp =
   | { op: "ingestFrame"; bytes: Uint8Array }
   | { op: "setPixelRatio"; ratio: number }
   | { op: "ingestRegion"; stream: string; x0: number; x1: number; bytes: Uint8Array }
-  | { op: "ingestRegionRanges"; stream: string; ranges: string; bytes: Uint8Array }
+  | { op: "ingestRegionRanges" | "addRegionRecords"; stream: string; ranges: string; bytes: Uint8Array }
+  | { op: "answerRegion"; stream: string; ranges: string }
   | { op: "clearManifest" };
 
 export class EngineHost {
@@ -838,6 +845,38 @@ export class EngineHost {
   }
 
   /**
+   * ENC-1884 — one chunk of a KEYED region reply (chart-fill SPEC D-q: the
+   * region fills in as it streams). `records` merge per key, the higher
+   * watermark winning, and are drawn; they are held to `ranges` (the reply
+   * header's). Nothing is discovered and no request is retired: the region's
+   * request stays in flight until `answerRegion`. A reply that never ends
+   * leaves its space undiscovered, so it is asked again, and the records
+   * already added stay. `ingestedRecords` is per bound source, as for
+   * `ingestRegionRanges`. Queued like any manifest call, and never dropped.
+   */
+  addRegionRecords(
+    stream: string,
+    ranges: KeyRange[] | string,
+    records: ArrayBuffer | Uint8Array,
+  ): ManifestOutcome {
+    const bytes = records instanceof Uint8Array ? records : new Uint8Array(records);
+    const json = typeof ranges === "string" ? ranges : JSON.stringify(ranges);
+    return this.manifestCall({ op: "addRegionRecords", stream, ranges: json, bytes });
+  }
+
+  /**
+   * ENC-1884 — the region reply is complete (e.g. `region-end` arrived with a
+   * matching count): `ranges` are discovered, empty wherever no record came
+   * (never-ingested space inside them included), and every request they
+   * overlap is retired. Adds no records. `ingestRegionRanges(s, r, records)`
+   * is exactly `addRegionRecords(s, r, records)` then `answerRegion(s, r)`.
+   */
+  answerRegion(stream: string, ranges: KeyRange[] | string): ManifestOutcome {
+    const json = typeof ranges === "string" ? ranges : JSON.stringify(ranges);
+    return this.manifestCall({ op: "answerRegion", stream, ranges: json });
+  }
+
+  /**
    * Draw items in the core's scene (recipe + manifest), or -1 when the core
    * cannot be read right now (not ready, or a render is in flight) — which is
    * not the same as "no view".
@@ -877,7 +916,7 @@ export class EngineHost {
       // Own the bytes: the caller may reuse or transfer its buffer (or hand a
       // view into wasm memory) before the queue drains.
       op = { op: "ingestFrame", bytes: op.bytes.slice() };
-    } else if (op.op === "ingestRegion" || op.op === "ingestRegionRanges") {
+    } else if (op.op === "ingestRegion" || op.op === "ingestRegionRanges" || op.op === "addRegionRecords") {
       op = { ...op, bytes: op.bytes.slice() };  // own the bytes, like a frame
     }
     this.pendingManifest.push(op);
