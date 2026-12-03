@@ -2759,7 +2759,7 @@ What it does **not** do, each measured:
    piece retires the request; a second named answer for the other piece is then stale, and that
    piece is asked again when the view next reaches it. Answer a request with one call (DC-L-1785
    (3)).
-7. **Size: +36,660 B of `.wasm`** (2,075,622 → 2,112,282, -O3). Three more Embind bindings, all
+7. **Size: +36,660 B of `.wasm`** (2,076,056 → 2,112,716, -O3, merged over ENC-1815). Three more Embind bindings, all
    overloads by argument count of existing names, so still **49 methods** (52 `.function(` lines);
    no new `libdc.a` member extracted.
 
@@ -2768,7 +2768,7 @@ What it does **not** do, each measured:
 ctest --test-dir build -R dc_enc1916_region_req_id --output-on-failure   # both: A–F pass; the _unnamed twin prints "RACE FAILED (3 failures)"
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A14 'ENC-1916)' | grep -c FAIL   # -> 0 (the shipped module)
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                         # 52
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2112282
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2112716
 ```
 
 **Working around it.** (1)/(2): pass the ids. (4): none needed today. (6): one call per request.
@@ -2859,7 +2859,7 @@ ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 52 since ENC-1916 (49 names; 3 are overloads), 49 at ENC-1884
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2112282 at ENC-1916, 2075622 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2112716 at ENC-1916, 2075622 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
