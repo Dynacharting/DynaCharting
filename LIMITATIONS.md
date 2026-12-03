@@ -26,27 +26,29 @@ and corrected them.
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
 **Claim.** `cmake -B build && ctest --test-dir build` runs **232** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **55 render
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **56 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
 **Why it bites.** "232/232 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 55 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 56 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 287  — all tests that exist
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 288  — all tests that exist
 grep -c '^add_test('  build/core/CTestTestfile.cmake     # 232  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **55** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2334-3022` — verified by counting, not assumed: 55 `add_test(` inside that
-one block, 232 outside, 287 total — restamped by ENC-1884 on 2026-12-02 at `dcdffe7`+ENC-1884,
-which added the default-build `dc_enc1884_region_chunks` (the gap stayed 55). (It was
+All **56** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2334-3033` — verified by counting, not assumed: 56 `add_test(` inside that
+one block, 232 outside, 288 total — restamped by ENC-1815 on 2026-12-02 at `4733412`+ENC-1815,
+which added the Dawn-only `dc_enc1815_px_scale` and so moved the **gap** from 55 to 56 with the
+registered half unchanged. (It was `2334-3022`, 232/287, at ENC-1884's stamp, which added the
+default-build `dc_enc1884_region_chunks` (the gap stayed 55); it was
 `2326-3014`, 231/286, at ENC-1895's stamp, which added the default-build
 `dc_enc1895_declared_base`; `2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
 `dc_enc1891_keyed_state_export`; `2310-2998`, 229/284, at ENC-1890's stamp, which added the default-build `dc_enc1890_batch_extents`; `2302-2990`, 228/283, at ENC-1859's stamp, which added the Dawn-only `dc_enc1859_pick_footprint`
@@ -128,7 +130,7 @@ number changed nothing about what the default build proves.
 **And ENC-1249 is the case that shows why the gap matters rather than merely being untidy.** The
 tier-0 check (`scripts/tier0.sh` -> `dc_enc1249_tier0_truthful`) is the one that asserts a chart
 depicts its data — that a rising series rises. It is a claim about pixels, so it needs the
-renderer, so it is inside the 55. A green default `ctest` therefore proves nothing about tier 0
+renderer, so it is inside the 56. A green default `ctest` therefore proves nothing about tier 0
 either. The check exits **3** (never 0) when no adapter comes up, and `scripts/tier0.sh` turns
 that into exit 2 "CANNOT RUN", precisely so it cannot join the class of things this entry is
 about.
@@ -2522,12 +2524,28 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
 > in `sync` and restyled in place on a ratio change (no re-encode; the render bytes do not move).
 > Ratio 1 is byte-identical to before. *(Of those fields the Dawn backends honour `lineWidth`,
 > the dash pattern and `cornerRadius`; `points@1` still ignores `pointSize` — ENC-490.)*
-> **Still NOT scaled — two pixel widths that are not draw-item fields** (found by ENC-1813's
+> ~~**Still NOT scaled — two pixel widths that are not draw-item fields** (found by ENC-1813's
 > review, out of its scope): (a) a `candle` mark's **wick** is a fixed 2-device-px half-width
 > inside `instancedCandle@1` (`DawnInstancedCandleBackend.cpp`, `2.0f / viewW`), so at ratio 2
 > it is half its physical width; (b) `instancedPointColor@1`'s per-row **size** column is pixels
 > packed into the vertex bytes (`EncodePass.cpp`) and is never multiplied by the ratio.
-> Ticket: none yet.
+> Ticket: none yet.~~ — **struck 2026-12-02 (ENC-1815): both now scale.** `DrawItem::pxScale`
+> (device px per layout px, default 1) is set by the binding with the other pixel styles; the
+> candle wick (`dc::candleWickHalfClip`) and the per-row point size (`dc::pointViewportLayoutPx`,
+> both `dc/render/PixelScale.hpp`) multiply by it in the visible AND the pick backend, so the
+> pick footprint stays the drawn one. Ratio 1 is bit-identical (measured: same canvas SHA-256
+> before and after in Chrome on the hardware adapter). **What is still true:** no manifest mark
+> compiles to `instancedPointColor@1` (the mark units are point / line / rect / candle, and
+> `mark.point@1` is `points@1`), so a per-row point size gets the ratio only from a draw item
+> whose `pxScale` is set — and nothing on the control path sets it (a control-path draw item is
+> device px, as its `lineWidth` is, F3). A manifest coloured-point mark would need no further
+> plumbing. *(Also unchanged, all device px: `BarSizing`'s gap floor and 24 px body ceiling,
+> and the doji body floor `kMinBodyHeightPx` = 2 (`CandleBodyFloor.hpp`) — so at ratio 2 a
+> doji's body floor is 1 layout px under a 2-layout-px wick. And `pxScale` is runtime only: it
+> is not in `getSceneDocument` / the scene serializers, so an exported ratio-2 scene carries
+> its line widths in device px but re-imports with wicks and per-row point sizes at pxScale 1.)*
+> Re-check: `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json ctest --test-dir
+> build-dawn -R dc_enc1815_px_scale` (wick 2 -> 4 px, dot 6 -> 12 px, pick = drawn at 2).
 
 **Re-check.**
 ```bash
@@ -2741,7 +2759,7 @@ What it does **not** do, each measured:
    piece retires the request; a second named answer for the other piece is then stale, and that
    piece is asked again when the view next reaches it. Answer a request with one call (DC-L-1785
    (3)).
-7. **Size: +36,660 B of `.wasm`** (2,075,622 → 2,112,282, -O3). Three more Embind bindings, all
+7. **Size: +36,660 B of `.wasm`** (2,076,056 → 2,112,716, -O3, merged over ENC-1815). Three more Embind bindings, all
    overloads by argument count of existing names, so still **49 methods** (52 `.function(` lines);
    no new `libdc.a` member extracted.
 
@@ -2750,7 +2768,7 @@ What it does **not** do, each measured:
 ctest --test-dir build -R dc_enc1916_region_req_id --output-on-failure   # both: A–F pass; the _unnamed twin prints "RACE FAILED (3 failures)"
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A14 'ENC-1916)' | grep -c FAIL   # -> 0 (the shipped module)
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                         # 52
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2112282
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2112716
 ```
 
 **Working around it.** (1)/(2): pass the ids. (4): none needed today. (6): one call per request.
@@ -2841,7 +2859,7 @@ ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 52 since ENC-1916 (49 names; 3 are overloads), 49 at ENC-1884
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2112282 at ENC-1916, 2075622 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2112716 at ENC-1916, 2075622 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until

@@ -55,6 +55,9 @@ void applyPixelStyle(DrawItem& live, const DrawItem& compiled, double ratio) {
   live.gapLength = px(compiled.gapLength);
   live.cornerRadius = px(compiled.cornerRadius);
   live.pointSize = px(compiled.pointSize);
+  // ENC-1815: and the pixel sizes that are not fields (the candle wick, a
+  // per-row point size) — the backends multiply those by it.
+  live.pxScale = px(compiled.pxScale);
 }
 
 // A float for a JSON command, round-trippable (std::to_string keeps 6 decimals,
