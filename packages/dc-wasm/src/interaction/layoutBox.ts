@@ -59,12 +59,16 @@ export function canvasLayoutBox(el: unknown): LayoutBox | null {
       let h = parseFloat(cs.height ?? "");
       const pl = px(cs.paddingLeft);
       const pt = px(cs.paddingTop);
+      const edgeX = pl + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth);
+      const edgeY = pt + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth);
       if (cs.boxSizing === "border-box") {
         // The resolved width of a border-box element is its border box.
-        w -= pl + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth);
-        h -= pt + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth);
+        w -= edgeX;
+        h -= edgeY;
       }
-      if (w > 0 && h > 0) return { left: pl, top: pt, width: w, height: h };
+      if (w > 0 && h > 0) {
+        return { left: pl, top: pt, width: refine(w, el, "width", edgeX), height: refine(h, el, "height", edgeY) };
+      }
     }
   }
   const c = el as { clientWidth?: unknown; clientHeight?: unknown };
