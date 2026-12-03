@@ -960,7 +960,21 @@ class ManifestSceneBinding {
   void noteLiveEdge();
   static void subtractExtent(std::vector<XInterval>& ext, XInterval iv);
   std::vector<RegionRequest> queue_;
-  std::unordered_map<std::string, std::vector<XInterval>> inFlight_;  // per source
+  // ENC-1916: each piece of space in flight remembers the request it is for
+  // (clipping or splitting a piece keeps its id).
+  struct Flight : XInterval {
+    std::uint64_t id{0};
+  };
+  std::unordered_map<std::string, std::vector<Flight>> inFlight_;  // per source
+  // ENC-1916: the open requests (see RequestIds), id -> source id.
+  std::unordered_map<std::uint64_t, std::string> open_;
+  // Remove `iv` from a source's in-flight pieces (a split piece keeps its id).
+  static void subtractFlights(std::vector<Flight>& fl, XInterval iv);
+  // Close every open request of `sourceId`.
+  void closeRequests(const std::string& sourceId);
+  // Retire, whole, every request of `sourceId` with space in flight that
+  // overlaps [x0, x1) (the unnamed answer's rule), closing it.
+  void retireOverlapping(const std::string& sourceId, double x0, double x1);
   std::uint64_t nextRequestId_{1};
   // ENC-1786: sources whose discover.start@1 range this load has asked for.
   std::unordered_set<std::string> startAsked_;

@@ -759,6 +759,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   queue_.clear();  // ENC-1718: requests were for the previous view
   inFlight_.clear();
+  open_.clear();  // ENC-1916: every request of the previous view is superseded
   loseRegionChunks();  // ENC-1884: chunks of an unanswered reply are gone
   startAsked_.clear();  // ENC-1786: the new manifest's starting ranges are asked anew
   if (ManifestResult s = sync(*manifest_); !s.ok()) return s;
@@ -1355,12 +1356,7 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
   // ENC-1718: this reply answers every request it overlaps — accepted or
   // refused, whole or partial. A request is retired whole, so whatever the
   // reply did not discover is asked for again, never left in flight forever.
-  for (const auto* src : bound) {
-    auto& fl = inFlight_[src->id];
-    fl.erase(std::remove_if(fl.begin(), fl.end(),
-                            [&](const XInterval& e) { return e.x0 < x1 && x0 < e.x1; }),
-             fl.end());
-  }
+  for (const auto* src : bound) retireOverlapping(src->id, x0, x1);
   if (!records && len != 0) return refuse(ManifestStatus::BadParam, "null records");
   const std::size_t stride = schema->strideBytes();
   const std::size_t lanes = stride / 4;
@@ -2422,6 +2418,7 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
       }
       if (same) continue;
       inFlight_.erase(src.id);
+      closeRequests(src.id);     // ENC-1916: superseded
       loseRegionChunks(src.id);  // ENC-1884: its steps changed meaning
       queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
                                   [&](const RegionRequest& q) { return q.source == src.id; }),
@@ -4162,6 +4159,7 @@ void ManifestSceneBinding::clear() {
   playFrame_ = 0;
   queue_.clear();        // ENC-1718
   inFlight_.clear();
+  open_.clear();         // ENC-1916
   loseRegionChunks();   // ENC-1884
   startAsked_.clear();   // ENC-1786
   // ENC-1695: everything the binding holds, stream schemas and counters too.
