@@ -2811,10 +2811,20 @@ What it does **not** do, each measured:
    ended; the forwarder decides whether the reply failed.
 4. **A chunk is held to the reply's `ranges`, not to its `not_ingested` sub-ranges.** The engine
    is never told those; a record inside one is merged like any other.
-5. **`ingestedRecords` is per bound source,** as for `ingestRegionRanges`: with two sources bound
+5. ~~**`ingestedRecords` is per bound source,** as for `ingestRegionRanges`: with two sources bound
    to one stream a chunk of N records reports 2N. A forwarder summing it against
    `RegionEnd.count` (ENC-1884's follow-on note) must count wire records itself, or divide by the
-   sources bound.
+   sources bound.~~ — **CLOSED by ENC-1929 (2026-12-02).** `ingestedRecords` is still per bound
+   source, but every region call (`ingestRegion`, `ingestRegionRanges`, `addRegionRecords`,
+   `answerRegion`, with or without ids) now also reports **`parsedRecords`**: the records the
+   engine decoded from that call's payload, counted once, before the per-source fan-out. Summed
+   over a reply's chunks it is the reply's wire record count, so the forwarder checks
+   `RegionEnd.count` against it and the record layout stays in the engine. It is 0 for
+   `answerRegion`, a refused call and a stale (ENC-1916) one — a stale chunk is never decoded, so
+   a forwarder still counting a superseded reply sees 0, not its records.
+   `dc_enc1884_region_chunks` F binds two sources to one stream (chunk of 50 → parsed 50,
+   ingested 100; summed = the wire count) with a one-source control; validate-node's ENC-1929
+   block shows the same on the shipped module.
 6. **Space whose chunks were dropped before the answer stays undiscovered until it is asked
    again** (review findings, ENC-1884). Between a chunk and its answer the chunk's rows can go:
    `evictOutside` / `discover.bound@1`, or a reload, `clearManifest` or a discover-key change.
@@ -2855,11 +2865,12 @@ What it does **not** do, each measured:
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E: drawn before the answer, failed reply, equivalence, refusals, dropped before the answer
+ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–F: drawn before the answer, failed reply, equivalence, refusals, dropped before the answer, parsed count (ENC-1929)
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A11 'ENC-1929)' | grep -c PASS   # -> 10 (two sources: parsed = wire, ingested = 2x)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 52 since ENC-1916 (49 names; 3 are overloads), 49 at ENC-1884
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2112716 at ENC-1916, 2075622 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2113404 at ENC-1929, 2112716 at ENC-1916, 2075622 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
