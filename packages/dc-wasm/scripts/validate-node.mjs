@@ -970,6 +970,51 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
     assert(!nb.ok && nb.error.includes("answerRegion"), `an empty id list is refused by name (${nb.error})`);
     F.h.dispose?.();
     F.h.delete?.();
+
+    // ENC-1929 — every region call reports parsedRecords: the records on the
+    // wire, counted once, before the per-source fan-out. Two sources bound to
+    // one stream double ingestedRecords; summed over a reply's chunks,
+    // parsedRecords is the reply's own count (what RegionEnd.count checks).
+    console.log("\n[manifest] region calls report records parsed, before the fan-out (ENC-1929)");
+    const twoView = {
+      ...discView, id: "enc1929-two",
+      data: { sources: [...discView.data.sources, { ...discView.data.sources[0], id: "e" }] },
+    };
+    const G = new Module.DcEngineHost();
+    assert(G.registerStreamSchema(JSON.stringify(keyedDepth)).ok, "live keyed depth schema registers");
+    const gl = G.loadManifest(JSON.stringify(twoView));
+    assert(gl.ok, `a view with two sources of one stream loads${gl.ok ? "" : ` — ${gl.error}`}`);
+    assert(G.ingestFrame(keyedFrame(rows)).ok, "live steps 100..119 ingest");
+    for (const q of JSON.parse(G.takeRegionRequests()))
+      G.ingestRegionRanges(q.stream, JSON.stringify(q.ranges), new Uint8Array(0), ids(q));
+    G.setViewportInput(JSON.stringify({ op: "pan", dx: -3 }));
+    const gq = JSON.parse(G.takeRegionRequests());
+    assert(gq.length === 1, `one request in flight (${JSON.stringify(gq)})`);
+    if (gq.length === 1) {
+      const q = gq[0];
+      const gr = JSON.stringify(q.ranges);
+      const gmid = Math.floor((q.x0 + q.x1) / 2);
+      const c1 = reg(q.x0, gmid, 3), c2 = reg(gmid, q.x1, 3);
+      let sum = 0;
+      for (const [c, wire] of [[c1, c1.length], [c2, c2.length]]) {
+        const g = G.addRegionRecords("depth", gr, keyed(c), ids(q));
+        assert(g.ok && g.parsedRecords === wire && g.ingestedRecords === 2 * wire,
+          `a chunk of ${wire} wire records: parsedRecords ${g.parsedRecords}, ingestedRecords ${g.ingestedRecords} (2 sources)`);
+        sum += g.parsedRecords;
+      }
+      const ga = G.answerRegion("depth", gr, ids(q));
+      assert(ga.ok && ga.parsedRecords === 0, "the answer parses nothing");
+      sum += ga.parsedRecords;
+      assert(sum === c1.length + c2.length,
+        `summed over the reply, parsedRecords is the wire count (${sum} === ${c1.length + c2.length})`);
+      const gs = G.addRegionRecords("depth", gr, keyed(c1), ids(q));
+      assert(gs.ok && gs.stale === true && gs.parsedRecords === 0, "a stale chunk reports 0 parsed");
+      const gu = G.addRegionRecords("depth", gr, keyed(c1));
+      assert(gu.ok && gu.parsedRecords === c1.length && gu.ingestedRecords === 2 * c1.length,
+        "the form without ids reports the same");
+    }
+    G.dispose?.();
+    G.delete?.();
   }
 
   // ENC-1786 — discover.start@1 (chart-fill SPEC D-s (iv)): a view loaded with

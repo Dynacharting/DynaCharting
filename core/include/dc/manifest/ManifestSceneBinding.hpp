@@ -253,6 +253,12 @@ class ManifestSceneBinding {
   struct RegionResult {
     ManifestResult result;
     std::size_t ingestedRecords{0};  // region records ingested (per source bound)
+    // ENC-1929: the records the call parsed from its payload, counted ONCE —
+    // before the per-source fan-out that multiplies ingestedRecords by the
+    // sources bound to the stream. A host sums it over a reply's chunks to
+    // check the reply's own record count (RegionEnd.count) without knowing the
+    // record layout. 0 when the call was refused or stale, and for answerRegion.
+    std::size_t parsedRecords{0};
     std::size_t replacedRows{0};     // held rows the region superseded (per source)
     // The first row index (of any source) whose bytes changed; every row before
     // it was left as it was and is not re-encoded. SIZE_MAX when nothing moved.
