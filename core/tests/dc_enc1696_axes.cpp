@@ -490,14 +490,6 @@ int main() {
                                              : 1.0 - inkCorner(*text, i, 2));
       check(text && edgeInk / dpx >= c.wantPx - 1e-3,
             name + ": the title's drawn ink is " + str(edgeInk / dpx) + " layout px from the edge");
-      // Default == today: an explicit 3 draws byte-identically to no titleInset.
-      if (c.wantPx == 3) {
-        const auto a = guideItems(h), r0 = guideItems(ref);
-        bool same = a.size() == r0.size();
-        for (std::size_t i = 0; same && i < a.size(); ++i)
-          same = a[i].pipeline == r0[i].pipeline && a[i].data == r0[i].data;
-        check(same, name + ": every guide buffer is byte-identical to no titleInset");
-      }
     }
     // Explicit 3 is the default, byte for byte.
     {
@@ -719,7 +711,9 @@ int main() {
         {"bad colour", manifestWith(kLayout, R"([{"type":"y","scale":"y","tickColor":"red"}])"), "tickColor"},
         {"unknown axis", manifestWith(kLayout, R"([{"type":"z","scale":"y"}])"), "axis.z"},
         {"size out of range", manifestWith(kLayout, R"([{"type":"y","scale":"y","size":0}])"), "size"},
-        {"non-ASCII title", manifestWith(kLayout, "[{\"type\":\"y\",\"scale\":\"y\",\"title\":\"Pr\u00e9\"}]"), "ASCII"},
+        {"negative titleInset", manifestWith(kLayout, R"([{"type":"y","scale":"y","title":"P","titleInset":-1}])"), "titleInset"},
+        {"titleInset on axis.x", manifestWith(kLayout, R"([{"type":"x","scale":"x","titleInset":8}])"), "titleInset"},
+        {"non-ASCII title",manifestWith(kLayout, "[{\"type\":\"y\",\"scale\":\"y\",\"title\":\"Pr\u00e9\"}]"), "ASCII"},
     };
     for (const auto& b : bad) {
       dc::Manifest m;
