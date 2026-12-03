@@ -79,7 +79,8 @@ The **default** build (no `-DDC_FETCH_DAWN`) builds `dc` + the pure-logic tests 
 > matters — it sat at **47** from ENC-1257 through ENC-1265, **ENC-1432 moved it to 52** by
 > adding `dc_parity_origin` plus four Dawn-only negative controls, and **ENC-1830 to 53** with
 > the Dawn-only `dc_enc1830_points_redraw`, and **ENC-1846 to 54** with the Dawn-only
-> `dc_enc1846_pick_redraw`, and **ENC-1859 to 55** with the Dawn-only `dc_enc1859_pick_footprint`. It is still exactly the
+> `dc_enc1846_pick_redraw`, and **ENC-1859 to 55** with the Dawn-only `dc_enc1859_pick_footprint`, and **ENC-1860 to 56**
+> with the Dawn-only `dc_enc1860_triaa_texquad_redraw`. It is still exactly the
 > `DC_HAS_DAWN` block, every time: read the *difference*, not the left-hand number.
 >
 > *(Two things measured while restamping this, ENC-1432. The left-hand number was **already
