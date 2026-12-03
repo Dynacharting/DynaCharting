@@ -1372,6 +1372,26 @@ assert(
 );
 assert(!noAxis.doc.panes?.[String(MANIFEST_BASE + 4)], "without axis.y@1: no guide pane");
 
+// ENC-1811: axis.y@1's `titleInset` keeps the title N layout px off the canvas
+// edge and leaves the plot box (data pane region) exactly as it was.
+const yUnit1811 = JSON.parse(liveCatalogue).instructions.find((u) => u.key === "axis.y@1");
+assert(yUnit1811?.params?.some((p) => p.name === "titleInset"), "the shipped catalogue lists axis.y@1's titleInset");
+const titleInkLeft = (v) => {
+  // The title glyphs are the ones in the top band; return their leftmost x.
+  let lo = Infinity;
+  const t = v.guides.find((g) => g.pipeline === "textSDF@1");
+  for (let i = 0; t && i + 7 < t.f.length; i += 8) if (t.f[i + 1] >= plotTop - 1e-6) lo = Math.min(lo, t.f[i]);
+  return lo;
+};
+const inset1811 = structuredClone(axisManifest);
+inset1811.id = "enc1811-title-inset";
+inset1811.axes = [{ type: "y", scale: "yp", title: "Price", titleInset: 40 }];
+const inset = await axisView(inset1811);
+assert(JSON.stringify(inset.pane) === JSON.stringify(withAxis.pane), `titleInset 40: the plot box is unchanged (${JSON.stringify(inset.pane)})`);
+const insetPx = ((titleInkLeft(inset) + 1) * AW) / 2, basePx = ((titleInkLeft(withAxis) + 1) * AW) / 2;
+assert(insetPx >= 40 - 3 && insetPx - basePx > 36.9 && insetPx - basePx < 37.1,
+  `titleInset 40: the title's quads start ${insetPx.toFixed(2)} px from the canvas edge (default ${basePx.toFixed(2)} px; moved by 37)`);
+
 // High-DPI: at pixel ratio 2 the same 64 layout px are 128 device px.
 const pr = host.setPixelRatio(2);
 assert(pr.ok, `setPixelRatio(2) ok${pr.ok ? "" : ` — ${pr.error}`}`);
