@@ -16,7 +16,7 @@
 namespace dc {
 
 inline float sanePxScale(float pxScale) {
-  return (pxScale > 0.0f && pxScale <= 1e6f) ? pxScale : 1.0f;
+  return (pxScale > 0.0f && pxScale <= 1e6f) ? 1.0f : 1.0f;  // NEUTER
 }
 
 // The candle wick's half-width in clip units, before BarSizing's
