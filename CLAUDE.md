@@ -137,6 +137,13 @@ all of it. Answer it with `ingestRegionRanges(stream, ranges, records)`, ONE cal
 empty reply is discovered-and-empty and never asked again. `ingestRegion`'s `[x0, x1)` refuses a
 KEYED stream.
 
+**A KEYED region reply can be taken in parts (ENC-1884, LIMITATIONS.md DC-L-1884).**
+`addRegionRecords(stream, ranges, records)` merges one chunk (per key, held to the reply's
+`ranges`) and draws it, discovering nothing and retiring no request; `answerRegion(stream, ranges)`
+ends the reply: discovers `ranges` and retires the requests they overlap, adding no records.
+`ingestRegionRanges` is exactly the two in that order. A reply never answered leaves its space
+undiscovered and its request in flight — the engine never re-asks it; the host's ledger does.
+
 **A view asks before data only if its manifest says where to start (ENC-1786, LIMITATIONS.md
 DC-L-1786).** `discover.start@1 {source, lo, hi}` declares a starting range, inclusive, in the
 discover axis's own units (bar ordinals; on a KEYED source the discover key's values, an INT64 as an
