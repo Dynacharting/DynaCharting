@@ -2749,7 +2749,7 @@ What it does **not** do, each measured:
    drops such a stale reply by manifest hash, SPEC D-s (iii)), and are cleared as space is asked.
    Two overlapping replies in flight for one source (which `askFor` does not issue) share `held`:
    the first answer forgets the other's chunk steps.
-7. **Size: +16,631 B of `.wasm`** (2,058,798 → 2,075,429, -O3, merged over ENC-1811). 49 Embind methods; still 87 of
+7. **Size: +16,824 B of `.wasm`** (2,058,798 → 2,075,622, -O3, merged over ENC-1811). 49 Embind methods; still 87 of
    199 `libdc.a` members extracted (no new TU).
 
 **Re-check.**
@@ -2758,7 +2758,7 @@ ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 49
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2075429 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2075622 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
