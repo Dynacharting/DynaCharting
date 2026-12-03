@@ -2291,7 +2291,7 @@ ManifestResult ManifestSceneBinding::discoverStep() {
     // A request is answered once its space is discovered, by a region reply or
     // by live data that arrived meanwhile.
     if (auto fit = inFlight_.find(d.sourceId); fit != inFlight_.end())
-      for (const XInterval& e : rows_[d.sourceId].extents) subtractExtent(fit->second, e);
+      for (const XInterval& e : rows_[d.sourceId].extents) subtractFlights(fit->second, e);
     if (d.bounded) {
       // `extent` bars centred on the bars in view, widened to cover them, and
       // shifted back so they do not reach past the newest discovered bar: a
@@ -2325,12 +2325,22 @@ ManifestResult ManifestSceneBinding::discoverStep() {
       auto fit = inFlight_.find(d.sourceId);
       const Rows& held = rows_[d.sourceId];
       if (fit != inFlight_.end() && (!held.extents.empty() || held.hasLiveEnd)) {
-        std::vector<XInterval> clipped;
-        for (const XInterval& e : fit->second) {
-          const XInterval c2{std::max(e.x0, lo), std::min(e.x1, hi)};
-          if (c2.x1 > c2.x0) clipped.push_back(c2);
+        std::vector<Flight> clipped;
+        std::unordered_set<std::uint64_t> had, kept;
+        for (const Flight& e : fit->second) {
+          had.insert(e.id);
+          Flight c2 = e;
+          c2.x0 = std::max(e.x0, lo);
+          c2.x1 = std::min(e.x1, hi);
+          if (c2.x1 > c2.x0) {
+            clipped.push_back(c2);
+            kept.insert(e.id);
+          }
         }
         fit->second = std::move(clipped);
+        // ENC-1916: a request clipped away entirely is superseded.
+        for (std::uint64_t id : had)
+          if (!kept.count(id)) open_.erase(id);
       }
     }
     if (d.rediscover) {
