@@ -18,6 +18,7 @@ export type {
   ManifestOp,
   ManifestOutcome,
   RegionRequest,
+  RegionRequestIds,
   KeyRange,
   BatchExtent,
   DiagnosticKeyedState,

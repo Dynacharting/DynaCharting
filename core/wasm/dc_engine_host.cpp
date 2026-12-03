@@ -1019,15 +1019,61 @@ public:
   }
 
   DcRegionResult answerRegion(const std::string& stream, const std::string& rangesJson) {
+    return regionOut(manifest_.answerRegion(stream, rangesJson), 0);
+  }
+
+  // ENC-1916 — the same three calls naming the requests they answer:
+  // `idsJson` is a JSON array of the `id`s takeRegionRequests gave (one, or
+  // several the host merged into one ask). A chunk or answer whose requests
+  // are all closed (answered, or superseded by a reload, a clear or a changed
+  // discover key) is ignored and reports `stale: true`. Bound under the same
+  // names as the forms without ids (Embind overloads by argument count).
+  DcRegionResult ingestRegionRangesFor(const std::string& stream, const std::string& rangesJson,
+                                       emscripten::val records, const std::string& idsJson) {
+    std::vector<std::uint8_t> buf;
+    if (!recordsOf(records, "ingestRegionRanges", buf)) return badRecords("ingestRegionRanges");
+    return regionOut(manifest_.ingestRegionRanges(stream, rangesJson, buf.data(), buf.size(), idsJson),
+                     buf.size());
+  }
+  DcRegionResult addRegionRecordsFor(const std::string& stream, const std::string& rangesJson,
+                                     emscripten::val records, const std::string& idsJson) {
+    std::vector<std::uint8_t> buf;
+    if (!recordsOf(records, "addRegionRecords", buf)) return badRecords("addRegionRecords");
+    return regionOut(manifest_.addRegionRecords(stream, rangesJson, buf.data(), buf.size(), idsJson),
+                     buf.size());
+  }
+  DcRegionResult answerRegionFor(const std::string& stream, const std::string& rangesJson,
+                                 const std::string& idsJson) {
+    return regionOut(manifest_.answerRegion(stream, rangesJson, idsJson), 0);
+  }
+
+private:
+  static bool recordsOf(const emscripten::val& records, const char*, std::vector<std::uint8_t>& buf) {
+    if (!records.instanceof(emscripten::val::global("Uint8Array"))) return false;
+    buf = emscripten::convertJSArrayToNumberVector<std::uint8_t>(records);
+    return true;
+  }
+  static DcRegionResult badRecords(const char* who) {
     DcRegionResult out;
-    const dc::ManifestSceneBinding::RegionResult r = manifest_.answerRegion(stream, rangesJson);
+    out.ok = false;
+    out.error = std::string("BadParam: ") + who + ": pass the records as a Uint8Array";
+    return out;
+  }
+  // A stale call merged nothing, so its bytes are not counted as ingested.
+  DcRegionResult regionOut(const dc::ManifestSceneBinding::RegionResult& r, std::size_t bytes) {
+    DcRegionResult out;
     out.ok = r.result.ok();
     if (!out.ok)
       out.error = std::string(dc::toString(r.result.status)) + ": " + r.result.message;
+    else if (!r.stale)
+      ingestedBytesAccum_ += bytes;
     out.ingestedRecords = static_cast<double>(r.ingestedRecords);
     out.replacedRows = static_cast<double>(r.replacedRows);
+    out.stale = r.stale;
     return out;
   }
+
+public:
 
 private:
   // "" when `v` is a numeric typed array (not BigInt) or an Array whose every
@@ -1217,5 +1263,9 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .function("ingestRegionRanges", &DcEngineHost::ingestRegionRanges)
       // ENC-1884 — a region reply in parts: records per chunk, then the answer.
       .function("addRegionRecords", &DcEngineHost::addRegionRecords)
-      .function("answerRegion", &DcEngineHost::answerRegion);
+      .function("answerRegion", &DcEngineHost::answerRegion)
+      // ENC-1916: the same, naming their requests (one more argument).
+      .function("ingestRegionRanges", &DcEngineHost::ingestRegionRangesFor)
+      .function("addRegionRecords", &DcEngineHost::addRegionRecordsFor)
+      .function("answerRegion", &DcEngineHost::answerRegionFor);
 }
