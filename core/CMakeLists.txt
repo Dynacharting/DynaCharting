@@ -768,7 +768,7 @@ if (DC_BUILD_TESTS)
   add_test(NAME dc_enc1916_region_req_id COMMAND dc_enc1916_region_req_id)
   add_test(NAME dc_enc1916_region_req_id_unnamed COMMAND dc_enc1916_region_req_id --unnamed)
   set_tests_properties(dc_enc1916_region_req_id_unnamed PROPERTIES
-    PASS_REGULAR_EXPRESSION "RACE FAILED \\(4 failures\\)")
+    PASS_REGULAR_EXPRESSION "RACE FAILED \\(3 failures\\)")
   # ENC-1786 (chart-fill SPEC D-s (iv)): discover.start@1, a manifest-declared
   # starting range — a view loaded with no live data asks for it.
   add_executable(dc_enc1786_discover_start

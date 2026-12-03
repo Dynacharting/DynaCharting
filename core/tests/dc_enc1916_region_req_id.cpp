@@ -339,7 +339,7 @@ void testOpen() {
     check(h.mb.load(kManifest).ok() && !h.mb.regionRequestOpen(r1.id), "a load closes R1");
     const auto a = h.mb.answerRegion("tp", r1.ranges, ids(r1.id));
     check(a.result.ok() && a.stale, "R1's answer is then stale");
-    check(h.mb.load(kManifest).ok(), "reload");
+    check(h.mb.load(kManifest).ok() && live(h, grid(100, 120)), "reload, live data");
     drainEmpty(h);
     check(pan(h, -1.0).ok(), "pan back");
     const Asked r2 = takeOne(h);

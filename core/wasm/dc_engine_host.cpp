@@ -144,6 +144,8 @@ struct DcRegionResult {
   std::string error;
   double ingestedRecords{0};
   double replacedRows{0};
+  // ENC-1916: the call named its requests and none is open: ignored.
+  bool stale{false};
 };
 
 // Per-frame + cumulative stats — mirrors the TS EngineStats fields the dc-wasm
@@ -1143,7 +1145,8 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .field("ok", &DcRegionResult::ok)
       .field("error", &DcRegionResult::error)
       .field("ingestedRecords", &DcRegionResult::ingestedRecords)
-      .field("replacedRows", &DcRegionResult::replacedRows);
+      .field("replacedRows", &DcRegionResult::replacedRows)
+      .field("stale", &DcRegionResult::stale);
 
   em::value_object<DcEngineStats>("DcEngineStats")
       .field("renderCpuMs", &DcEngineStats::renderCpuMs)
