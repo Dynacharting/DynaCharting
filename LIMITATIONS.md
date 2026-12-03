@@ -2490,7 +2490,10 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
    `fontPx` 11).
 2. **No text is rotated.** `textSDF@1` draws axis-aligned glyph quads, so a y title is a
    horizontal run in its **own band of the TOP gutter** (one label line + 3 px), over the axis —
-   not a vertical title beside it. Two titled y axes stack two top bands.
+   not a vertical title beside it. Two titled y axes stack two top bands. Its anchor sits
+   `titleInset` layout px (default **3**) in from its band's outer edge — the canvas edge for
+   the outermost axis of a full-canvas pane; ENC-1811 made that a manifest param, which moves
+   only the title and leaves the gutters and the plot box unchanged.
 3. **Titles are printable ASCII.** `layoutText` walks bytes, so a UTF-8 title would draw as
    mojibake; `loadManifest` refuses one by name instead.
 4. **Labels need a font, and no default one exists.** Until `loadFont`, an axis draws its spine
@@ -2547,7 +2550,9 @@ node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/axis.x@1 \/ axis.y@1 
 re-checks above PASS; default `ctest` 212/212. Restamped by ENC-1796 (touched `AxisV1.cpp`),
 2026-12-01 on base `0d9e477`: both re-checks PASS; default `ctest` 217/217. Amended and restamped by ENC-1813
 (touched `ManifestSceneBinding.cpp`), 2026-12-01 on base `8d008bd`: every re-check PASSES;
-default `ctest` 225/225.
+default `ctest` 225/225. Amended and restamped by ENC-1811 (touched `AxisV1.cpp`: axis.y@1
+`titleInset`, asserted by `dc_enc1696_axes` D2 and the validate-node.mjs block), 2026-12-02 on
+base `a46ebc9`: every re-check PASSES.
 
 ---
 
