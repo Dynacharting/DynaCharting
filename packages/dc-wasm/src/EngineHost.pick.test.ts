@@ -499,7 +499,7 @@ describe("EngineHost + EventSurface: fractional layout width (ENC-1887)", () => 
       for (const L of [0, 0.3, 0.6, 0.85, 41, 41.2]) {
         const W = 400;
         const d0 = Math.round(L * dpr);
-        const w = W / dpr + 0.1 / dpr; // layout width; its end rounds to d0 + W
+        const w = (d0 + W + 0.1) / dpr - L; // layout width: its end, device d0 + W + 0.1, rounds to d0 + W
         vi.stubGlobal("devicePixelRatio", dpr);
         vi.stubGlobal("getComputedStyle", () => ({ width: `${w}px`, height: `${w}px` }));
         const canvas = {
