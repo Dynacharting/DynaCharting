@@ -306,7 +306,9 @@ class ManifestSceneBinding {
   // retires every in-flight request it overlaps along that key, accepted or
   // refused; what it did not discover is asked for again. So answer one request
   // with ONE call: covered records and never-ingested sub-ranges together, as
-  // one reply over the request's ranges.
+  // one reply over the request's ranges — or, to draw a reply as its chunks
+  // arrive, with addRegionRecords per chunk and one answerRegion at its end
+  // (ENC-1884, below).
   //
   // Refused, with nothing merged or discovered: no manifest; an unknown or
   // [x][fields] stream, or one no loaded source uses; a malformed range (as
@@ -381,8 +383,9 @@ class ManifestSceneBinding {
   // whole bar [x, x + 1) (ENC-1718's rule; ENC-1717 recorded [x, nextafter(x))),
   // so live data and a region that starts at the next bar touch, with no sliver.
   //
-  // A request leaves the in-flight set when ingestRegion covers it (with or
-  // without records: an empty reply is discovered-and-empty), when the bound
+  // A request leaves the in-flight set when ingestRegion or answerRegion
+  // covers it (with or without records: an empty reply is discovered-and-empty;
+  // addRegionRecords never retires one, ENC-1884), when the bound
   // evicts it, or on load / clear. Nothing here knows a transport: the host
   // polls takeRegionRequests() and answers with ingestRegion().
   //
