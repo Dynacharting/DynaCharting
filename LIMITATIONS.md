@@ -2730,20 +2730,25 @@ What it does **not** do, each measured:
    to one stream a chunk of N records reports 2N. A forwarder summing it against
    `RegionEnd.count` (ENC-1884's follow-on note) must count wire records itself, or divide by the
    sources bound.
-6. **An answer whose chunks were dropped before it discovers less, and is coarse about it**
-   (review finding, ENC-1884). Between a chunk and its answer the chunk's rows can go:
+6. **Space whose chunks were dropped before the answer stays undiscovered until it is asked
+   again** (review findings, ENC-1884). Between a chunk and its answer the chunk's rows can go:
    `evictOutside` / `discover.bound@1`, or a reload, `clearManifest` or a discover-key change.
-   Unhandled, the answer marked that space discovered-and-empty with its records gone, so it was
-   never asked again (reproduced: `discovered=[19,69)` with only 44..68 held). Now the binding keeps
-   per source the steps of chunks added and not yet answered: an answer does not discover steps
-   whose chunk rows were evicted, and after a reload / clear / key change the **next** answer for
-   that source discovers nothing. It still retires its request, so the space is asked again at
-   once (`dc_enc1884_region_chunks` E; disabling the bookkeeping turns 3 checks red). It is coarse
-   two ways, both costing at most one extra ask, never a hole: the steps remembered are the
-   chunk's whole region along the discover key, not the steps its records hold; and there is no
-   reply id, so a chunk of a reply that is never answered marks the source, and the next answer
-   over those steps (or, after a reset, the next answer at all) pays for it. `ingestRegionRanges`
-   obeys the same rule, so the two forms stay equivalent.
+   Unhandled, the answer marked that space discovered-and-empty with its records gone, never asked
+   again (reproduced: `discovered=[19,69)` with only 44..68 held). Now the binding keeps per source
+   the steps of chunks added and not yet answered; when their rows go, those steps are **lost**.
+   No answer discovers a lost step; the answer still retires its request, and the **next request
+   the engine issues over a lost step clears it**, so that request's answer discovers it. A stale
+   answer therefore cannot fill the hole and a fresh one always can — a first attempt that instead
+   swallowed "the next answer after a reload" left a `discover.start@1` view's starting range
+   undiscovered for good (second review pass; now `dc_enc1884_region_chunks` E "start").
+   Disabling the bookkeeping turns 3 checks of E red; disabling the re-ask clear turns 2 red.
+   Coarse two ways, both costing at most an extra ask, never a hole: the steps remembered are the
+   chunk's whole region along the discover key, not the steps its records hold; and with no reply
+   id, an answer that nobody asked for over lost steps (a re-send) discovers none of them. Lost
+   steps of a previous manifest whose step units differ are meaningless but harmless (the host
+   drops such a stale reply by manifest hash, SPEC D-s (iii)), and are cleared as space is asked.
+   Two overlapping replies in flight for one source (which `askFor` does not issue) share `held`:
+   the first answer forgets the other's chunk steps.
 7. **Size: +16,631 B of `.wasm`** (2,058,798 → 2,075,429, -O3, merged over ENC-1811). 49 Embind methods; still 87 of
    199 `libdc.a` members extracted (no new TU).
 
