@@ -75,6 +75,11 @@ const manifest: Record<string, unknown> = {
 // `?fontPx=<n>` sets both axes' label size (default 11; ENC-1810 shot 11 and 13).
 const FONT_PX = params.get('fontPx');
 if (FONT_PX) for (const a of manifest.axes as Record<string, unknown>[]) a.fontPx = Number(FONT_PX);
+// `?titleInset=<n>` sets axis.y@1's title inset, layout px (ENC-1811; default 3).
+const TITLE_INSET = params.get('titleInset');
+if (TITLE_INSET)
+  for (const a of manifest.axes as Record<string, unknown>[])
+    if (a.type === 'axis.y@1') a.titleInset = Number(TITLE_INSET);
 if (withFont) manifest.font = { type: 'resource', src: FONT_URL };
 // `?line=1` adds a close-price line mark (lineAA@1, 1 layout px) over the
 // candles — ENC-1813 shot its width at devicePixelRatio 1 and 2.
