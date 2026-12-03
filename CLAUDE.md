@@ -65,17 +65,17 @@ ctest --test-dir build -R dc_d1_1_smoke              # run a single test by name
 The **default** build (no `-DDC_FETCH_DAWN`) builds `dc` + the pure-logic tests only — no renderer, fast, and needs no graphics API. To get the renderer + render/golden tests, opt into Dawn (see below).
 
 > **A green default `ctest` proves nothing about the renderer (LIMITATIONS.md DC-L01).** The
-> default configure registers **232** of the repo's **287** tests; the other **55** — every
+> default configure registers **234** of the repo's **289** tests; the other **55** — every
 > Dawn render and golden-parity test, the tier-0 check below, and every test that knows which
 > way up the renderer draws (ENC-1432) — plus `dc_gpu`, `dc_json_host` and the four headless
 > servers are excluded at *configure* time, so nothing
 > reports them as missing. "200/200 passed" is compatible with the renderer being completely
 > broken. Verify with
-> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (232) against
-> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (287). The pair moves as tests are added
+> `grep -c '^add_test(' build/core/CTestTestfile.cmake` (234) against
+> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (289). The pair moves as tests are added
 > (188/231 before ENC-984, 189/232 before ENC-995, 190/233 before ENC-1249, 190/236 before
 > ENC-1257, 191/238 before ENC-1251 and before ENC-1253, 193/240 measured at `f907f93` under
-> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785, 221/273 before ENC-1805, 222/274 before ENC-1810, 225/277 before ENC-1786, 226/278 before ENC-1795, 227/279 before ENC-1830, 227/280 before ENC-1838, 228/281 before ENC-1846, 228/282 before ENC-1859, 228/283 before ENC-1890, 229/284 before ENC-1891, 230/285 before ENC-1895, 231/286 before ENC-1884); the **gap** is the number that
+> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785, 221/273 before ENC-1805, 222/274 before ENC-1810, 225/277 before ENC-1786, 226/278 before ENC-1795, 227/279 before ENC-1830, 227/280 before ENC-1838, 228/281 before ENC-1846, 228/282 before ENC-1859, 228/283 before ENC-1890, 229/284 before ENC-1891, 230/285 before ENC-1895, 231/286 before ENC-1884, 232/287 before ENC-1916); the **gap** is the number that
 > matters — it sat at **47** from ENC-1257 through ENC-1265, **ENC-1432 moved it to 52** by
 > adding `dc_parity_origin` plus four Dawn-only negative controls, and **ENC-1830 to 53** with
 > the Dawn-only `dc_enc1830_points_redraw`, and **ENC-1846 to 54** with the Dawn-only
@@ -143,6 +143,14 @@ KEYED stream.
 ends the reply: discovers `ranges` and retires the requests they overlap, adding no records.
 `ingestRegionRanges` is exactly the two in that order. A reply never answered leaves its space
 undiscovered and its request in flight — the engine never re-asks it; the host's ledger does.
+
+**A region reply names the requests it answers (ENC-1916, LIMITATIONS.md DC-L-1916).**
+`ingestRegionRanges`, `addRegionRecords` and `answerRegion` take one more argument: the engine
+request ids (`RegionRequest.id`, a JSON array in the wasm form) the reply is for — the host maps the
+wire's `req_id` back to them. A call whose requests are all closed (answered, or superseded by a
+load, a clear, a changed discover key or the bound) is ignored and reports `stale`; a named answer
+retires exactly its open requests and discovers only the space they still hold in flight. The forms
+without ids are unchanged, race included.
 
 **A view asks before data only if its manifest says where to start (ENC-1786, LIMITATIONS.md
 DC-L-1786).** `discover.start@1 {source, lo, hi}` declares a starting range, inclusive, in the
@@ -273,12 +281,12 @@ test also runs the script with a budget one byte under the current size and requ
 to fail, so a check that can no longer fail is caught.
 
 ```bash
-bash scripts/check-wasm-size.sh   # ok   wasm size 2075622 B (2.08 MB) of budget 70000000 B … headroom …  (ENC-1884; 2058798 B at ENC-1811, 2057892 B at ENC-1895, 2036430 B at ENC-1891, 2018616 B at ENC-1890, 2008702 B at ENC-1859, 1995663 B at ENC-1881, 1995276 B at ENC-1858, 1994650 B at ENC-1846, 1993309 B at ENC-1838, 1987590 B at ENC-1830, 1986391 B at ENC-1795, 1947717 B at ENC-1786, 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
+bash scripts/check-wasm-size.sh   # ok   wasm size 2113312 B (2.11 MB) of budget 70000000 B … headroom …  (ENC-1916; 2075622 B at ENC-1884, 2058798 B at ENC-1811, 2057892 B at ENC-1895, 2036430 B at ENC-1891, 2018616 B at ENC-1890, 2008702 B at ENC-1859, 1995663 B at ENC-1881, 1995276 B at ENC-1858, 1994650 B at ENC-1846, 1993309 B at ENC-1838, 1987590 B at ENC-1830, 1986391 B at ENC-1795, 1947717 B at ENC-1786, 1916353 B at ENC-1813, 1915792 B at ENC-1810, 1910245 B at ENC-1805, 1899333 B at ENC-1785, 1854783 B at ENC-1784, 1784986 B at ENC-1783, 1754495 B at ENC-1756, -O3)
 ```
 
 **What is *not* in the module — measure it, do not reason about it (ENC-1112,
 LIMITATIONS.md DC-L-1112).** The browser surface is **49 methods** on the single
-Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (ENC-1884 added `addRegionRecords`, `answerRegion`; ENC-1891 added the diagnostic `diagnosticKeyedState`; ENC-1881 added `pickInstanceIndex`, `pickRowId`; ENC-1795 added `setPlayInput`, `playState`; ENC-1785 added `ingestRegionRanges`; it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
+Embind `DcEngineHost` class in `core/wasm/dc_engine_host.cpp` (ENC-1916 bound three overloads by argument count under existing names — 52 `.function(` lines, still 49 methods; ENC-1884 added `addRegionRecords`, `answerRegion`; ENC-1891 added the diagnostic `diagnosticKeyedState`; ENC-1881 added `pickInstanceIndex`, `pickRowId`; ENC-1795 added `setPlayInput`, `playState`; ENC-1785 added `ingestRegionRanges`; it read 37 at ENC-1717 while the module had 38 — ENC-1743's `clearManifest` was never counted; ENC-1718 added `takeRegionRequests`, `ingestRegion`; 31 before ENC-1698 added
 `setViewportInput`, `viewportState`, `getRenderBufferBytes`, `renderBufferVersion`, and ENC-1696
 `setPixelRatio`, `guideWarnings`), and the module holds **87 of `libdc.a`'s 199 translation units** (ENC-1795, whose `play.frames@1` is `PlayFrames.cpp`; 86 of 198 at ENC-1786, whose `discover.start@1` is `DiscoverStart.cpp`; 85 of 197 at ENC-1784, whose per-key merge brings in `KeyedRecords.cpp`; 84 of 197 at ENC-1783, which did not extract it; 84 of 196 at ENC-1796, which added `manifestFont` and `FontResource.cpp`; 83 of 195 at ENC-1718; 80 of 192 at ENC-1696, 76 of 188 at
 ENC-1698, 73 of 185 at ENC-1695, 71 of 183 at ENC-1697, 66 of 178 at

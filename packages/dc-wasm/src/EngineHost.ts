@@ -274,6 +274,18 @@ export type KeyRange = {
  * carries that key's range (every other key left out, so all of it is asked
  * for). Answer such a request with `ingestRegionRanges(stream, ranges, records)`.
  */
+/**
+ * ENC-1916 — the engine requests a region reply answers: `RegionRequest.id`,
+ * or several when the host merged them into one ask. The wire's `req_id` is
+ * the requester's own; the host maps it back to these.
+ */
+export type RegionRequestIds = number | readonly number[];
+
+function idsOf(requests: RegionRequestIds | undefined): { ids?: string } {
+  if (requests === undefined) return {};
+  return { ids: JSON.stringify(typeof requests === "number" ? [requests] : requests) };
+}
+
 export type RegionRequest = {
   id: number;
   source: string;
@@ -378,6 +390,13 @@ export type ManifestOutcome = {
    * region (or chunk) superseded.
    */
   replacedRows?: number;
+  /**
+   * ENC-1916 — ingestRegionRanges / addRegionRecords / answerRegion called with
+   * request ids only: true when none of them was still open, so the call was
+   * ignored (nothing merged, retired or discovered). A reply that outlived its
+   * request (the view reloaded, or the engine asked again) is dropped this way.
+   */
+  stale?: boolean;
   /** manifestFont only: the `src` it concerns. */
   font?: string;
 };
@@ -387,8 +406,8 @@ type PendingManifestOp =
   | { op: "ingestFrame"; bytes: Uint8Array }
   | { op: "setPixelRatio"; ratio: number }
   | { op: "ingestRegion"; stream: string; x0: number; x1: number; bytes: Uint8Array }
-  | { op: "ingestRegionRanges" | "addRegionRecords"; stream: string; ranges: string; bytes: Uint8Array }
-  | { op: "answerRegion"; stream: string; ranges: string }
+  | { op: "ingestRegionRanges" | "addRegionRecords"; stream: string; ranges: string; bytes: Uint8Array; ids?: string }
+  | { op: "answerRegion"; stream: string; ranges: string; ids?: string }
   | { op: "clearManifest" };
 
 export class EngineHost {
@@ -837,15 +856,21 @@ export class EngineHost {
    * discovered-and-empty, and it is not asked for again. Answer a request with
    * ONE call (covered records and never-ingested space together): a reply
    * retires every request it overlaps. Queued like any manifest call.
+   *
+   * ENC-1916 — pass `requests` (the `id`s of the RegionRequests this reply
+   * answers) and a reply that outlived them — the view reloaded, or the engine
+   * asked again — is ignored (`stale: true`); the reply then retires exactly
+   * those requests and discovers only the space they still hold in flight.
    */
   ingestRegionRanges(
     stream: string,
     ranges: KeyRange[] | string,
     records: ArrayBuffer | Uint8Array,
+    requests?: RegionRequestIds,
   ): ManifestOutcome {
     const bytes = records instanceof Uint8Array ? records : new Uint8Array(records);
     const json = typeof ranges === "string" ? ranges : JSON.stringify(ranges);
-    return this.manifestCall({ op: "ingestRegionRanges", stream, ranges: json, bytes });
+    return this.manifestCall({ op: "ingestRegionRanges", stream, ranges: json, bytes, ...idsOf(requests) });
   }
 
   /**
@@ -857,15 +882,18 @@ export class EngineHost {
    * leaves its space undiscovered, so it is asked again, and the records
    * already added stay. `ingestedRecords` is per bound source, as for
    * `ingestRegionRanges`. Queued like any manifest call, and never dropped.
+   * ENC-1916 — with `requests`, a chunk whose requests are all closed is
+   * ignored (`stale: true`), never merged.
    */
   addRegionRecords(
     stream: string,
     ranges: KeyRange[] | string,
     records: ArrayBuffer | Uint8Array,
+    requests?: RegionRequestIds,
   ): ManifestOutcome {
     const bytes = records instanceof Uint8Array ? records : new Uint8Array(records);
     const json = typeof ranges === "string" ? ranges : JSON.stringify(ranges);
-    return this.manifestCall({ op: "addRegionRecords", stream, ranges: json, bytes });
+    return this.manifestCall({ op: "addRegionRecords", stream, ranges: json, bytes, ...idsOf(requests) });
   }
 
   /**
@@ -874,10 +902,14 @@ export class EngineHost {
    * (never-ingested space inside them included), and every request they
    * overlap is retired. Adds no records. `ingestRegionRanges(s, r, records)`
    * is exactly `addRegionRecords(s, r, records)` then `answerRegion(s, r)`.
+   * ENC-1916 — with `requests`, it retires exactly the open ones among them and
+   * discovers only the space they hold in flight; all closed, it is ignored
+   * (`stale: true`). Without, a stale answer can retire the request that
+   * replaced it (LIMITATIONS.md DC-L-1916).
    */
-  answerRegion(stream: string, ranges: KeyRange[] | string): ManifestOutcome {
+  answerRegion(stream: string, ranges: KeyRange[] | string, requests?: RegionRequestIds): ManifestOutcome {
     const json = typeof ranges === "string" ? ranges : JSON.stringify(ranges);
-    return this.manifestCall({ op: "answerRegion", stream, ranges: json });
+    return this.manifestCall({ op: "answerRegion", stream, ranges: json, ...idsOf(requests) });
   }
 
   /**
@@ -973,10 +1005,15 @@ export class EngineHost {
       case "ingestRegionRanges":
       case "addRegionRecords":
       case "answerRegion": {
-        const r =
+        // ENC-1916: with ids, the overload that names its requests.
+        const r: { ok: boolean; error: string; ingestedRecords: number; replacedRows: number; stale?: boolean } =
           op.op === "answerRegion"
-            ? core.answerRegion(op.stream, op.ranges)
-            : core[op.op](op.stream, op.ranges, op.bytes);
+            ? op.ids === undefined
+              ? core.answerRegion(op.stream, op.ranges)
+              : core.answerRegion(op.stream, op.ranges, op.ids)
+            : op.ids === undefined
+              ? core[op.op](op.stream, op.ranges, op.bytes)
+              : core[op.op](op.stream, op.ranges, op.bytes, op.ids);
         out = {
           op: op.op,
           ok: r.ok,
@@ -984,6 +1021,7 @@ export class EngineHost {
           deferred,
           ingestedRecords: r.ingestedRecords,
           replacedRows: r.replacedRows,
+          ...(op.ids === undefined ? {} : { stale: r.stale }),
         };
         break;
       }

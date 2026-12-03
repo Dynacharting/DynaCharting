@@ -257,7 +257,16 @@ class ManifestSceneBinding {
     // The first row index (of any source) whose bytes changed; every row before
     // it was left as it was and is not re-encoded. SIZE_MAX when nothing moved.
     std::size_t firstChangedRow{static_cast<std::size_t>(-1)};
+    // ENC-1916: the call named request ids (RequestIds below) and none of them
+    // is still open, so it was ignored: nothing merged, retired or discovered.
+    bool stale{false};
   };
+
+  // ENC-1916 — the region requests (RegionRequest::id) a reply, a chunk or an
+  // answer is for. The wire's req_id is the requester's own; the host maps it
+  // to the engine requests it asked under (one or several, when it merged
+  // them). See ingestRegion's KeyRange form below.
+  using RequestIds = std::vector<std::uint64_t>;
 
   // Ingest the data of region [x0, x1) of stream `stream` (the schema's name)
   // into every loaded source bound to it, wherever in X it lies — before the
@@ -353,6 +362,41 @@ class ManifestSceneBinding {
   // range.
   RegionResult answerRegion(const std::string& stream, const std::vector<KeyRange>& ranges);
   RegionResult answerRegion(const std::string& stream, const std::string& rangesJson);
+
+  // ENC-1916 — the same three calls, naming the requests they answer (the ids
+  // takeRegionRequests gave). A request is OPEN from the moment it is queued
+  // until it is answered (by a call naming it, or by unnamed ones that retire
+  // every piece of it left in flight), or superseded: a load or clear, a changed discover key, or
+  // discover.bound@1 clipping it away entirely. Live data covering a request's
+  // space does not close it. With ids:
+  //   - none of them open: the call is IGNORED, never applied — nothing
+  //     merged, retired or discovered; result ok, `stale` true. A reply that
+  //     outlived its request (a reload mid-reply, a re-ask, then the old
+  //     reply's chunks or answer) cannot touch the space of the request that
+  //     replaced it.
+  //   - otherwise: records merge as without ids; the answer retires exactly
+  //     the open named requests (no other request, overlapping or not) and
+  //     discovers `ranges` only where those requests still hold space in
+  //     flight (less space lost before the answer, as without ids).
+  // `ids` must name at least one request; `idsJson` is a JSON array of
+  // non-negative integers (the wasm form). Refused otherwise, nothing changed.
+  RegionResult ingestRegion(const std::string& stream, const std::vector<KeyRange>& ranges,
+                            const std::uint8_t* records, std::size_t len, const RequestIds& ids);
+  RegionResult ingestRegionRanges(const std::string& stream, const std::string& rangesJson,
+                                  const std::uint8_t* records, std::size_t len,
+                                  const std::string& idsJson);
+  RegionResult addRegionRecords(const std::string& stream, const std::vector<KeyRange>& ranges,
+                                const std::uint8_t* records, std::size_t len,
+                                const RequestIds& ids);
+  RegionResult addRegionRecords(const std::string& stream, const std::string& rangesJson,
+                                const std::uint8_t* records, std::size_t len,
+                                const std::string& idsJson);
+  RegionResult answerRegion(const std::string& stream, const std::vector<KeyRange>& ranges,
+                            const RequestIds& ids);
+  RegionResult answerRegion(const std::string& stream, const std::string& rangesJson,
+                            const std::string& idsJson);
+  // Whether request `id` is open (diagnostics, tests).
+  bool regionRequestOpen(std::uint64_t id) const { return open_.count(id) != 0; }
 
   struct EvictResult {
     ManifestResult result;
@@ -782,6 +826,24 @@ class ManifestSceneBinding {
                                    std::vector<KeyRange>& ranges) const;
   // Retire every in-flight request the plan overlaps along its discover key.
   void retireRegion(const RegionPlan& plan);
+  // ENC-1916: the three region calls, `ids` null for the unnamed form.
+  RegionResult regionWhole(const std::string& stream, const std::vector<KeyRange>& ranges,
+                           const std::uint8_t* records, std::size_t len, const RequestIds* ids);
+  RegionResult regionChunk(const std::string& stream, const std::vector<KeyRange>& ranges,
+                           const std::uint8_t* records, std::size_t len, const RequestIds* ids);
+  RegionResult regionAnswer(const std::string& stream, const std::vector<KeyRange>& ranges,
+                            const RequestIds* ids);
+  // Of `ids`, those open for a source the plan is bound along; refuses an
+  // empty list (`who: ` prefixed).
+  ManifestResult openOf(const char* who, const RegionPlan& plan, const RequestIds& ids,
+                        std::unordered_set<std::uint64_t>& open) const;
+  // Retire exactly the `open` requests: their in-flight space, per source of
+  // the plan, goes to `space` (ascending, merged); they close.
+  void retireNamed(const RegionPlan& plan, const std::unordered_set<std::uint64_t>& open,
+                   std::unordered_map<std::string, std::vector<XInterval>>& space);
+  // Parse a JSON array of request ids (`who: ` prefixed refusal).
+  static ManifestResult parseRequestIds(const char* who, const std::string& idsJson,
+                                        RequestIds& ids);
   // Decode, range-check and merge the records (nothing changed when refused).
   ManifestResult mergeRegionRecords(const char* who, const RegionPlan& plan,
                                     const std::vector<KeyRange>& ranges,
@@ -789,7 +851,10 @@ class ManifestSceneBinding {
                                     RegionResult& out);
   // Mark the plan's discovered steps (with or without records) — less any
   // whose added chunks were dropped before this answer (regionChunks_).
-  void discoverRegion(const RegionPlan& plan);
+  // ENC-1916: with `within` (per source), only steps inside it are discovered.
+  void discoverRegion(const RegionPlan& plan,
+                      const std::unordered_map<std::string, std::vector<XInterval>>* within =
+                          nullptr);
   // ENC-1884 (review): per source, in discover-key steps. Rows can be dropped
   // between a chunk and its answer; that answer must not mark the space
   // discovered, or it would be discovered-and-empty with its records gone and
@@ -895,7 +960,21 @@ class ManifestSceneBinding {
   void noteLiveEdge();
   static void subtractExtent(std::vector<XInterval>& ext, XInterval iv);
   std::vector<RegionRequest> queue_;
-  std::unordered_map<std::string, std::vector<XInterval>> inFlight_;  // per source
+  // ENC-1916: each piece of space in flight remembers the request it is for
+  // (clipping or splitting a piece keeps its id).
+  struct Flight : XInterval {
+    std::uint64_t id{0};
+  };
+  std::unordered_map<std::string, std::vector<Flight>> inFlight_;  // per source
+  // ENC-1916: the open requests (see RequestIds), id -> source id.
+  std::unordered_map<std::uint64_t, std::string> open_;
+  // Remove `iv` from a source's in-flight pieces (a split piece keeps its id).
+  static void subtractFlights(std::vector<Flight>& fl, XInterval iv);
+  // Close every open request of `sourceId`.
+  void closeRequests(const std::string& sourceId);
+  // Retire every in-flight piece of `sourceId` that overlaps [x0, x1) (the
+  // unnamed answer's rule); a request with no piece left closes.
+  void retireOverlapping(const std::string& sourceId, double x0, double x1);
   std::uint64_t nextRequestId_{1};
   // ENC-1786: sources whose discover.start@1 range this load has asked for.
   std::unordered_set<std::string> startAsked_;
