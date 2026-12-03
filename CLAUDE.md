@@ -145,7 +145,9 @@ ends the reply: discovers `ranges` and retires the requests they overlap, adding
 undiscovered and its request in flight — the engine never re-asks it; the host's ledger does.
 To check a reply against `RegionEnd.count`, sum each call's `parsedRecords` (ENC-1929): the records
 decoded from that call's payload, counted once — `ingestedRecords` is per bound source, so two
-sources on one stream double it. 0 for an answer, a refused call and a stale one.
+sources on one stream double it. It counts what was merged — 0 for an answer, a stale call and
+one refused before merging — so sum it whatever `ok` says (a merge whose discover step then
+failed is `ok: false` with its count).
 
 **A region reply names the requests it answers (ENC-1916, LIMITATIONS.md DC-L-1916).**
 `ingestRegionRanges`, `addRegionRecords` and `answerRegion` take one more argument: the engine
