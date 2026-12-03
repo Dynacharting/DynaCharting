@@ -1479,6 +1479,7 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::ingestRegion(
     addExtent(rows_[src->id].extents, XInterval{x0, x1});
   }
   out.ingestedRecords = m * bound.size();
+  out.parsedRecords = m;  // ENC-1929: before the fan-out
   out.replacedRows = replaced;
   out.firstChangedRow = firstChanged;
   // ENC-1718: the region may lie outside a discover.bound@1 (a late reply).
@@ -1893,6 +1894,7 @@ ManifestResult ManifestSceneBinding::mergeRegionRecords(const char* who, const R
     }
   }
   out.ingestedRecords = kc.count * plan.bound.size();
+  out.parsedRecords = kc.count;  // ENC-1929: before the fan-out
   out.replacedRows = ko.rewritten;
   out.firstChangedRow = ko.firstChanged;
   return {};

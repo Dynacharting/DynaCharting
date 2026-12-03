@@ -391,6 +391,15 @@ export type ManifestOutcome = {
    */
   replacedRows?: number;
   /**
+   * ENC-1929 — ingestRegion / ingestRegionRanges / addRegionRecords /
+   * answerRegion only: the records the engine parsed from this call's payload,
+   * counted ONCE — before the per-source fan-out that multiplies
+   * `ingestedRecords` by the sources bound to the stream. Sum it over a reply's
+   * chunks to check RegionEnd's `count`; the record layout stays in the engine.
+   * 0 when the call was refused or stale, and for answerRegion.
+   */
+  parsedRecords?: number;
+  /**
    * ENC-1916 — ingestRegionRanges / addRegionRecords / answerRegion called with
    * request ids only: true when none of them was still open, so the call was
    * ignored (nothing merged, retired or discovered). A reply that outlived its
