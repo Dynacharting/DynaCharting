@@ -2533,7 +2533,11 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
 > `mark.point@1` is `points@1`), so a per-row point size gets the ratio only from a draw item
 > whose `pxScale` is set — and nothing on the control path sets it (a control-path draw item is
 > device px, as its `lineWidth` is, F3). A manifest coloured-point mark would need no further
-> plumbing. *(Also unchanged: `BarSizing`'s gap floor and 24 px body ceiling are device px.)*
+> plumbing. *(Also unchanged, all device px: `BarSizing`'s gap floor and 24 px body ceiling,
+> and the doji body floor `kMinBodyHeightPx` = 2 (`CandleBodyFloor.hpp`) — so at ratio 2 a
+> doji's body floor is 1 layout px under a 2-layout-px wick. And `pxScale` is runtime only: it
+> is not in `getSceneDocument` / the scene serializers, so an exported ratio-2 scene carries
+> its line widths in device px but re-imports with wicks and per-row point sizes at pxScale 1.)*
 > Re-check: `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json ctest --test-dir
 > build-dawn -R dc_enc1815_px_scale` (wick 2 -> 4 px, dot 6 -> 12 px, pick = drawn at 2).
 
