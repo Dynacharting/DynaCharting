@@ -756,6 +756,19 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1884_region_chunks PRIVATE dc)
   add_test(NAME dc_enc1884_region_chunks COMMAND dc_enc1884_region_chunks)
+  # ENC-1916 (chart-fill SPEC D-s (iii), D-q): a region chunk / answer names the
+  # requests it is for, and one for a superseded request is ignored. The
+  # `_unnamed` twin drives the same four-step race through the calls WITHOUT
+  # ids — the behaviour before ENC-1916 — and pins exactly the failures that
+  # race causes, so the test is seen to fail where the fix is absent.
+  add_executable(dc_enc1916_region_req_id
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1916_region_req_id.cpp"
+  )
+  target_link_libraries(dc_enc1916_region_req_id PRIVATE dc)
+  add_test(NAME dc_enc1916_region_req_id COMMAND dc_enc1916_region_req_id)
+  add_test(NAME dc_enc1916_region_req_id_unnamed COMMAND dc_enc1916_region_req_id --unnamed)
+  set_tests_properties(dc_enc1916_region_req_id_unnamed PROPERTIES
+    PASS_REGULAR_EXPRESSION "RACE FAILED \\(4 failures\\)")
   # ENC-1786 (chart-fill SPEC D-s (iv)): discover.start@1, a manifest-declared
   # starting range — a view loaded with no live data asks for it.
   add_executable(dc_enc1786_discover_start
