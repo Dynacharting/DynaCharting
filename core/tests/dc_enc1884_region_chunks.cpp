@@ -399,14 +399,16 @@ void testRefusals() {
 
   Host x;  // an [x][fields] stream has no keys to range over
   const std::string bars = R"({"name":"bars","kind":"ohlc","fields":[{"name":"c",
-    "dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],"live":true,"bufferId":7})";
+    "dtype":"STREAM_FIELD_DTYPE_FLOAT32"}],"live":true,"bufferId":7,
+    "timeBasis":{"baseMs":"0","periodMs":"60000"}})";
   const std::string m = R"({"version":"dc-manifest/1","id":"x","data":{"sources":[{"id":"b",
-    "type":"stream","stream":"bars","fields":["c"]}]},"scales":[{"id":"sx","type":"linear",
+    "type":"stream","stream":"bars","fields":["c"],"consume":"append"}]},"scales":[{"id":"sx","type":"linear",
     "domain":[0,10],"range":"width"},{"id":"sy","type":"linear","range":"height"}],
     "marks":[{"id":"m","type":"line","from":"b","pipeline":"line2d@1","encoding":{
     "x":{"scale":"sx","field":"x"},"y":{"scale":"sy","field":"c"}}}]})";
-  const bool loaded = x.mb.registerStreamSchema(bars).ok() && x.mb.load(m).ok();
-  check(loaded, "an [x][fields] view loads");
+  const auto rs = x.mb.registerStreamSchema(bars);
+  const auto lm = rs.ok() ? x.mb.load(m) : rs;
+  check(lm.ok(), "an [x][fields] view loads" + (lm.ok() ? std::string() : ": " + lm.message));
   r = x.mb.answerRegion("bars", std::vector<dc::KeyRange>{});
   check(!r.result.ok() && has(r.result.message, "[x][fields]"),
         "answerRegion on an [x][fields] stream is refused: " + r.result.message);
