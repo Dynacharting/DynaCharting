@@ -83,13 +83,32 @@ describe("canvasLayoutBox (ENC-1887)", () => {
     expect(canvasLayoutBox(el2)!.width).toBe(1250 / 1.25);
   });
 
-  it("snaps the content box's edges where they fall, not just its size", () => {
+  it("snaps the content box's edges where they fall, origin as well as size", () => {
     // Content from viewport x 0.3 to 10.3 at DPR 1.25: device px round(0.375)=0
-    // to round(12.875)=13, so 13 device px = 10.4 CSS px are painted.
+    // to round(12.875)=13, so 13 device px = 10.4 CSS px are painted, starting
+    // at device 0 = CSS 0 — 0.3 before the layout edge offsetX counts from.
     vi.stubGlobal("devicePixelRatio", 1.25);
     withComputedStyle({ width: "10px", height: "8px", paddingLeft: "0.3px" });
     const el = { nodeType: 1, getBoundingClientRect: () => ({ left: 0, top: 0, width: 10.3, height: 8 }) };
-    expect(canvasLayoutBox(el)).toEqual({ left: 0.3, top: 0, width: 13 / 1.25, height: 8 });
+    const box = canvasLayoutBox(el)!;
+    expect(box.left).toBeCloseTo(0, 12);
+    expect(box).toEqual({ left: box.left, top: 0, width: 13 / 1.25, height: 8 });
+    // A canvas whose border edge is at viewport (0.6, 41): device 0.75 -> 1 and
+    // 51.25 -> 51, so the image starts 0.2 CSS px right of / 0.2 up from it.
+    withComputedStyle({ width: "100px", height: "20px" });
+    const el2 = { nodeType: 1, getBoundingClientRect: () => ({ left: 0.6, top: 41, width: 100, height: 20 }) };
+    const b2 = canvasLayoutBox(el2)!;
+    expect(b2.left).toBeCloseTo(0.2, 12);
+    expect(b2.top).toBeCloseTo(-0.2, 12);
+    expect(b2.width).toBe(125 / 1.25);
+  });
+
+  it("an element transform of its own keeps the computed box, even at equal size", () => {
+    // scaleX(-1) leaves the rect's size unchanged; comparing sizes cannot see it.
+    vi.stubGlobal("devicePixelRatio", 1.25);
+    withComputedStyle({ width: "1000.2px", height: "100px", transform: "matrix(-1, 0, 0, 1, 0, 0)" });
+    const el = { nodeType: 1, getBoundingClientRect: () => ({ left: 0.6, top: 0, width: 1000.2, height: 100 }) };
+    expect(canvasLayoutBox(el)).toEqual({ left: 0, top: 0, width: 1000.2, height: 100 });
   });
 
   it("under a CSS transform the rect disagrees and the computed size is kept", () => {

@@ -484,6 +484,54 @@ describe("EngineHost + EventSurface: fractional layout width (ENC-1887)", () => 
     }
   });
 
+  it("snapped box at a fractional origin: the pointer picks the pixel painted under it", () => {
+    // The model canvasLayoutBox implements: the image is painted from device
+    // pixel round(L * dpr) over W device px, L its viewport left. A pointer at
+    // device position p is over canvas pixel floor(p - d0). Judged with no
+    // CSS-pixel grid at all: the exact pixel must be that one, and no pixel in
+    // the cell may lie 1 CSS px (dpr device px) or more from the pointer. The
+    // independent review measured size-only snapping failing this at 252 of 256
+    // sub-pixel origins.
+    let wrong = 0;
+    let far = 0;
+    let n = 0;
+    for (const dpr of [1.25, 1.5]) {
+      for (const L of [0, 0.3, 0.6, 0.85, 41, 41.2]) {
+        const W = 400;
+        const d0 = Math.round(L * dpr);
+        const w = W / dpr + 0.1 / dpr; // layout width; its end rounds to d0 + W
+        vi.stubGlobal("devicePixelRatio", dpr);
+        vi.stubGlobal("getComputedStyle", () => ({ width: `${w}px`, height: `${w}px` }));
+        const canvas = {
+          nodeType: 1, width: W, height: W,
+          getBoundingClientRect: () => ({ left: L, top: L, width: w, height: w }),
+          addEventListener: () => {}, removeEventListener: () => {},
+        };
+        const surface = new EventSurface(canvas as never, { pickAsync: async () => null }, {});
+        const pickPx = (surface as unknown as {
+          pickPx: (e: object, p: { x: number; y: number }) => { x: number; y: number };
+        }).pickPx.bind(surface);
+        const box = canvasLayoutBox(canvas)!;
+        expect(Math.round((L + w) * dpr) - d0).toBe(W);
+        for (let j = 0; j < W; j++) {
+          for (const f of [0.1, 0.5, 0.9]) {
+            n++;
+            const p = d0 + j + f; // device position
+            const off = p / dpr - L; // offsetX: from the layout edge
+            const { x } = pickPx({ offsetX: off, offsetY: off }, { x: off, y: off });
+            if (Math.floor(x) !== j) wrong++;
+            const cell = pointerCell(x, W, box.width);
+            for (let k = cell.lo; k <= cell.hi; k++) {
+              const gap = k > j ? k - (p - d0) : k < j ? p - d0 - (k + 1) : 0;
+              if (gap >= dpr - 1e-9) far++;
+            }
+          }
+        }
+      }
+    }
+    expect({ n, wrong, far }).toEqual({ n, wrong: 0, far: 0 });
+  });
+
   it("pickAsync hands the core the cell from the fractional width", async () => {
     // 1282.40625 x 711.203125 CSS px over 1603 x 889 at DPR 1.25. CSS pixel
     // 1279 covers canvas [1598.76, 1600.01) -> pixels 1598..1599; by the
