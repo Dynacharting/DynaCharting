@@ -372,6 +372,20 @@ void testEquivalence() {
     const Snap s1 = snap(one), s2 = snap(two);
     check(same(s1, s2, why), std::string(what) + ": the same end state" + why);
   }
+  // Control: the comparison can see a difference — records added and NOT
+  // answered do not equal the whole reply.
+  Host one, two;
+  const Asked a = setupAsked(one);
+  const Asked b = setupAsked(two);
+  const auto p = recs(grid(a.n0, a.n1, 5));
+  (void)one.mb.ingestRegionRanges("tp", a.ranges, p.data(), p.size());
+  (void)two.mb.addRegionRecords("tp", b.ranges, p.data(), p.size());
+  std::string why;
+  const Snap s1 = snap(one), s2 = snap(two);
+  const bool equal = same(s1, s2, why);
+  check(!equal && has(why, "discovered") && has(why, "in-flight") &&
+            !has(why, "columns") && !has(why, "merged-state"),
+        "control: unanswered, the same rows but not the same space:" + why);
 }
 
 void testRefusals() {
