@@ -11,6 +11,7 @@
 #include "dc/render/CandleBodyFloor.hpp"
 #include "dc/render/CpuBufferStore.hpp"
 #include "dc/render/LineAAQuad.hpp"
+#include "dc/render/PixelScale.hpp"
 #include "dc/scene/Scene.hpp"
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Types.hpp"
@@ -800,8 +801,9 @@ void DawnPickBackend::drawPickItem(GpuDevice& device, const Scene& scene,
   // color. The per-instance color lane is skipped by the pick vertex layout.
   if (di.pipeline == "instancedPointColor@1") {
     if (!gb.vertexBuffer.valid() || gb.instanceCount == 0) return;
-    const float viewport[2] = {static_cast<float>(viewW),
-                               static_cast<float>(viewH)};
+    // ENC-1815: the drawn dot's viewport (layout px), so the footprint matches.
+    float viewport[2];
+    pointViewportLayoutPx(viewW, viewH, di.pxScale, viewport);
     UniformBinding uniforms[3];
     uniforms[0].kind = UniformBinding::Kind::Mat3;
     uniforms[0].name = "u_transform";
@@ -836,7 +838,7 @@ void DawnPickBackend::drawPickItem(GpuDevice& device, const Scene& scene,
     const CandleBodyResolution body = resolveCandleBodyClip(
         gb.pitchData, gb.nominalHalfData, xform[0], viewW);
     const float bodyHalfClip = body.apply ? body.halfWidthClip : 0.0f;
-    float wickHalfClip = viewW > 0 ? 2.0f / static_cast<float>(viewW) : 0.0f;
+    float wickHalfClip = candleWickHalfClip(viewW, di.pxScale);  // ENC-1815
     if (body.apply && body.maxMarkHalfClip < wickHalfClip) {
       wickHalfClip = body.maxMarkHalfClip;
     }
@@ -968,8 +970,9 @@ bool DawnPickBackend::drawInstanceIndexItem(GpuDevice& device, const Scene& scen
   }
 
   if (di.pipeline == "instancedPointColor@1") {
-    const float viewport[2] = {static_cast<float>(viewW),
-                               static_cast<float>(viewH)};
+    // ENC-1815: the drawn dot's viewport (layout px), so the footprint matches.
+    float viewport[2];
+    pointViewportLayoutPx(viewW, viewH, di.pxScale, viewport);
     UniformBinding uniforms[2];
     uniforms[0].kind = UniformBinding::Kind::Mat3;
     uniforms[0].name = "u_transform";

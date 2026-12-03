@@ -2693,6 +2693,17 @@ if (DC_BUILD_TESTS)
     target_link_libraries(dc_enc1859_pick_footprint PRIVATE dc_gpu)
     add_test(NAME dc_enc1859_pick_footprint COMMAND dc_enc1859_pick_footprint)
 
+    # ENC-1815 — the candle wick and instancedPointColor@1's per-row size follow
+    # the device pixel ratio (DrawItem::pxScale, set by the manifest binding):
+    # measured on the rendered frame at ratio 1 and 2, with the pick footprint
+    # equal to the drawn one. No adapter / Null backend is exit 3. LIMITATIONS.md
+    # DC-L-1696 (the ENC-1813 amendment).
+    add_executable(dc_enc1815_px_scale
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1815_px_scale.cpp"
+    )
+    target_link_libraries(dc_enc1815_px_scale PRIVATE dc_gpu)
+    add_test(NAME dc_enc1815_px_scale COMMAND dc_enc1815_px_scale)
+
     # ENC-490 (P2.7) — lineAA@1 (anti-aliased thick lines) + dash patterns
     # (D28.1) on Dawn. Quad-expands each segment into a thick AA quad in the
     # vertex shader and does AA coverage falloff + dash on/off in the fragment
