@@ -26,27 +26,29 @@ and corrected them.
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
 **Claim.** `cmake -B build && ctest --test-dir build` runs **232** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **55 render
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **56 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
 **Why it bites.** "232/232 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 55 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 56 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 287  — all tests that exist
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 288  — all tests that exist
 grep -c '^add_test('  build/core/CTestTestfile.cmake     # 232  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **55** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2334-3022` — verified by counting, not assumed: 55 `add_test(` inside that
-one block, 232 outside, 287 total — restamped by ENC-1884 on 2026-12-02 at `dcdffe7`+ENC-1884,
-which added the default-build `dc_enc1884_region_chunks` (the gap stayed 55). (It was
+All **56** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2334-3033` — verified by counting, not assumed: 56 `add_test(` inside that
+one block, 232 outside, 288 total — restamped by ENC-1815 on 2026-12-02 at `4733412`+ENC-1815,
+which added the Dawn-only `dc_enc1815_px_scale` and so moved the **gap** from 55 to 56 with the
+registered half unchanged. (It was `2334-3022`, 232/287, at ENC-1884's stamp, which added the
+default-build `dc_enc1884_region_chunks` (the gap stayed 55); it was
 `2326-3014`, 231/286, at ENC-1895's stamp, which added the default-build
 `dc_enc1895_declared_base`; `2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
 `dc_enc1891_keyed_state_export`; `2310-2998`, 229/284, at ENC-1890's stamp, which added the default-build `dc_enc1890_batch_extents`; `2302-2990`, 228/283, at ENC-1859's stamp, which added the Dawn-only `dc_enc1859_pick_footprint`
@@ -128,7 +130,7 @@ number changed nothing about what the default build proves.
 **And ENC-1249 is the case that shows why the gap matters rather than merely being untidy.** The
 tier-0 check (`scripts/tier0.sh` -> `dc_enc1249_tier0_truthful`) is the one that asserts a chart
 depicts its data — that a rising series rises. It is a claim about pixels, so it needs the
-renderer, so it is inside the 55. A green default `ctest` therefore proves nothing about tier 0
+renderer, so it is inside the 56. A green default `ctest` therefore proves nothing about tier 0
 either. The check exits **3** (never 0) when no adapter comes up, and `scripts/tier0.sh` turns
 that into exit 2 "CANNOT RUN", precisely so it cannot join the class of things this entry is
 about.
