@@ -100,8 +100,17 @@ class DawnTexturedQuadBackend final : public IRendererBackend {
   struct GeoBuffers {
     BufferHandle instanceBuffer{};
     std::uint32_t instanceCount{0};
+    // ENC-1860: the CpuBufferStore versions the instance buffer was built from;
+    // a bump of either rebuilds it (DawnLine2dBackend's ENC-569 rule).
+    std::uint64_t vtxVersion{0};
+    std::uint64_t idxVersion{0};
+    bool built{false};
   };
   std::vector<std::pair<std::uint32_t, GeoBuffers>> geoBuffers_;
+
+  void buildGeoBuffers(GpuDevice& device, const Scene& scene,
+                       CpuBufferStore& gpu, std::uint32_t geometryId,
+                       GeoBuffers& gb);
 
   // Per-textureId Dawn textures, created lazily from the TextureSource on first
   // use and reused across frames/draws. `version`/`w`/`h`/`format` record what we

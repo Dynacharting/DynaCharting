@@ -25,30 +25,33 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **232** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **56 render
+**Claim.** `cmake -B build && ctest --test-dir build` runs **234** tests and builds **no
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **57 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "232/232 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "234/234 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 56 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 57 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 288  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 232  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 291  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 234  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **56** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2334-3033` — verified by counting, not assumed: 56 `add_test(` inside that
-one block, 232 outside, 288 total — restamped by ENC-1815 on 2026-12-02 at `4733412`+ENC-1815,
-which added the Dawn-only `dc_enc1815_px_scale` and so moved the **gap** from 55 to 56 with the
-registered half unchanged. (It was `2334-3022`, 232/287, at ENC-1884's stamp, which added the
-default-build `dc_enc1884_region_chunks` (the gap stayed 55); it was
+All **57** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2347-3058` — verified by counting, not assumed: 57 `add_test(` inside that
+one block, 234 outside, 291 total — restamped by ENC-1860 on 2026-12-02 at `ce90732`+ENC-1860,
+which added the Dawn-only `dc_enc1860_triaa_texquad_redraw` and so moved the **gap** from 56 to
+57 with the registered half unchanged. (ENC-1916 had added the two default-build
+`dc_enc1916_region_req_id{,_unnamed}` cases, 234/290, without restamping this entry; it was
+`2334-3033`, 232/288, at ENC-1815's stamp, which
+added the Dawn-only `dc_enc1815_px_scale` (gap 55 → 56); `2334-3022`, 232/287, at ENC-1884's
+stamp, which added the default-build `dc_enc1884_region_chunks` (the gap stayed 55); it was
 `2326-3014`, 231/286, at ENC-1895's stamp, which added the default-build
 `dc_enc1895_declared_base`; `2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
 `dc_enc1891_keyed_state_export`; `2310-2998`, 229/284, at ENC-1890's stamp, which added the default-build `dc_enc1890_batch_extents`; `2302-2990`, 228/283, at ENC-1859's stamp, which added the Dawn-only `dc_enc1859_pick_footprint`
@@ -3238,7 +3241,28 @@ frames; (6) literal domains or `fit.fixed@1`.
 
 ---
 
-## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858; item 3 — points/lines picked as triangles — RETIRED by ENC-1859; item 5 — every browser pick trapped — RETIRED by ENC-1873)* 🟠
+## DC-L-1846 — Dawn picking: points/lines are picked as triangles *(item 1 — a rewritten mark was hit-tested at its first rows — RETIRED by ENC-1846; item 2 — a manifest mark's id did not survive the pick — RETIRED by ENC-1858; item 3 — points/lines picked as triangles — RETIRED by ENC-1859; item 4 — triAA/texturedQuad drew their first bytes — RETIRED by ENC-1860; item 5 — every browser pick trapped — RETIRED by ENC-1873)* 🟠
+
+> **ENC-1860 (2026-12-02): item (4) is RETIRED.** `DawnTriAABackend` and
+> `DawnTexturedQuadBackend` now stamp their per-geometry GPU buffers with the `CpuBufferStore`
+> versions of the vertex and index buffers they were built from and rebuild on a bump —
+> `DawnLine2dBackend`'s ENC-569 rule, as `DawnInstancedRectBackend` applies it for the instanced
+> case. Only *when* they upload changed: the draw counts are still the geometry's declared ones,
+> not clamped to the bytes held (the pick pass draws `min(declared, held)`, ENC-1846; the two
+> differ only for a geometry declaring more than its buffer holds, as before this ticket). Still
+> not seen by this rule, here as in every sibling backend: a count-only command
+> (`setGeometryVertexCount`) and a rebind to another buffer id whose version happens to equal the
+> old one's. Proved by
+> `dc_enc1860_triaa_texquad_redraw` on one warm renderer, through the command path (no manifest
+> unit reaches either pipeline): (A) a `triAA@1` `pos2_alpha` buffer, (B) a `texturedQuad@1`
+> `pos2_uv4` record, (C) a `texturedQuad@1` D26 gather and (D) an indexed `triAA@1`, each of
+> whose **index** buffer alone is rewritten — each in place, same size, moving the drawing from
+> the left half to the right. Each requires the warm redraw to equal a cold renderer's draw and
+> not be frame 1, with a control that the cold draw differs from frame 1. Red against
+> `a46ebc9`'s backends (12 failures: the three acceptance checks on all four parts — the warm
+> redraw was frame 1 pixel for pixel), green with
+> the fix, on Vulkan / NVIDIA GeForce RTX 3070 Ti. With it every Dawn backend checks the version:
+> `grep -L getCpuDataVersion core/src/gpu/Dawn*Backend.cpp` prints nothing.
 
 > **ENC-1859 (2026-12-02): item (3) is RETIRED**, and the footprint it left open is decided —
 > see **DC-L-1859** below. The flat pick pass now draws `line2d@1` as a LineList and `points@1`
@@ -3342,10 +3366,11 @@ frames; (6) literal domains or `fit.fixed@1`.
    DC-L-1859). Every flat pipeline went through one `pickFlat` pipeline created with
    `PrimitiveTopology::Triangles`, while the visible backends draw a PointList / LineList, so
    consecutive vertex triples were hit-tested as the triangle between them.
-4. **Two visible backends still cache forever.** `DawnTriAABackend` and `DawnTexturedQuadBackend`
-   have no version check, so a rewritten `triAA@1` / `texturedQuad@1` draws its first bytes —
-   and since ENC-1846 the pick pass hit-tests the NEW bytes, so for these two the mismatch now
-   runs the other way (picked where it is not yet drawn). No manifest mark reaches either pipeline.
+4. ~~**Two visible backends still cache forever.**~~ RETIRED by ENC-1860 (above). It was:
+   `DawnTriAABackend` and `DawnTexturedQuadBackend` had no version check, so a rewritten
+   `triAA@1` / `texturedQuad@1` drew its first bytes — and since ENC-1846 the pick pass hit-tested
+   the NEW bytes, so for these two the mismatch ran the other way (picked where it was not yet
+   drawn). No manifest mark reaches either pipeline.
 5. ~~**Every browser pick traps.**~~ RETIRED by ENC-1873 (above). Found by ENC-1858 trying to click a manifest mark in Chrome.
    In Chrome 149 on a hardware adapter (nvidia / ampere), on the showcase's
    `manifest-play.html?play=0&region=0`, `await __engine.pickAsync(213, 276)` (a pixel on the
@@ -3367,7 +3392,8 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
                                                                   # id=1879048209 (0x70000011) instance=0 (item 2, retired)
 grep -c 'pickOrder_' core/src/gpu/DawnPickBackend.cpp            # 8 (7 before ENC-1859; 0 before ENC-1858; item 2)
 grep -c 'PrimitiveTopology::\(Lines\|Points\)' core/src/gpu/DawnPickBackend.cpp  # 6 (0 before ENC-1859; item 3)
-grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 0, 0 (item 4)
+grep -c getCpuDataVersion core/src/gpu/DawnTriAABackend.cpp core/src/gpu/DawnTexturedQuadBackend.cpp  # 4, 4 (0, 0 before ENC-1860; item 4)
+ctest --test-dir build-dawn -R dc_enc1860_triaa_texquad_redraw --output-on-failure  # passes (item 4, retired)
 npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts  # 18 passed (15 before ENC-1859; 5 red before
                                                              # ENC-1873, item 5; the ENC-1881 block 4 of 5
                                                              # red before it)
@@ -3385,16 +3411,18 @@ Falsification, run once by hand: restoring `origin/main`'s `DawnPickBackend.{hpp
 against `22ce120`'s `DawnPickBackend.{hpp,cpp}` (the raw-id encoding) turns it red — 5 failures,
 all in part A.
 
-**Working around it.** (3) Retired. (4) Re-create the renderer after a rewrite. (5) Retired.
+**Working around it.** (3) Retired. (4) Retired. (5) Retired.
 
-**Ticket.** ENC-1858 for (2) (done); ENC-1859 for (3) (done); ENC-1860 for (4); ENC-1873 for (5) (done).
+**Ticket.** ENC-1858 for (2) (done); ENC-1859 for (3) (done); ENC-1860 for (4) (done); ENC-1873 for (5) (done).
 
 **Verified at** `22ce120` + the ENC-1858 branch, 2026-12-01 — the re-checks above as shown; the
 render test on Vulkan / NVIDIA GeForce RTX 3070 Ti and on lavapipe
 (`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json`); item 5 in Chrome 149 on
 nvidia / ampere. Item 5's retirement verified at `f4f1a6e` + the ENC-1873 branch, 2026-12-02,
 in Chrome 158 on nvidia / ampere. (First verified at `49d189d` + the ENC-1846 branch.) Item 3's
-retirement verified at `aabf3cf` + the ENC-1859 branch, 2026-12-02 (DC-L-1859).
+retirement verified at `aabf3cf` + the ENC-1859 branch, 2026-12-02 (DC-L-1859). Item 4's
+retirement verified at `a46ebc9` + the ENC-1860 branch, 2026-12-02, on Vulkan / NVIDIA GeForce
+RTX 3070 Ti (the two `grep -c` lines and the `dc_enc1860` ctest above).
 
 ---
 

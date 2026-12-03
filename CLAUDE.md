@@ -65,21 +65,21 @@ ctest --test-dir build -R dc_d1_1_smoke              # run a single test by name
 The **default** build (no `-DDC_FETCH_DAWN`) builds `dc` + the pure-logic tests only — no renderer, fast, and needs no graphics API. To get the renderer + render/golden tests, opt into Dawn (see below).
 
 > **A green default `ctest` proves nothing about the renderer (LIMITATIONS.md DC-L01).** The
-> default configure registers **234** of the repo's **290** tests; the other **56** — every
+> default configure registers **234** of the repo's **291** tests; the other **57** — every
 > Dawn render and golden-parity test, the tier-0 check below, and every test that knows which
 > way up the renderer draws (ENC-1432) — plus `dc_gpu`, `dc_json_host` and the four headless
 > servers are excluded at *configure* time, so nothing
 > reports them as missing. "200/200 passed" is compatible with the renderer being completely
 > broken. Verify with
 > `grep -c '^add_test(' build/core/CTestTestfile.cmake` (234) against
-> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (290). The pair moves as tests are added
+> `grep -cE '^\s*add_test\(' core/CMakeLists.txt` (291). The pair moves as tests are added
 > (188/231 before ENC-984, 189/232 before ENC-995, 190/233 before ENC-1249, 190/236 before
 > ENC-1257, 191/238 before ENC-1251 and before ENC-1253, 193/240 measured at `f907f93` under
-> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785, 221/273 before ENC-1805, 222/274 before ENC-1810, 225/277 before ENC-1786, 226/278 before ENC-1795, 227/279 before ENC-1830, 227/280 before ENC-1838, 228/281 before ENC-1846, 228/282 before ENC-1859, 228/283 before ENC-1890, 229/284 before ENC-1891, 230/285 before ENC-1895, 231/286 before ENC-1884, 232/287 before ENC-1815, 232/288 before ENC-1916); the **gap** is the number that
+> ENC-1277, 193/240 before ENC-1265, 197/244 before ENC-1432, 197/249 before ENC-1680, 198/250 before ENC-1691, 199/251 before ENC-1709, 200/252 before ENC-1692, 203/255 before ENC-1693, 204/256 before ENC-1711, 205/257 before ENC-1697, 207/259 before ENC-1710, 209/261 before ENC-1695, 210/262 before ENC-1698, 211/263 before ENC-1696, 212/264 before ENC-1721, 213/265 before ENC-1717, 214/266 before ENC-1718, 215/267 before ENC-1748, 216/268 before ENC-1796, 217/269 before ENC-1783, 219/271 before ENC-1784, 220/272 before ENC-1785, 221/273 before ENC-1805, 222/274 before ENC-1810, 225/277 before ENC-1786, 226/278 before ENC-1795, 227/279 before ENC-1830, 227/280 before ENC-1838, 228/281 before ENC-1846, 228/282 before ENC-1859, 228/283 before ENC-1890, 229/284 before ENC-1891, 230/285 before ENC-1895, 231/286 before ENC-1884, 232/287 before ENC-1815, 232/288 before ENC-1916, 234/290 before ENC-1860); the **gap** is the number that
 > matters — it sat at **47** from ENC-1257 through ENC-1265, **ENC-1432 moved it to 52** by
 > adding `dc_parity_origin` plus four Dawn-only negative controls, and **ENC-1830 to 53** with
 > the Dawn-only `dc_enc1830_points_redraw`, and **ENC-1846 to 54** with the Dawn-only
-> `dc_enc1846_pick_redraw`, and **ENC-1859 to 55** with the Dawn-only `dc_enc1859_pick_footprint`, and **ENC-1815 to 56** with the Dawn-only `dc_enc1815_px_scale`. It is still exactly the
+> `dc_enc1846_pick_redraw`, and **ENC-1859 to 55** with the Dawn-only `dc_enc1859_pick_footprint`, and **ENC-1815 to 56** with the Dawn-only `dc_enc1815_px_scale`, and **ENC-1860 to 57** with the Dawn-only `dc_enc1860_triaa_texquad_redraw`. It is still exactly the
 > `DC_HAS_DAWN` block, every time: read the *difference*, not the left-hand number.
 >
 > *(Two things measured while restamping this, ENC-1432. The left-hand number was **already
