@@ -480,8 +480,10 @@ void testDroppedBeforeAnswer() {
     check(h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size()).result.ok(), "evict: chunk");
     const int keepFrom = (a.n0 + a.n1) / 2;
     check(h.mb.evictOutside("d", keepFrom, 200).result.ok(), "evict: rows before the middle dropped");
-    check(h.mb.answerRegion("tp", a.ranges).result.ok() && h.mb.regionsInFlight("d").empty(),
-          "evict: the answer is accepted and retires the request");
+    check(h.mb.answerRegion("tp", a.ranges).result.ok(), "evict: the answer is accepted");
+    const auto again = h.mb.takeRegionRequests();
+    check(again.size() == 1 && again[0].x0 <= a.n0 + 1 && again[0].x1 == keepFrom,
+          "evict: it retired the request, and the dropped steps are asked again at once");
     bool hole = false, kept = false;
     for (const auto& e : h.mb.discoveredExtents("d")) {
       hole = hole || (e.x0 < keepFrom && a.n0 < e.x1);
