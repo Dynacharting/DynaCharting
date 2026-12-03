@@ -21,6 +21,7 @@
  */
 
 import type { PickResult } from "../EngineHost";
+import { canvasLayoutBox } from "./layoutBox";
 import {
   SignalStore,
   type BrushRect,
@@ -234,23 +235,29 @@ export class EventSurface {
    *  px × devicePixelRatio on a high-density screen, so scale by the backing
    *  size over the laid-out size — or every click at DPR 2 picks the point at
    *  half its coordinates (ENC-1873). The laid-out size is the one the point
-   *  was measured in: offsetX/Y are untransformed padding-box px, so they divide
-   *  by clientWidth/Height (a CSS transform does not change those); a point
-   *  derived from clientX/Y minus the bounding rect divides by that rect. A
-   *  target with no backing size (not a canvas) or no layout size keeps CSS px. */
+   *  was measured in: offsetX/Y are untransformed padding-box px, so they map
+   *  through the canvas's content box (`canvasLayoutBox`: fractional, and not
+   *  changed by a CSS transform) — never the integer clientWidth/Height, which
+   *  at a fractional devicePixelRatio is up to 1 CSS px short of the real width
+   *  and lets a click beside a 1 px line pick it (ENC-1887). EngineHost's
+   *  `pointerCell` divides back by the same box. A point derived from
+   *  clientX/Y minus the bounding rect divides by that rect. A target with no
+   *  backing size (not a canvas) or no layout size keeps CSS px. */
   private pickPx(e: PointerLike, p: { x: number; y: number }): { x: number; y: number } {
     const t = this.target as ListenTarget & {
       width?: unknown;
       height?: unknown;
-      clientWidth?: unknown;
-      clientHeight?: unknown;
     };
     if (typeof t.width !== "number" || typeof t.height !== "number") return p;
     let lw: unknown;
     let lh: unknown;
-    if (typeof e.offsetX === "number" && typeof e.offsetY === "number" && typeof t.clientWidth === "number") {
-      lw = t.clientWidth;
-      lh = t.clientHeight;
+    const box =
+      typeof e.offsetX === "number" && typeof e.offsetY === "number" ? canvasLayoutBox(t) : null;
+    if (box) {
+      return {
+        x: ((p.x - box.left) * t.width) / box.width,
+        y: ((p.y - box.top) * t.height) / box.height,
+      };
     } else {
       const rect = t.getBoundingClientRect?.();
       lw = rect?.width;
