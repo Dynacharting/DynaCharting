@@ -433,6 +433,76 @@ void testRefusals() {
         "and so is addRegionRecords: " + r.result.message);
 }
 
+void testDroppedBeforeAnswer() {
+  std::printf("E. rows dropped between a chunk and its answer are not discovered (review)\n");
+  {
+    // Reload between the chunks and the answer: the first chunk's rows are
+    // gone. Without the fix the answer marked [n0, n1) discovered with only the
+    // second chunk held — discovered-and-empty, never asked again.
+    Host h;
+    const Asked a = setupAsked(h);
+    check(a.ok, "reload: one request in flight");
+    if (!a.ok) return;
+    const int mid = (a.n0 + a.n1) / 2;
+    auto p = recs(grid(a.n0, mid, 5));
+    check(h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size()).result.ok(), "reload: chunk 1");
+    check(h.mb.load(kManifest).ok() && live(h, grid(100, 120)), "reload: the view is reloaded");
+    (void)h.mb.takeRegionRequests();  // the reloaded view's own asks
+    const std::size_t rows = h.mb.rowCount("d");
+    p = recs(grid(mid, a.n1, 5));
+    check(h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size()).result.ok(), "reload: chunk 2");
+    check(h.mb.rowCount("d") == rows + 2u * static_cast<unsigned>(a.n1 - mid),
+          "reload: only chunk 2's rows are held");
+    check(h.mb.answerRegion("tp", a.ranges).result.ok(), "reload: the answer is accepted");
+    bool hole = false;
+    for (const auto& e : h.mb.discoveredExtents("d"))
+      hole = hole || (e.x0 < mid && a.n0 < e.x1);
+    check(!hole, "reload: chunk 1's lost steps are NOT discovered: " +
+                     fmt(h.mb.discoveredExtents("d")));
+    // The next answer for the source is back to normal: re-sent and answered,
+    // the whole region is discovered.
+    p = recs(grid(a.n0, a.n1, 6));
+    check(h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size()).result.ok() &&
+              h.mb.answerRegion("tp", a.ranges).result.ok(),
+          "reload: the reply re-sent and answered");
+    bool covered = false;
+    for (const auto& e : h.mb.discoveredExtents("d"))
+      covered = covered || (e.x0 <= a.n0 && e.x1 >= a.n1);
+    check(covered, "reload: now the whole region is discovered: " + fmt(h.mb.discoveredExtents("d")));
+  }
+  {
+    // evictOutside between the chunks and the answer drops the region's rows.
+    Host h;
+    const Asked a = setupAsked(h);
+    check(a.ok, "evict: one request in flight");
+    if (!a.ok) return;
+    auto p = recs(grid(a.n0, a.n1, 5));
+    check(h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size()).result.ok(), "evict: chunk");
+    const int keepFrom = (a.n0 + a.n1) / 2;
+    check(h.mb.evictOutside("d", keepFrom, 200).result.ok(), "evict: rows before the middle dropped");
+    check(h.mb.answerRegion("tp", a.ranges).result.ok() && h.mb.regionsInFlight("d").empty(),
+          "evict: the answer is accepted and retires the request");
+    bool hole = false, kept = false;
+    for (const auto& e : h.mb.discoveredExtents("d")) {
+      hole = hole || (e.x0 < keepFrom && a.n0 < e.x1);
+      kept = kept || (e.x0 <= keepFrom && e.x1 >= a.n1);
+    }
+    check(!hole && kept, "evict: only the steps whose rows survived are discovered: " +
+                             fmt(h.mb.discoveredExtents("d")));
+    // Control: the same with no eviction discovers the whole region (A), and a
+    // plain answer with no chunk added is untouched by this bookkeeping.
+    Host c;
+    const Asked b = setupAsked(c);
+    check(c.mb.evictOutside("d", keepFrom, 200).result.ok() &&
+              c.mb.answerRegion("tp", b.ranges).result.ok(),
+          "evict control: no chunk added, evict, then answer");
+    bool whole = false;
+    for (const auto& e : c.mb.discoveredExtents("d")) whole = whole || (e.x0 <= b.n0 && e.x1 >= b.n1);
+    check(whole, "evict control: an answer with no chunks discovers its whole range: " +
+                     fmt(c.mb.discoveredExtents("d")));
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -440,6 +510,7 @@ int main() {
   testFailedReply();
   testEquivalence();
   testRefusals();
+  testDroppedBeforeAnswer();
   std::printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }
