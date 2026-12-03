@@ -459,16 +459,63 @@ void testDroppedBeforeAnswer() {
       hole = hole || (e.x0 < mid && a.n0 < e.x1);
     check(!hole, "reload: chunk 1's lost steps are NOT discovered: " +
                      fmt(h.mb.discoveredExtents("d")));
-    // The next answer for the source is back to normal: re-sent and answered,
-    // the whole region is discovered.
+    // A re-send nobody asked for still discovers nothing there (it may be the
+    // stale reply's own tail)...
     p = recs(grid(a.n0, a.n1, 6));
     check(h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size()).result.ok() &&
               h.mb.answerRegion("tp", a.ranges).result.ok(),
-          "reload: the reply re-sent and answered");
+          "reload: an unasked re-send is accepted");
+    hole = false;
+    for (const auto& e : h.mb.discoveredExtents("d")) hole = hole || (e.x0 < mid && a.n0 < e.x1);
+    check(!hole, "reload: and discovers none of the lost steps");
+    // ...but once the view asks for that space again, its answer discovers it.
+    check(pan(h, -1.0).ok(), "reload: pan back into the lost space");
+    const auto q = h.mb.takeRegionRequests();
+    bool asked = false;
+    for (const auto& r : q) {
+      asked = asked || (r.x0 <= a.n0 && r.x1 >= mid);
+      (void)h.mb.answerRegion("tp", dc::keyRangesJson(r.ranges));
+    }
+    check(asked, "reload: the lost steps are asked again");
     bool covered = false;
     for (const auto& e : h.mb.discoveredExtents("d"))
       covered = covered || (e.x0 <= a.n0 && e.x1 >= a.n1);
-    check(covered, "reload: now the whole region is discovered: " + fmt(h.mb.discoveredExtents("d")));
+    check(covered, "reload: and that answer discovers them: " + fmt(h.mb.discoveredExtents("d")));
+  }
+  {
+    // Review (2nd pass): a stale chunk from before a load must not swallow the
+    // answer to a request issued after it. A discover.start@1 view with no live
+    // data asks its starting range ONCE per load: swallowing that answer left
+    // it undiscovered for good.
+    Host h;
+    const Asked a = setupAsked(h);
+    check(a.ok, "start: one request in flight");
+    if (!a.ok) return;
+    auto p = recs(grid(a.n0, a.n1, 5));
+    check(h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size()).result.ok(),
+          "start: a chunk, never answered");
+    const std::int64_t base = 1764460800000000000LL, step = 60000000000LL;
+    const std::string onEnter = R"([{"type":"discover.onEnter@1","source":"d"}])";
+    std::string startManifest = kManifest;
+    startManifest.replace(startManifest.find(onEnter), onEnter.size(),
+                          R"([{"type":"discover.start@1","source":"d","lo":")" +
+                              std::to_string(base + a.n0 * step) + R"(","hi":")" +
+                              std::to_string(base + (a.n1 - 1) * step) + R"("}])");
+    const auto ld = h.mb.load(startManifest);
+    check(ld.ok(), "start: a discover.start@1 view over the same steps loads" +
+                       (ld.ok() ? std::string() : ": " + ld.message));
+    const auto q = h.mb.takeRegionRequests();
+    check(q.size() == 1, "start: it asks its starting range");
+    if (q.size() != 1) return;
+    p = recs(grid(a.n0, a.n1, 6));
+    const std::string r = dc::keyRangesJson(q[0].ranges);
+    check(h.mb.addRegionRecords("tp", r, p.data(), p.size()).result.ok() &&
+              h.mb.answerRegion("tp", r).result.ok(),
+          "start: answered with records");
+    bool covered = false;
+    for (const auto& e : h.mb.discoveredExtents("d"))
+      covered = covered || (e.x0 <= q[0].x0 && e.x1 >= q[0].x1);
+    check(covered, "start: its range IS discovered: " + fmt(h.mb.discoveredExtents("d")));
   }
   {
     // evictOutside between the chunks and the answer drops the region's rows.
