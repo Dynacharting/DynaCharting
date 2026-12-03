@@ -109,6 +109,14 @@ struct DrawItem {
   // D28.2: rounded corner radius for instancedRect@1 (0 = sharp corners)
   float cornerRadius{0.0f}; // pixels
 
+  // ENC-1815: device px per layout px for the pixel sizes that are NOT a field
+  // above — instancedCandle@1's fixed wick width and instancedPointColor@1's
+  // per-row size column. The backends (draw and pick) multiply those by it.
+  // The fields above are already device px (ManifestSceneBinding scales them,
+  // ENC-1813), so nothing reads this for them. 1 = draw exactly as before;
+  // the manifest binding sets it to its pixel ratio.
+  float pxScale{1.0f};
+
   // D29.1: blend mode
   BlendMode blendMode{BlendMode::Normal};
 

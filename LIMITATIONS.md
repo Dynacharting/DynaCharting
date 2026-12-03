@@ -25,30 +25,33 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **231** tests and builds **no
-renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **56 render
+**Claim.** `cmake -B build && ctest --test-dir build` runs **232** tests and builds **no
+renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **57 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "231/231 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "232/232 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
-the 56 tests that did not run — **including the tier-0 check that the chart depicts its data at
+the 57 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
 draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative controls).
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 287  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 231  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 289  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 232  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
-All **56** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2326-3026` — verified by counting, not assumed: 56 `add_test(` inside that
-one block, 231 outside, 287 total — restamped by ENC-1860 on 2026-12-02 at `a46ebc9`+ENC-1860,
-which added the Dawn-only `dc_enc1860_triaa_texquad_redraw` and so moved the **gap** from 55 to
-56 with the registered half unchanged. (It was `2326-3014`, 231/286, at ENC-1895's stamp, which
-added the default-build `dc_enc1895_declared_base` (the gap stayed 55); `2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
+All **57** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
+`core/CMakeLists.txt:2334-3045` — verified by counting, not assumed: 57 `add_test(` inside that
+one block, 232 outside, 289 total — restamped by ENC-1860 on 2026-12-02 at `4ec486c`+ENC-1860,
+which added the Dawn-only `dc_enc1860_triaa_texquad_redraw` and so moved the **gap** from 56 to
+57 with the registered half unchanged. (It was `2334-3033`, 232/288, at ENC-1815's stamp, which
+added the Dawn-only `dc_enc1815_px_scale` (gap 55 → 56); `2334-3022`, 232/287, at ENC-1884's
+stamp, which added the default-build `dc_enc1884_region_chunks` (the gap stayed 55); it was
+`2326-3014`, 231/286, at ENC-1895's stamp, which added the default-build
+`dc_enc1895_declared_base`; `2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
 `dc_enc1891_keyed_state_export`; `2310-2998`, 229/284, at ENC-1890's stamp, which added the default-build `dc_enc1890_batch_extents`; `2302-2990`, 228/283, at ENC-1859's stamp, which added the Dawn-only `dc_enc1859_pick_footprint`
 and so moved the **gap** from 54 to 55 with the registered half unchanged; `2302-2977`, 228/282, at ENC-1846's stamp, which added the
 Dawn-only `dc_enc1846_pick_redraw` (gap 53 → 54) and corrected the Claim's "227", stale since
@@ -128,7 +131,7 @@ number changed nothing about what the default build proves.
 **And ENC-1249 is the case that shows why the gap matters rather than merely being untidy.** The
 tier-0 check (`scripts/tier0.sh` -> `dc_enc1249_tier0_truthful`) is the one that asserts a chart
 depicts its data — that a rising series rises. It is a claim about pixels, so it needs the
-renderer, so it is inside the 55. A green default `ctest` therefore proves nothing about tier 0
+renderer, so it is inside the 56. A green default `ctest` therefore proves nothing about tier 0
 either. The check exits **3** (never 0) when no adapter comes up, and `scripts/tier0.sh` turns
 that into exit 2 "CANNOT RUN", precisely so it cannot join the class of things this entry is
 about.
@@ -2491,7 +2494,10 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
    `fontPx` 11).
 2. **No text is rotated.** `textSDF@1` draws axis-aligned glyph quads, so a y title is a
    horizontal run in its **own band of the TOP gutter** (one label line + 3 px), over the axis —
-   not a vertical title beside it. Two titled y axes stack two top bands.
+   not a vertical title beside it. Two titled y axes stack two top bands. Its anchor sits
+   `titleInset` layout px (default **3**) in from its band's outer edge — the canvas edge for
+   the outermost axis of a full-canvas pane; ENC-1811 made that a manifest param, which moves
+   only the title and leaves the gutters and the plot box unchanged.
 3. **Titles are printable ASCII.** `layoutText` walks bytes, so a UTF-8 title would draw as
    mojibake; `loadManifest` refuses one by name instead.
 4. **Labels need a font, and no default one exists.** Until `loadFont`, an axis draws its spine
@@ -2519,12 +2525,28 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
 > in `sync` and restyled in place on a ratio change (no re-encode; the render bytes do not move).
 > Ratio 1 is byte-identical to before. *(Of those fields the Dawn backends honour `lineWidth`,
 > the dash pattern and `cornerRadius`; `points@1` still ignores `pointSize` — ENC-490.)*
-> **Still NOT scaled — two pixel widths that are not draw-item fields** (found by ENC-1813's
+> ~~**Still NOT scaled — two pixel widths that are not draw-item fields** (found by ENC-1813's
 > review, out of its scope): (a) a `candle` mark's **wick** is a fixed 2-device-px half-width
 > inside `instancedCandle@1` (`DawnInstancedCandleBackend.cpp`, `2.0f / viewW`), so at ratio 2
 > it is half its physical width; (b) `instancedPointColor@1`'s per-row **size** column is pixels
 > packed into the vertex bytes (`EncodePass.cpp`) and is never multiplied by the ratio.
-> Ticket: none yet.
+> Ticket: none yet.~~ — **struck 2026-12-02 (ENC-1815): both now scale.** `DrawItem::pxScale`
+> (device px per layout px, default 1) is set by the binding with the other pixel styles; the
+> candle wick (`dc::candleWickHalfClip`) and the per-row point size (`dc::pointViewportLayoutPx`,
+> both `dc/render/PixelScale.hpp`) multiply by it in the visible AND the pick backend, so the
+> pick footprint stays the drawn one. Ratio 1 is bit-identical (measured: same canvas SHA-256
+> before and after in Chrome on the hardware adapter). **What is still true:** no manifest mark
+> compiles to `instancedPointColor@1` (the mark units are point / line / rect / candle, and
+> `mark.point@1` is `points@1`), so a per-row point size gets the ratio only from a draw item
+> whose `pxScale` is set — and nothing on the control path sets it (a control-path draw item is
+> device px, as its `lineWidth` is, F3). A manifest coloured-point mark would need no further
+> plumbing. *(Also unchanged, all device px: `BarSizing`'s gap floor and 24 px body ceiling,
+> and the doji body floor `kMinBodyHeightPx` = 2 (`CandleBodyFloor.hpp`) — so at ratio 2 a
+> doji's body floor is 1 layout px under a 2-layout-px wick. And `pxScale` is runtime only: it
+> is not in `getSceneDocument` / the scene serializers, so an exported ratio-2 scene carries
+> its line widths in device px but re-imports with wicks and per-row point sizes at pxScale 1.)*
+> Re-check: `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json ctest --test-dir
+> build-dawn -R dc_enc1815_px_scale` (wick 2 -> 4 px, dot 6 -> 12 px, pick = drawn at 2).
 
 **Re-check.**
 ```bash
@@ -2548,7 +2570,9 @@ node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/axis.x@1 \/ axis.y@1 
 re-checks above PASS; default `ctest` 212/212. Restamped by ENC-1796 (touched `AxisV1.cpp`),
 2026-12-01 on base `0d9e477`: both re-checks PASS; default `ctest` 217/217. Amended and restamped by ENC-1813
 (touched `ManifestSceneBinding.cpp`), 2026-12-01 on base `8d008bd`: every re-check PASSES;
-default `ctest` 225/225.
+default `ctest` 225/225. Amended and restamped by ENC-1811 (touched `AxisV1.cpp`: axis.y@1
+`titleInset`, asserted by `dc_enc1696_axes` D2 and the validate-node.mjs block), 2026-12-02 on
+base `a46ebc9`: every re-check PASSES; default `ctest` 231/231.
 
 ---
 
@@ -2687,6 +2711,89 @@ over the canvas; the engine's text is for labels that move with the geometry.
 
 **Verified at** the ENC-1810 branch (base `240b372`), 2026-12-01 — both re-checks above as shown;
 real-Chrome zooms (NVIDIA ampere, DPR 1 and 2, Liberation Sans) in the ENC-1810 ticket.
+
+---
+
+## DC-L-1884 — A region reply can be taken in chunks, but only a KEYED one, and the engine never re-asks what was not answered 🟡
+
+**Claim.** ENC-1884 splits a KEYED region reply (chart-fill SPEC D-q: "the region streams in
+progressively, so the user sees empty space filling in"; §2.2 I4) into two calls beside
+`ingestRegionRanges`. `addRegionRecords(stream, ranges, records)` merges one chunk per key, the
+higher watermark winning (ENC-1784), and draws it; it discovers **nothing** and retires **no**
+request, so the region's request stays in flight. `answerRegion(stream, ranges)` ends the reply:
+it discovers `ranges` (empty where no record came — never-ingested sub-ranges included) and
+retires every in-flight request they overlap along the discover key, adding no records.
+`ingestRegionRanges(s, r, records)` **is** `addRegionRecords(s, r, records)` then
+`answerRegion(s, r)` — the C++ composite is built from the same three steps, and
+`dc_enc1884_region_chunks` C compares rows, merged state, discovered and in-flight space, render
+bytes and the next requests between the two, for a reply with records, an empty one and three
+chunks (with a control that sees the difference when the answer is left out).
+
+What it does **not** do, each measured:
+
+1. **KEYED streams only.** `addRegionRecords` / `answerRegion` refuse an `[x][fields]` stream by
+   name, as `ingestRegionRanges` does; that layout's `ingestRegion(stream, x0, x1, …)` is still
+   one call per reply (DC-L-1718 (1)). No region source answers that layout today.
+2. **The engine never re-asks an unanswered request.** Records added and never answered (the reply
+   failed, timed out or was dropped as stale) leave the space undiscovered and the request **in
+   flight**: `takeRegionRequests()` does not repeat it. Asking again is the host's ledger's job
+   (customer-layer ENC-1788's timeout), exactly as for a reply that never arrived at all. The
+   records already added stay, which is correct (D-g, D-h): the re-sent reply's records merge per
+   key, so nothing is held twice (`dc_enc1884_region_chunks` B).
+3. **A refused chunk retires nothing** — unlike a refused whole `ingestRegionRanges`, which
+   retires and re-asks at once (DC-L-1785 (3), review F3). A chunk is part of a reply that has not
+   ended; the forwarder decides whether the reply failed.
+4. **A chunk is held to the reply's `ranges`, not to its `not_ingested` sub-ranges.** The engine
+   is never told those; a record inside one is merged like any other.
+5. **`ingestedRecords` is per bound source,** as for `ingestRegionRanges`: with two sources bound
+   to one stream a chunk of N records reports 2N. A forwarder summing it against
+   `RegionEnd.count` (ENC-1884's follow-on note) must count wire records itself, or divide by the
+   sources bound.
+6. **Space whose chunks were dropped before the answer stays undiscovered until it is asked
+   again** (review findings, ENC-1884). Between a chunk and its answer the chunk's rows can go:
+   `evictOutside` / `discover.bound@1`, or a reload, `clearManifest` or a discover-key change.
+   Unhandled, the answer marked that space discovered-and-empty with its records gone, never asked
+   again (reproduced: `discovered=[19,69)` with only 44..68 held). Now the binding keeps per source
+   the steps of chunks added and not yet answered; when their rows go, those steps are **lost**.
+   No answer discovers a lost step; the answer still retires its request, and the **next request
+   the engine issues over a lost step clears it**, so that request's answer discovers it. A stale
+   answer therefore cannot fill the hole and a fresh one always can — a first attempt that instead
+   swallowed "the next answer after a reload" left a `discover.start@1` view's starting range
+   undiscovered for good (second review pass; now `dc_enc1884_region_chunks` E "start").
+   Disabling the bookkeeping turns 3 checks of E red; disabling the re-ask clear turns 2 red.
+   Coarse two ways, both costing at most an extra ask, never a hole: the steps remembered are the
+   chunk's whole region along the discover key, not the steps its records hold; and with no reply
+   id, an answer that nobody asked for over lost steps (a re-send) discovers none of them. Lost
+   steps of a previous manifest whose step units differ are meaningless but harmless (the host
+   drops such a stale reply by manifest hash, SPEC D-s (iii)), and are cleared as space is asked.
+   Two overlapping replies in flight for one source (which `askFor` does not issue) share `held`:
+   the first answer forgets the other's chunk steps.
+   **One hole remains, and closing it needs the answer to name its request.** If the lost space
+   is asked again (R2) and only THEN does the stale reply's answer land, that answer retires R2
+   and discovers the space (review pass 3, probe H: `discovered=[19,120)` with 25 steps holding
+   no rows). R2's own reply still fills it when it lands, because records merge whether or not
+   the request is in flight. The hole is permanent only if R2's reply then fails. A request id or
+   load generation echoed by `answerRegion` would close it; that is a wire/API decision (treaty
+   `RegionEnd`, customer-layer's forwarder), not made here.
+7. **Size: +16,824 B of `.wasm`** (2,058,798 → 2,075,622, -O3, merged over ENC-1811). 49 Embind methods; still 87 of
+   199 `libdc.a` members extracted (no new TU).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E: drawn before the answer, failed reply, equivalence, refusals, dropped before the answer
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
+grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 49
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2075622 at ENC-1884
+```
+
+**Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
+`answerRegion` and re-send on timeout; (5) count wire records (`len / stride`) in the forwarder.
+
+**Ticket.** None for (1)–(4), (6), (7); (5) is for the customer-layer follow-on that switches ENC-1787's
+forwarder to the split calls.
+
+**Verified at** the ENC-1884 branch (base `a46ebc9`), 2026-12-02 — every re-check above as shown.
 
 ---
 
@@ -3238,7 +3345,7 @@ RTX 3070 Ti (the two `grep -c` lines and the `dc_enc1860` ctest above).
 
 ---
 
-## DC-L-1859 — A 1 px dot or line is picked on its drawn pixels, widened to the pointer's CSS pixel — and no further 🟡
+## DC-L-1859 — A 1 px dot or line is picked on its drawn pixels, widened to the pointer's CSS pixel — and no further *(item 6 — a fractional layout width drifted the pick — RETIRED by ENC-1887)* 🟡
 
 **Claim.** The pick footprint of a **hairline** — a `points@1` dot or a `line2d@1` line, both
 drawn exactly 1 canvas px wide on Dawn (DC-L-1830 (2)) — is decided (ENC-1859, ruled by Nick
@@ -3288,8 +3395,55 @@ What it does **not** do:
    writing the test, not changed): one renderer used across two `CpuBufferStore`s that hand out
    the same ids at the same versions serves the second the first's bytes. One store bumps
    versions monotonically, so a browser page cannot hit it; the test uses a renderer per scene.
-6. **When the canvas's layout width is not a whole number of CSS px, the host's CSS → canvas map
-   drifts, so a click one CSS pixel beside a hairline can hit** (open, **ENC-1887**).
+6. ~~**When the canvas's layout width is not a whole number of CSS px, the host's CSS → canvas map
+   drifts, so a click one CSS pixel beside a hairline can hit** (open, **ENC-1887**).~~
+   **RETIRED by ENC-1887 (2026-12-02).** `EventSurface.pickPx`, `pickAsync`'s `pointerCell` and the
+   showcase page now all take the canvas's size from one function, `canvasLayoutBox`
+   (`packages/dc-wasm/src/interaction/layoutBox.ts`). It reads the content box from the computed
+   style, offset by the padding, which is the frame `offsetX/Y` use. When the element has no
+   transform of its own and the rect's size agrees with the computed size, it **snaps both ends
+   of the box to the device pixels the canvas is painted over**: the image starts at the device
+   pixel its leading edge rounds to, not at the layout edge `offsetX` counts from. Snapping the
+   size alone left any canvas whose edge is not on a device pixel off by up to half one (the
+   second independent review). **Measured, not assumed:** a device-resolution screenshot matched
+   against the canvas raster shows the canvas painted exactly at the rounded edge in every layout
+   tried: layout edges at device (3.75, 1.25), (1.375, 0.375) and (1.344, 0.438) were painted at
+   (4, 1), (1, 0) and (1, 0). Neither raw source is exact. The computed width is
+   a string rounded to 6 significant digits (`"1283.2px"`; a 1000.203125 px box reads
+   `"1000.2px"`, the independent review's counterexample). The bounding rect is float32
+   (1283.2000732), which lands an exact boundary (CSS 260 → canvas 325 at 1.25) a hair short.
+   `pointerCell`'s span takes the same 1e-6 slack as its CSS-pixel recovery; at snapped widths
+   399 of 7069 swept cells are wrong without it (a vitest case).
+   **A second cause was found live: Chrome rounds a MouseEvent's `offsetX/Y`.** A `click` or
+   `mousedown` at x 467.5 reports `offsetX` 468 and `clientX` 467, which names the neighbouring
+   CSS pixel. A PointerEvent carries the exact 467.5. `EventSurface` already listened to pointer
+   events. The showcase page picked on `click`, and now picks on `pointerup` (primary button). A
+   host that picks from a `click`'s offsets reintroduces up to half a CSS px of error.
+   Measured in Chrome 158 on nvidia / ampere (`adapter.info.isFallbackAdapter` false). Real CDP
+   clicks were made at each CSS pixel + 0.5 (and + 0.1 / + 0.9), on
+   `/manifest-play.html?play=0&region=0&mark=line2d|point`, and judged by the drawn pixels
+   located by colour in the canvas-only raster. At DPR 1.25 (1283.2 CSS px over 1604 canvas px)
+   every one of 2525 line cells and 47 dot cells hits; 0 of 2459 and 0 of 123 cells exactly one
+   CSS pixel beside them hit. At DPR 1.5 (569.33 CSS px tall) the line is 2122 / 2122 and
+   0 / 2470, the dots 28 / 28 and 0 / 95. Control, the same harness with `origin/main`'s three
+   files: at + 0.25 (the width drift alone) 73 of 492 beside-line cells hit; at + 0.5 (adding the
+   click rounding) 207 hit and 244 of 505 line cells miss; the dots at 1.25 hit 21 of 123 beside
+   cells and only 5 of 47 drawn ones; at 1.5 196 of 494 beside-line cells hit.
+   **At a fractional origin**, the canvas was given a margin before load: (3, 1) and (1.1, 0.3) at
+   DPR 1.25, and (0.9, 0.3) at 1.5. Each click was judged in device space against the measured
+   painted position, with no CSS-pixel grid: a pointer on a drawn pixel (its centre and within
+   0.03 of each edge) must hit, and a pointer at least 1 CSS px from every drawn pixel must miss.
+   Results: line 1680 / 1680, 1685 / 1685 and 1685 / 1685 hit, with 0 / 484, 0 / 450 and 0 / 458
+   far clicks hitting; dots 95 / 95 and 0 / 133 at both ratios. Control (size-only snapping, the
+   branch's previous commit): 105 of 1685 drawn-pixel clicks on the line at 1.5 miss, as do 13 of
+   95 dot clicks at 1.25.
+   **Not covered.** The snap uses the viewport-relative rect, so a page scrolled by a non-whole
+   number of device pixels is unmeasured. A rotation or flip on an **ancestor** is not detected,
+   because only the element's own `transform` and the rect's size are checked; a scale is detected.
+   A page whose backing store is not the painted device span (sized from the integer
+   `clientWidth`, as `manifest-play` does) is resampled by Chrome, and the 1:1 judge above could
+   not score it.
+   *Original text, kept:*
    `EventSurface.pickPx` and the showcase page scale by the canvas's **integer** `clientWidth`,
    and `pointerCell` follows that ratio to stay consistent with the point it is handed; but the
    real layout width can be fractional — at DPR 1.25 the showcase canvas is 1282.4 CSS px over
@@ -3309,9 +3463,10 @@ What it does **not** do:
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
   ctest --test-dir build-dawn -R dc_enc1859_pick_footprint --output-on-failure  # passes
 grep -c 'isHairlinePipeline' core/src/gpu/DawnPickBackend.cpp      # 3 (0 before ENC-1859)
-npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-1859 block passes
+npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-1859 and ENC-1887 blocks pass
+npx vitest run packages/dc-wasm/src/interaction/layoutBox.test.ts  # ENC-1887: passes
 # live: showcase dev server + Chrome with the harness's three flags, at --force-device-scale-factor
-# 1 and 2, /manifest-play.html?play=0&region=0&mark=point (or mark=line2d): click the CSS pixel
+# 1, 1.25, 1.5 and 2, /manifest-play.html?play=0&region=0&mark=point (or mark=line2d): click the CSS pixel
 # holding a drawn dot / line pixel -> __manifestPlay.clicks.at(-1).hit.drawItemId 1879048209;
 # a CSS pixel holding none of them (beside it, or between dots) -> null.
 ```
@@ -3328,7 +3483,7 @@ its 60 pixels; the raw line 656 undrawn pixels); with the cell candidate disable
 (every hairline cell check and D2); with the cell widening every pipeline — D1 fails (17 of 17
 edge cells pick the fill).
 
-**Ticket.** ENC-1859 (done). (6) ENC-1887. Hover / snap tolerance: none (not decided).
+**Ticket.** ENC-1859 (done). (6) ENC-1887 (done). Hover / snap tolerance: none (not decided).
 
 **Verified at** `aabf3cf` + the ENC-1859 branch, 2026-12-02 — the native test on Vulkan / NVIDIA
 GeForce RTX 3070 Ti and on lavapipe; in Chrome 158 on nvidia / ampere
@@ -3340,7 +3495,8 @@ The same run with `origin/main`'s wasm and `EngineHost.ts`: 3 of 20 dots and 0 o
 hit, and 19 (DPR 1) / 15 (DPR 2) empty cells between dots hit. At DPR 1.25 (1603 × 889): every
 dot and line cell hits; for the empty cells see item (6). Re-run on the final branch, after the
 independent review's fixes (single-rectangle readback, exact `pointerCell`, the clamp): the
-counts above unchanged at DPR 1 and 2.
+counts above unchanged at DPR 1 and 2. Item 6's retirement verified at `a46ebc9` + the ENC-1887
+branch, 2026-12-02, in Chrome 158 on nvidia / ampere at DPR 1.25 and 1.5 (the counts in item 6).
 
 ---
 
@@ -3526,7 +3682,9 @@ What it does **not** do, each measured:
    that splits one reply into two calls gets the remainder asked once more between them. A
    refused reply (a record outside its ranges) also retires, and the call's own discover step
    asks for that space again at once (review finding F3; the `[x][fields]` form still waits for
-   the next view or data change, DC-L-1718 (1)).
+   the next view or data change, DC-L-1718 (1)). *ENC-1884 (2026-12-02): a reply can now be taken
+   in chunks without any of this — `addRegionRecords` per chunk retires nothing, and one
+   `answerRegion` at the end retires and discovers — DC-L-1884.*
 4. **Records on unreal steps still land.** A live record whose compact count lies past an INT64
    wrap is held (its column is the exact count) and discovered by live data, but no request ever
    reaches its step and no range can name it: the wrapped value is not on the key's line

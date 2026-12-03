@@ -131,6 +131,7 @@ export type { IdAllocator, ResourceKind } from "./chart/ids";
 // is the primary entry; these exports let ENC-639 (shared store / linked brushing)
 // and ENC-640 (per-instance pick/hover/brush) build directly on the surface.
 export { EventSurface } from "./interaction/EventSurface";
+export { canvasLayoutBox, type LayoutBox } from "./interaction/layoutBox";
 export type {
   PickEngine,
   ListenTarget,

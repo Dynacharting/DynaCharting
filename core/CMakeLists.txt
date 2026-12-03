@@ -748,6 +748,14 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1785_keyed_discover PRIVATE dc)
   add_test(NAME dc_enc1785_keyed_discover COMMAND dc_enc1785_keyed_discover)
+  # ENC-1884 (chart-fill SPEC D-q, D-s, §2.2 I4): a region reply in parts —
+  # addRegionRecords draws each chunk and retires nothing; answerRegion
+  # discovers and retires; together they equal ingestRegionRanges.
+  add_executable(dc_enc1884_region_chunks
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1884_region_chunks.cpp"
+  )
+  target_link_libraries(dc_enc1884_region_chunks PRIVATE dc)
+  add_test(NAME dc_enc1884_region_chunks COMMAND dc_enc1884_region_chunks)
   # ENC-1786 (chart-fill SPEC D-s (iv)): discover.start@1, a manifest-declared
   # starting range — a view loaded with no live data asks for it.
   add_executable(dc_enc1786_discover_start
@@ -2696,6 +2704,17 @@ if (DC_BUILD_TESTS)
     )
     target_link_libraries(dc_enc1860_triaa_texquad_redraw PRIVATE dc_gpu)
     add_test(NAME dc_enc1860_triaa_texquad_redraw COMMAND dc_enc1860_triaa_texquad_redraw)
+
+    # ENC-1815 — the candle wick and instancedPointColor@1's per-row size follow
+    # the device pixel ratio (DrawItem::pxScale, set by the manifest binding):
+    # measured on the rendered frame at ratio 1 and 2, with the pick footprint
+    # equal to the drawn one. No adapter / Null backend is exit 3. LIMITATIONS.md
+    # DC-L-1696 (the ENC-1813 amendment).
+    add_executable(dc_enc1815_px_scale
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1815_px_scale.cpp"
+    )
+    target_link_libraries(dc_enc1815_px_scale PRIVATE dc_gpu)
+    add_test(NAME dc_enc1815_px_scale COMMAND dc_enc1815_px_scale)
 
     # ENC-490 (P2.7) — lineAA@1 (anti-aliased thick lines) + dash patterns
     # (D28.1) on Dawn. Quad-expands each segment into a thick AA quad in the

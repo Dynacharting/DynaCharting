@@ -18,8 +18,10 @@
 // instance (a manifest mark's row) and the durable row id — read from the core
 // after the pick resolves, while the gate is still held.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { EngineHost, pointerCell } from "./EngineHost";
+import { EventSurface } from "./interaction/EventSurface";
+import { canvasLayoutBox } from "./interaction/layoutBox";
 
 type Pending = { resolve: (v: number) => void; reject: (e: unknown) => void };
 type PickPending = Pending & {
@@ -372,6 +374,185 @@ describe("EngineHost: a pick covers the pointer's CSS pixel (ENC-1859)", () => {
     const p = t.host.pickAsync(358, 100);
     await flush();
     expect(t.picks[0].args).toEqual([600, 400, 358, 299, 358, 298, 359, 299]);
+    t.picks[0].resolve(0);
+    await p;
+  });
+});
+
+// ENC-1887: at a fractional devicePixelRatio the canvas's layout width is
+// fractional (here widths in 1/64 px, e.g. 1282.40625 CSS px over 1603 canvas px
+// at 1.25, so the expected cells are exact in integers) while clientWidth is an
+// integer. These stub only the computed style (no rect, so no snapping). The pointer -> pick-pixel map
+// (EventSurface.pickPx) and the pointer's cell (pickAsync's pointerCell) must
+// both use the real width, or a click one CSS pixel beside a 1 px line picks
+// it. Judged here by the REAL geometry: canvas pixel k covers CSS
+// [k*css/size, (k+1)*css/size), so the cell of CSS pixel c must be exactly the
+// canvas pixels overlapping [c, c+1) — computed in integers (css is a multiple
+// of 1/64), never with the arithmetic under test.
+describe("EngineHost + EventSurface: fractional layout width (ENC-1887)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // [layout width in CSS px (a LayoutUnit), devicePixelRatio]
+  const cases: Array<[number, number]> = [
+    [1282.40625, 1.25], // the showcase canvas measured in ENC-1859
+    [1001.59375, 1.25],
+    [853.328125, 1.5], // 1280 / 1.5 as Chrome lays it out
+    [640.40625, 1.5],
+    [711.203125, 1.25], // the showcase canvas's height
+  ];
+
+  /** The canvas pixels CSS pixel c overlaps, in exact integers. */
+  function realCell(c: number, css: number, size: number) {
+    const css64 = Math.round(css * 64);
+    const lo = Math.floor((c * size * 64) / css64);
+    const hi = Math.min(size - 1, Math.ceil(((c + 1) * size * 64) / css64) - 1);
+    return { lo, hi };
+  }
+
+  /** Map every pointer position (each CSS pixel, three sub-pixel offsets) the
+   *  way the browser path does, and count cells that differ from the real one. */
+  function sweep(css: number, dpr: number, model: "layout" | "clientWidth") {
+    const size = Math.round(css * dpr);
+    const clientW = Math.round(css);
+    vi.stubGlobal("getComputedStyle", () =>
+      model === "layout" ? { width: `${css}px`, height: `${css}px` } : { width: "auto", height: "auto" },
+    );
+    const canvas = { nodeType: 1, width: size, height: size, clientWidth: clientW, clientHeight: clientW };
+    const surface = new EventSurface(
+      Object.assign(canvas, { addEventListener: () => {}, removeEventListener: () => {} }) as never,
+      { pickAsync: async () => null },
+      {},
+    );
+    const pickPx = (surface as unknown as {
+      pickPx: (e: object, p: { x: number; y: number }) => { x: number; y: number };
+    }).pickPx.bind(surface);
+    const cssSize = canvasLayoutBox(canvas)!.width; // what pickAsync passes to pointerCell
+    let wrong = 0;
+    let missedExact = 0;
+    const reached = new Uint8Array(size);
+    for (let c = 0; c < Math.ceil(css); c++) {
+      for (const f of [0, 0.4, 0.8]) {
+        const off = c + f;
+        if (off >= css) continue;
+        const { x } = pickPx({ offsetX: off, offsetY: off }, { x: off, y: off });
+        const cell = pointerCell(x, size, cssSize);
+        const want = realCell(c, css, size);
+        if (cell.lo !== want.lo || cell.hi !== want.hi) wrong++;
+        // The exact pick pixel is the canvas pixel under the pointer's point.
+        if (Math.floor(x) !== Math.floor((off * size * 64) / Math.round(css * 64))) missedExact++;
+        for (let k = cell.lo; k <= cell.hi; k++) reached[k] = 1;
+      }
+    }
+    return { css, dpr, wrong, missedExact, unreached: reached.indexOf(0) };
+  }
+
+  it("every pointer cell is exactly the canvas pixels its CSS pixel covers", () => {
+    for (const [css, dpr] of cases) {
+      expect(sweep(css, dpr, "layout")).toEqual({ css, dpr, wrong: 0, missedExact: 0, unreached: -1 });
+    }
+  });
+
+  it("control: the integer clientWidth model gets cells wrong at 1.25 and 1.5", () => {
+    // The pre-ENC-1887 map. If this ever passes, the sweep above can no longer
+    // tell the two models apart and proves nothing.
+    // At 853.328125 / 1.5 the cells happen to coincide, but the exact pixel
+    // drifts (258 positions); every case must fail on one or the other.
+    const old = cases.map(([css, dpr]) => sweep(css, dpr, "clientWidth"));
+    expect(old.filter((r) => r.wrong + r.missedExact === 0)).toEqual([]);
+    expect(old[0].wrong).toBeGreaterThan(0); // the measured 1.25 canvas: cells too
+  });
+
+  it("snapped widths (device px / ratio): exact boundaries stay exact", () => {
+    // canvasLayoutBox returns devicePx / dpr, so canvas pixel boundaries fall
+    // on c * dpr — integers every 4 CSS px at 1.25 — computed in floating point
+    // as c * size / (size / dpr), a hair either side. The slack in pointerCell's
+    // span is what keeps the cell from taking in the neighbour's pixel: without
+    // it 399 of these 7069 cells were wrong. Exact answer in integers, dpr = p/q.
+    const cases: Array<[number, number, number]> = [
+      [1604, 5, 4], [1603, 5, 4], [1250, 5, 4], [1280, 3, 2], [961, 3, 2], [1919, 7, 4], [1001, 11, 10],
+    ];
+    for (const [size, p, q] of cases) {
+      const css = size / (p / q);
+      let wrong = 0;
+      for (let c = 0; c < Math.ceil(css); c++) {
+        const cell = pointerCell(((c + 0.5) * size) / css, size, css);
+        const lo = Math.floor((c * p) / q);
+        const hi = Math.min(size - 1, Math.ceil(((c + 1) * p) / q) - 1);
+        if (cell.lo !== lo || cell.hi !== hi) wrong++;
+      }
+      expect({ size, p, q, wrong }).toEqual({ size, p, q, wrong: 0 });
+    }
+  });
+
+  it("snapped box at a fractional origin: the pointer picks the pixel painted under it", () => {
+    // The model canvasLayoutBox implements: the image is painted from device
+    // pixel round(L * dpr) over W device px, L its viewport left. A pointer at
+    // device position p is over canvas pixel floor(p - d0). Judged with no
+    // CSS-pixel grid at all: the exact pixel must be that one, and no pixel in
+    // the cell may lie 1 CSS px (dpr device px) or more from the pointer. The
+    // independent review measured size-only snapping failing this at 252 of 256
+    // sub-pixel origins.
+    let wrong = 0;
+    let far = 0;
+    let n = 0;
+    for (const dpr of [1.25, 1.5]) {
+      for (const L of [0, 0.3, 0.6, 0.85, 41, 41.2]) {
+        const W = 400;
+        const d0 = Math.round(L * dpr);
+        const w = (d0 + W + 0.1) / dpr - L; // layout width: its end, device d0 + W + 0.1, rounds to d0 + W
+        vi.stubGlobal("devicePixelRatio", dpr);
+        vi.stubGlobal("getComputedStyle", () => ({ width: `${w}px`, height: `${w}px` }));
+        const canvas = {
+          nodeType: 1, width: W, height: W,
+          getBoundingClientRect: () => ({ left: L, top: L, width: w, height: w }),
+          addEventListener: () => {}, removeEventListener: () => {},
+        };
+        const surface = new EventSurface(canvas as never, { pickAsync: async () => null }, {});
+        const pickPx = (surface as unknown as {
+          pickPx: (e: object, p: { x: number; y: number }) => { x: number; y: number };
+        }).pickPx.bind(surface);
+        const box = canvasLayoutBox(canvas)!;
+        expect(Math.round((L + w) * dpr) - d0).toBe(W);
+        for (let j = 0; j < W; j++) {
+          for (const f of [0.1, 0.5, 0.9]) {
+            n++;
+            const p = d0 + j + f; // device position
+            const off = p / dpr - L; // offsetX: from the layout edge
+            const { x } = pickPx({ offsetX: off, offsetY: off }, { x: off, y: off });
+            if (Math.floor(x) !== j) wrong++;
+            const cell = pointerCell(x, W, box.width);
+            for (let k = cell.lo; k <= cell.hi; k++) {
+              const gap = k > j ? k - (p - d0) : k < j ? p - d0 - (k + 1) : 0;
+              if (gap >= dpr - 1e-9) far++;
+            }
+          }
+        }
+      }
+    }
+    expect({ n, wrong, far }).toEqual({ n, wrong: 0, far: 0 });
+  });
+
+  it("pickAsync hands the core the cell from the fractional width", async () => {
+    // 1282.40625 x 711.203125 CSS px over 1603 x 889 at DPR 1.25. CSS pixel
+    // 1279 covers canvas [1598.76, 1600.01) -> pixels 1598..1599; by the
+    // clientWidth model (1282) it was [1599.25, 1600.50) -> 1599..1600, which
+    // takes in pixel 1600 — CSS pixel 1280's — so a click one CSS pixel left
+    // of a 1 px line at x 1600 hit it.
+    vi.stubGlobal("getComputedStyle", () => ({ width: "1282.40625px", height: "711.203125px" }));
+    const t = harness(1603, 889);
+    Object.assign(t.hp.canvas as object, { nodeType: 1, clientWidth: 1282, clientHeight: 711 });
+    const x = (1279 * 1603) / 1282.40625;
+    const y = (10 * 889) / 711.203125;
+    const p = t.host.pickAsync(x, y);
+    await flush();
+    const want = realCell(1279, 1282.40625, 1603);
+    const wantY = realCell(10, 711.203125, 889);
+    expect(want).toEqual({ lo: 1598, hi: 1599 });
+    expect(pointerCell((1279 * 1603) / 1282, 1603, 1282)).toEqual({ lo: 1599, hi: 1600 }); // the old map
+    expect(t.picks[0].args).toEqual([
+      1603, 889, Math.floor(x), 889 - 1 - Math.floor(y),
+      want.lo, 889 - 1 - wantY.hi, want.hi, 889 - 1 - wantY.lo,
+    ]);
     t.picks[0].resolve(0);
     await p;
   });
