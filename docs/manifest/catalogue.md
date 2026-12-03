@@ -6,7 +6,7 @@
 
 - Language: `dc-manifest/1`
 - Catalogue format: `dc-manifest-catalogue/1`
-- Fingerprint: `fnv1a64:1b63ed0b93413650`
+- Fingerprint: `fnv1a64:a1c166246926f3f7`
 - 36 instructions in 12 sections
 
 The instruction set is the source of truth for what the engine accepts (manifest-view-plan SPEC D8). `Manifest::load` and `ManifestValidator` both dispatch every node through it: an instruction, a major or a param that is not listed here is an error, never ignored.
@@ -178,6 +178,7 @@ An optional vertical axis for one Y scale: a spine along the plot box's left (or
 | `ticks` | number |  | integer; in [1, 50] | Target tick count (a hint; ticks land on nice values). Default 5. |
 | `tickColor` | string |  |  | Spine + tick colour, "#rrggbb[aa]". |
 | `labelColor` | string |  |  | Label + title colour, "#rrggbb[aa]". |
+| `titleInset` | number |  | in [0, 2000] | Distance from the title to the outer edge of this axis's band (the pane edge for the outermost axis), layout px, measured along the axis's side: from the left edge for `left`, the right edge for `right`. Default 3. Moves only the title; the gutters and the plot box are unchanged. The title is still kept inside the pane. |
 
 References:
 

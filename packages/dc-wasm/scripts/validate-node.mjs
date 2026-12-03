@@ -866,6 +866,67 @@ console.log("\n[manifest] KEYED StreamSchema (ENC-1783)");
   C.dispose?.();
   C.delete?.();
 
+  // ENC-1884 — a region reply in parts (chart-fill SPEC D-q: the region fills in
+  // as it streams), on the shipped module: each chunk is DRAWN as it is added,
+  // its request stays in flight (nothing re-asked) until answerRegion, and
+  // ingestRegionRanges(records) is addRegionRecords(records) then answerRegion.
+  console.log("\n[manifest] a region reply in parts: chunks drawn before the answer (ENC-1884)");
+  {
+    const mkAsked = () => {
+      const h = new Module.DcEngineHost();
+      assert(h.registerStreamSchema(JSON.stringify(keyedDepth)).ok, "live keyed depth schema registers");
+      assert(h.loadManifest(JSON.stringify(discView)).ok, "the discover view loads");
+      assert(h.ingestFrame(keyedFrame(rows)).ok, "live steps 100..119 ingest");
+      for (const q of JSON.parse(h.takeRegionRequests()))
+        h.ingestRegionRanges(q.stream, JSON.stringify(q.ranges), new Uint8Array(0));
+      h.setViewportInput(JSON.stringify({ op: "pan", dx: -3 }));
+      const q = JSON.parse(h.takeRegionRequests());
+      assert(q.length === 1 && q[0].x1 - q[0].x0 >= 4,
+        `one request in flight, several steps wide (${JSON.stringify(q)})`);
+      return { h, q: q[0] };
+    };
+    const D = mkAsked();
+    const E = mkAsked();
+    assert(typeof D.h.addRegionRecords === "function" && typeof D.h.answerRegion === "function",
+      "addRegionRecords() and answerRegion() present on the module");
+    const { x0, x1 } = D.q;
+    const ranges = JSON.stringify(D.q.ranges);
+    const region = [];
+    for (let n = x0; n < x1; n++) region.push([n, 100.5, 0, 7, 3], [n, 100.75, 1, 8, 3]);
+    const half = 2 * Math.floor((x1 - x0) / 2);
+    const drawn = (h) => manifestView(h).reduce((a, v) => a + v.g.vertexCount, 0);
+    const d0 = drawn(D.h);
+    let r = D.h.addRegionRecords("depth", ranges, keyed(region.slice(0, half)));
+    assert(r.ok && r.ingestedRecords === half, `the first chunk merges (${r.error || r.ingestedRecords})`);
+    const d1 = drawn(D.h);
+    assert(d1 > d0, `and is DRAWN before any answer (${d0} -> ${d1} vertices)`);
+    D.h.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 }));
+    D.h.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 }));
+    const reasked = JSON.parse(D.h.takeRegionRequests());
+    assert(!reasked.some((q) => q.x0 < x1 && x0 < q.x1),
+      `its request stays in flight: panning away and back re-asks none of its steps (${JSON.stringify(reasked)})`);
+    r = D.h.addRegionRecords("depth", ranges, keyed(region.slice(half)));
+    assert(r.ok && drawn(D.h) > d1, `the last chunk merges and is drawn (${drawn(D.h)} vertices)`);
+    r = D.h.answerRegion("depth", ranges);
+    assert(r.ok && r.ingestedRecords === 0, `the answer is accepted and adds nothing (${r.error || "ok"})`);
+    D.h.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 }));
+    D.h.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 }));
+    assert(JSON.parse(D.h.takeRegionRequests()).length === 0, "answered, it is not asked again");
+    r = E.h.ingestRegionRanges("depth", ranges, keyed(region));
+    assert(r.ok, "the twin takes the same reply whole");
+    E.h.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 }));
+    E.h.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 }));
+    assert(JSON.stringify(manifestView(D.h)) === JSON.stringify(manifestView(E.h)) &&
+      D.h.diagnosticKeyedState("depth") === E.h.diagnosticKeyedState("depth"),
+      "chunks + answer draw exactly what ingestRegionRanges draws (scene, bytes, merged state)");
+    const bad = D.h.answerRegion("depth", "not json");
+    assert(!bad.ok && bad.error.includes("answerRegion"), `malformed ranges are refused by name (${bad.error})`);
+    for (const x of [D.h, E.h]) {
+      x.dispose?.();
+      x.delete?.();
+    }
+  }
+
   // ENC-1786 — discover.start@1 (chart-fill SPEC D-s (iv)): a view loaded with
   // NO live data asks for its declared starting range, on the shipped module.
   console.log("\n[manifest] discover.start@1: a starting range asked before data (ENC-1786)");
@@ -1310,6 +1371,26 @@ assert(
   `without axis.y@1: plot box == pane (${JSON.stringify(noAxis.pane)})`,
 );
 assert(!noAxis.doc.panes?.[String(MANIFEST_BASE + 4)], "without axis.y@1: no guide pane");
+
+// ENC-1811: axis.y@1's `titleInset` keeps the title N layout px off the canvas
+// edge and leaves the plot box (data pane region) exactly as it was.
+const yUnit1811 = JSON.parse(liveCatalogue).instructions.find((u) => u.key === "axis.y@1");
+assert(yUnit1811?.params?.some((p) => p.name === "titleInset"), "the shipped catalogue lists axis.y@1's titleInset");
+const titleInkLeft = (v) => {
+  // The title glyphs are the ones in the top band; return their leftmost x.
+  let lo = Infinity;
+  const t = v.guides.find((g) => g.pipeline === "textSDF@1");
+  for (let i = 0; t && i + 7 < t.f.length; i += 8) if (t.f[i + 1] >= plotTop - 1e-6) lo = Math.min(lo, t.f[i]);
+  return lo;
+};
+const inset1811 = structuredClone(axisManifest);
+inset1811.id = "enc1811-title-inset";
+inset1811.axes = [{ type: "y", scale: "yp", title: "Price", titleInset: 40 }];
+const inset = await axisView(inset1811);
+assert(JSON.stringify(inset.pane) === JSON.stringify(withAxis.pane), `titleInset 40: the plot box is unchanged (${JSON.stringify(inset.pane)})`);
+const insetPx = ((titleInkLeft(inset) + 1) * AW) / 2, basePx = ((titleInkLeft(withAxis) + 1) * AW) / 2;
+assert(insetPx >= 40 - 3 && insetPx - basePx > 36.9 && insetPx - basePx < 37.1,
+  `titleInset 40: the title's quads start ${insetPx.toFixed(2)} px from the canvas edge (default ${basePx.toFixed(2)} px; moved by 37)`);
 
 // High-DPI: at pixel ratio 2 the same 64 layout px are 128 device px.
 const pr = host.setPixelRatio(2);

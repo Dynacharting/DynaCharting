@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **231** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **232** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **55 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "231/231 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "232/232 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 55 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,16 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 286  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 231  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 287  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 232  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **55** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2326-3014` — verified by counting, not assumed: 55 `add_test(` inside that
-one block, 231 outside, 286 total — restamped by ENC-1895 on 2026-12-02 at `61f46da`+ENC-1895,
-which added the default-build `dc_enc1895_declared_base` (the gap stayed 55). (It was
-`2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
+`core/CMakeLists.txt:2334-3022` — verified by counting, not assumed: 55 `add_test(` inside that
+one block, 232 outside, 287 total — restamped by ENC-1884 on 2026-12-02 at `dcdffe7`+ENC-1884,
+which added the default-build `dc_enc1884_region_chunks` (the gap stayed 55). (It was
+`2326-3014`, 231/286, at ENC-1895's stamp, which added the default-build
+`dc_enc1895_declared_base`; `2318-3006`, 230/285, at ENC-1891's stamp, which added the default-build
 `dc_enc1891_keyed_state_export`; `2310-2998`, 229/284, at ENC-1890's stamp, which added the default-build `dc_enc1890_batch_extents`; `2302-2990`, 228/283, at ENC-1859's stamp, which added the Dawn-only `dc_enc1859_pick_footprint`
 and so moved the **gap** from 54 to 55 with the registered half unchanged; `2302-2977`, 228/282, at ENC-1846's stamp, which added the
 Dawn-only `dc_enc1846_pick_redraw` (gap 53 → 54) and corrected the Claim's "227", stale since
@@ -2490,7 +2491,10 @@ the current view (`dc/manifest/Guide.hpp`). What they do not do:
    `fontPx` 11).
 2. **No text is rotated.** `textSDF@1` draws axis-aligned glyph quads, so a y title is a
    horizontal run in its **own band of the TOP gutter** (one label line + 3 px), over the axis —
-   not a vertical title beside it. Two titled y axes stack two top bands.
+   not a vertical title beside it. Two titled y axes stack two top bands. Its anchor sits
+   `titleInset` layout px (default **3**) in from its band's outer edge — the canvas edge for
+   the outermost axis of a full-canvas pane; ENC-1811 made that a manifest param, which moves
+   only the title and leaves the gutters and the plot box unchanged.
 3. **Titles are printable ASCII.** `layoutText` walks bytes, so a UTF-8 title would draw as
    mojibake; `loadManifest` refuses one by name instead.
 4. **Labels need a font, and no default one exists.** Until `loadFont`, an axis draws its spine
@@ -2547,7 +2551,9 @@ node packages/dc-wasm/scripts/validate-node.mjs | sed -n '/axis.x@1 \/ axis.y@1 
 re-checks above PASS; default `ctest` 212/212. Restamped by ENC-1796 (touched `AxisV1.cpp`),
 2026-12-01 on base `0d9e477`: both re-checks PASS; default `ctest` 217/217. Amended and restamped by ENC-1813
 (touched `ManifestSceneBinding.cpp`), 2026-12-01 on base `8d008bd`: every re-check PASSES;
-default `ctest` 225/225.
+default `ctest` 225/225. Amended and restamped by ENC-1811 (touched `AxisV1.cpp`: axis.y@1
+`titleInset`, asserted by `dc_enc1696_axes` D2 and the validate-node.mjs block), 2026-12-02 on
+base `a46ebc9`: every re-check PASSES; default `ctest` 231/231.
 
 ---
 
@@ -2686,6 +2692,89 @@ over the canvas; the engine's text is for labels that move with the geometry.
 
 **Verified at** the ENC-1810 branch (base `240b372`), 2026-12-01 — both re-checks above as shown;
 real-Chrome zooms (NVIDIA ampere, DPR 1 and 2, Liberation Sans) in the ENC-1810 ticket.
+
+---
+
+## DC-L-1884 — A region reply can be taken in chunks, but only a KEYED one, and the engine never re-asks what was not answered 🟡
+
+**Claim.** ENC-1884 splits a KEYED region reply (chart-fill SPEC D-q: "the region streams in
+progressively, so the user sees empty space filling in"; §2.2 I4) into two calls beside
+`ingestRegionRanges`. `addRegionRecords(stream, ranges, records)` merges one chunk per key, the
+higher watermark winning (ENC-1784), and draws it; it discovers **nothing** and retires **no**
+request, so the region's request stays in flight. `answerRegion(stream, ranges)` ends the reply:
+it discovers `ranges` (empty where no record came — never-ingested sub-ranges included) and
+retires every in-flight request they overlap along the discover key, adding no records.
+`ingestRegionRanges(s, r, records)` **is** `addRegionRecords(s, r, records)` then
+`answerRegion(s, r)` — the C++ composite is built from the same three steps, and
+`dc_enc1884_region_chunks` C compares rows, merged state, discovered and in-flight space, render
+bytes and the next requests between the two, for a reply with records, an empty one and three
+chunks (with a control that sees the difference when the answer is left out).
+
+What it does **not** do, each measured:
+
+1. **KEYED streams only.** `addRegionRecords` / `answerRegion` refuse an `[x][fields]` stream by
+   name, as `ingestRegionRanges` does; that layout's `ingestRegion(stream, x0, x1, …)` is still
+   one call per reply (DC-L-1718 (1)). No region source answers that layout today.
+2. **The engine never re-asks an unanswered request.** Records added and never answered (the reply
+   failed, timed out or was dropped as stale) leave the space undiscovered and the request **in
+   flight**: `takeRegionRequests()` does not repeat it. Asking again is the host's ledger's job
+   (customer-layer ENC-1788's timeout), exactly as for a reply that never arrived at all. The
+   records already added stay, which is correct (D-g, D-h): the re-sent reply's records merge per
+   key, so nothing is held twice (`dc_enc1884_region_chunks` B).
+3. **A refused chunk retires nothing** — unlike a refused whole `ingestRegionRanges`, which
+   retires and re-asks at once (DC-L-1785 (3), review F3). A chunk is part of a reply that has not
+   ended; the forwarder decides whether the reply failed.
+4. **A chunk is held to the reply's `ranges`, not to its `not_ingested` sub-ranges.** The engine
+   is never told those; a record inside one is merged like any other.
+5. **`ingestedRecords` is per bound source,** as for `ingestRegionRanges`: with two sources bound
+   to one stream a chunk of N records reports 2N. A forwarder summing it against
+   `RegionEnd.count` (ENC-1884's follow-on note) must count wire records itself, or divide by the
+   sources bound.
+6. **Space whose chunks were dropped before the answer stays undiscovered until it is asked
+   again** (review findings, ENC-1884). Between a chunk and its answer the chunk's rows can go:
+   `evictOutside` / `discover.bound@1`, or a reload, `clearManifest` or a discover-key change.
+   Unhandled, the answer marked that space discovered-and-empty with its records gone, never asked
+   again (reproduced: `discovered=[19,69)` with only 44..68 held). Now the binding keeps per source
+   the steps of chunks added and not yet answered; when their rows go, those steps are **lost**.
+   No answer discovers a lost step; the answer still retires its request, and the **next request
+   the engine issues over a lost step clears it**, so that request's answer discovers it. A stale
+   answer therefore cannot fill the hole and a fresh one always can — a first attempt that instead
+   swallowed "the next answer after a reload" left a `discover.start@1` view's starting range
+   undiscovered for good (second review pass; now `dc_enc1884_region_chunks` E "start").
+   Disabling the bookkeeping turns 3 checks of E red; disabling the re-ask clear turns 2 red.
+   Coarse two ways, both costing at most an extra ask, never a hole: the steps remembered are the
+   chunk's whole region along the discover key, not the steps its records hold; and with no reply
+   id, an answer that nobody asked for over lost steps (a re-send) discovers none of them. Lost
+   steps of a previous manifest whose step units differ are meaningless but harmless (the host
+   drops such a stale reply by manifest hash, SPEC D-s (iii)), and are cleared as space is asked.
+   Two overlapping replies in flight for one source (which `askFor` does not issue) share `held`:
+   the first answer forgets the other's chunk steps.
+   **One hole remains, and closing it needs the answer to name its request.** If the lost space
+   is asked again (R2) and only THEN does the stale reply's answer land, that answer retires R2
+   and discovers the space (review pass 3, probe H: `discovered=[19,120)` with 25 steps holding
+   no rows). R2's own reply still fills it when it lands, because records merge whether or not
+   the request is in flight. The hole is permanent only if R2's reply then fails. A request id or
+   load generation echoed by `answerRegion` would close it; that is a wire/API decision (treaty
+   `RegionEnd`, customer-layer's forwarder), not made here.
+7. **Size: +16,824 B of `.wasm`** (2,058,798 → 2,075,622, -O3, merged over ENC-1811). 49 Embind methods; still 87 of
+   199 `libdc.a` members extracted (no new TU).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E: drawn before the answer, failed reply, equivalence, refusals, dropped before the answer
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
+grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 49
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2075622 at ENC-1884
+```
+
+**Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
+`answerRegion` and re-send on timeout; (5) count wire records (`len / stride`) in the forwarder.
+
+**Ticket.** None for (1)–(4), (6), (7); (5) is for the customer-layer follow-on that switches ENC-1787's
+forwarder to the split calls.
+
+**Verified at** the ENC-1884 branch (base `a46ebc9`), 2026-12-02 — every re-check above as shown.
 
 ---
 
@@ -3549,7 +3638,9 @@ What it does **not** do, each measured:
    that splits one reply into two calls gets the remainder asked once more between them. A
    refused reply (a record outside its ranges) also retires, and the call's own discover step
    asks for that space again at once (review finding F3; the `[x][fields]` form still waits for
-   the next view or data change, DC-L-1718 (1)).
+   the next view or data change, DC-L-1718 (1)). *ENC-1884 (2026-12-02): a reply can now be taken
+   in chunks without any of this — `addRegionRecords` per chunk retires nothing, and one
+   `answerRegion` at the end retires and discovers — DC-L-1884.*
 4. **Records on unreal steps still land.** A live record whose compact count lies past an INT64
    wrap is held (its column is the exact count) and discovered by live data, but no request ever
    reaches its step and no range can name it: the wrapped value is not on the key's line
