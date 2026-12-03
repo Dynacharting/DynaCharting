@@ -584,6 +584,99 @@ describe("EngineHost keyed rediscovery (ENC-1785) — real wasm", () => {
     host.shutdown();
   });
 
+  // ENC-1884 — a region reply in parts (chart-fill SPEC D-q). Chunks are drawn
+  // as they are added and the request stays in flight; only the answer retires
+  // it. Chunks + answer equal one ingestRegionRanges.
+  it("addRegionRecords draws a chunk before the answer; answerRegion retires the request (ENC-1884)", async () => {
+    // The region's records, no frame header: [time step][price][size][wm].
+    const regionRecords = (from: number, to: number) => keyedFrame(from, to).slice(13);
+    const asked = async () => {
+      const host = await readyHost();
+      expect(host.registerStreamSchema(JSON.stringify(tpSchema)).ok).toBe(true);
+      expect(host.loadManifest(JSON.stringify(tpManifest)).error).toBe("");
+      expect(host.ingestFrame(keyedFrame(100, 120)).ok).toBe(true);
+      for (const q of host.takeRegionRequests()!) {
+        expect(host.answerRegion(q.stream, q.ranges!).ok).toBe(true); // empty: answer only
+      }
+      expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -1 })).ok).toBe(true);
+      const q = host.takeRegionRequests()!;
+      expect(q).toHaveLength(1);
+      return { host, q: q[0] };
+    };
+    const rowsHeld = (host: EngineHost) => host.diagnosticKeyedState("tp")!.sources[0].rows.length;
+    const panAwayAndBack = (host: EngineHost) => {
+      expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 })).ok).toBe(true);
+      expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 })).ok).toBe(true);
+    };
+
+    const { host, q } = await asked();
+    const mid = Math.floor((q.x0 + q.x1) / 2);
+    const items = host.drawItemCount();
+    const core = (host as unknown as { core: { getSceneDocument(c: boolean): string } }).core;
+    const scene0 = core.getSceneDocument(true);
+    expect(rowsHeld(host)).toBe(20);
+
+    let r = host.addRegionRecords("tp", q.ranges!, regionRecords(q.x0, mid));
+    expect(r).toMatchObject({ op: "addRegionRecords", ok: true, deferred: false, ingestedRecords: mid - q.x0 });
+    expect(rowsHeld(host)).toBe(20 + mid - q.x0);
+    expect(host.drawItemCount()).toBe(items);
+    expect(core.getSceneDocument(true)).not.toBe(scene0); // the line's geometry grew: drawn
+    panAwayAndBack(host);
+    expect(host.takeRegionRequests()).toEqual([]); // still in flight: not re-asked
+
+    // Queued behind a render like any manifest call, in order, then applied.
+    setRendering(host, true);
+    expect(host.addRegionRecords("tp", q.ranges!, regionRecords(mid, q.x1))).toMatchObject({ ok: true, deferred: true });
+    expect(host.answerRegion("tp", q.ranges!)).toMatchObject({ op: "answerRegion", ok: true, deferred: true });
+    setRendering(host, false);
+    drain(host);
+    expect(rowsHeld(host)).toBe(20 + q.x1 - q.x0);
+    panAwayAndBack(host);
+    expect(host.takeRegionRequests()).toEqual([]); // answered: discovered, not asked again
+
+    // The same reply whole, on a twin: the same merged state and scene.
+    const twin = await asked();
+    expect(twin.host.ingestRegionRanges("tp", twin.q.ranges!, regionRecords(q.x0, q.x1)).ok).toBe(true);
+    panAwayAndBack(twin.host);
+    expect(twin.host.diagnosticKeyedState("tp")).toEqual(host.diagnosticKeyedState("tp"));
+    const twinCore = (twin.host as unknown as { core: { getSceneDocument(c: boolean): string } }).core;
+    expect(twinCore.getSceneDocument(true)).toBe(core.getSceneDocument(true));
+
+    // Refused by name.
+    const bad = host.answerRegion("tp", "not json");
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain("answerRegion");
+    host.shutdown();
+    twin.host.shutdown();
+  });
+
+  it("records added and never answered leave the request in flight; a refused chunk retires nothing (ENC-1884)", async () => {
+    const host = await readyHost();
+    expect(host.registerStreamSchema(JSON.stringify(tpSchema)).ok).toBe(true);
+    expect(host.loadManifest(JSON.stringify(tpManifest)).error).toBe("");
+    expect(host.ingestFrame(keyedFrame(100, 120)).ok).toBe(true);
+    for (const q of host.takeRegionRequests()!) expect(host.answerRegion(q.stream, q.ranges!).ok).toBe(true);
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -1 })).ok).toBe(true);
+    const [q] = host.takeRegionRequests()!;
+    // A chunk with a record one step past the region: refused by name, nothing merged.
+    const bad = host.addRegionRecords("tp", q.ranges!, keyedFrame(q.x0, q.x1 + 1).slice(13));
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain("addRegionRecords");
+    expect(host.diagnosticKeyedState("tp")!.sources[0].rows).toHaveLength(20);
+    // A good chunk, then the reply fails: no answer. The request is not
+    // re-queued by the engine (it is in flight — the host's ledger re-sends it),
+    // and the re-sent reply is taken and answered.
+    expect(host.addRegionRecords("tp", q.ranges!, keyedFrame(q.x0, q.x0 + 2).slice(13)).ok).toBe(true);
+    expect(host.takeRegionRequests()).toEqual([]);
+    expect(host.addRegionRecords("tp", q.ranges!, keyedFrame(q.x0, q.x1).slice(13)).ok).toBe(true);
+    expect(host.diagnosticKeyedState("tp")!.sources[0].rows).toHaveLength(20 + q.x1 - q.x0); // per key: no doubles
+    expect(host.answerRegion("tp", q.ranges!).ok).toBe(true);
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 })).ok).toBe(true);
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 })).ok).toBe(true);
+    expect(host.takeRegionRequests()).toEqual([]);
+    host.shutdown();
+  });
+
   // ENC-1890 — each ingestFrame reports, per keyed stream, every declared key's
   // [min, max] over the batch: decoded (the compact time as base + n * step),
   // int64 exact as a string, float64 as a number. ENC-1889 clears its
