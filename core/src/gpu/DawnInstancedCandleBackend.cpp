@@ -11,6 +11,7 @@
 #include "dc/render/BarSizing.hpp"
 #include "dc/render/CandleBodyFloor.hpp"
 #include "dc/render/CpuBufferStore.hpp"
+#include "dc/render/PixelScale.hpp"
 #include "dc/scene/Scene.hpp"
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Types.hpp"
@@ -373,7 +374,9 @@ BackendStats DawnInstancedCandleBackend::renderDrawItem(GpuDevice& device,
   // 2px wick alone consumes more than the pitch has to spare, so sizing the
   // body correctly and leaving the wick alone STILL fuses the bars. Above a ~5px
   // pitch the cap never binds and the wick is bit-for-bit what it was.
-  float wickHalfClip = viewW > 0 ? 2.0f / static_cast<float>(viewW) : 0.0f;
+  // ENC-1815: the wick is 2 LAYOUT px, so it follows the item's pxScale (the
+  // device pixel ratio, set by the manifest binding); pxScale 1 is 2/W exactly.
+  float wickHalfClip = candleWickHalfClip(viewW, di.pxScale);
   if (body.apply && body.maxMarkHalfClip < wickHalfClip) {
     wickHalfClip = body.maxMarkHalfClip;
   }
