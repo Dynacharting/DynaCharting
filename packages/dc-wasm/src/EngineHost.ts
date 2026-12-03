@@ -89,8 +89,8 @@ export function pointerCell(v: number, size: number, cssSize: number): { lo: num
   // fractional cssSize (ENC-1887: 1282.4 at DPR 1.25) a boundary can land a hair
   // either side of a whole canvas px, so the same 1e-6 slack keeps the cell from
   // taking in the neighbouring CSS pixel's canvas pixel.
-  const lo = Math.max(0, Math.min(p, Math.floor((c * size) / cssSize)));
-  const hi = Math.min(size - 1, Math.max(p, Math.ceil(((c + 1) * size) / cssSize) - 1));
+  const lo = Math.max(0, Math.min(p, Math.floor((c * size) / cssSize + 1e-6)));
+  const hi = Math.min(size - 1, Math.max(p, Math.ceil(((c + 1) * size) / cssSize - 1e-6) - 1));
   return { lo, hi };
 }
 
