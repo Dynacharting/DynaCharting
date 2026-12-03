@@ -598,9 +598,10 @@ describe("EngineHost keyed rediscovery (ENC-1785) — real wasm", () => {
       for (const q of host.takeRegionRequests()!) {
         expect(host.answerRegion(q.stream, q.ranges!).ok).toBe(true); // empty: answer only
       }
-      expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -1 })).ok).toBe(true);
+      expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -3 })).ok).toBe(true);
       const q = host.takeRegionRequests()!;
       expect(q).toHaveLength(1);
+      expect(q[0].x1 - q[0].x0).toBeGreaterThanOrEqual(4); // several steps, so chunks are real
       return { host, q: q[0] };
     };
     const rowsHeld = (host: EngineHost) => host.diagnosticKeyedState("tp")!.sources[0].rows.length;
@@ -622,7 +623,8 @@ describe("EngineHost keyed rediscovery (ENC-1785) — real wasm", () => {
     expect(host.drawItemCount()).toBe(items);
     expect(core.getSceneDocument(true)).not.toBe(scene0); // the line's geometry grew: drawn
     panAwayAndBack(host);
-    expect(host.takeRegionRequests()).toEqual([]); // still in flight: not re-asked
+    // Still in flight: none of its steps is asked again (a neighbouring gap may be).
+    expect(host.takeRegionRequests()!.filter((r) => r.x0 < q.x1 && q.x0 < r.x1)).toEqual([]);
 
     // Queued behind a render like any manifest call, in order, then applied.
     setRendering(host, true);
@@ -656,8 +658,9 @@ describe("EngineHost keyed rediscovery (ENC-1785) — real wasm", () => {
     expect(host.loadManifest(JSON.stringify(tpManifest)).error).toBe("");
     expect(host.ingestFrame(keyedFrame(100, 120)).ok).toBe(true);
     for (const q of host.takeRegionRequests()!) expect(host.answerRegion(q.stream, q.ranges!).ok).toBe(true);
-    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -1 })).ok).toBe(true);
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -3 })).ok).toBe(true);
     const [q] = host.takeRegionRequests()!;
+    expect(q.x1 - q.x0).toBeGreaterThanOrEqual(4);
     // A chunk with a record one step past the region: refused by name, nothing merged.
     const bad = host.addRegionRecords("tp", q.ranges!, keyedFrame(q.x0, q.x1 + 1).slice(13));
     expect(bad.ok).toBe(false);
@@ -666,14 +669,15 @@ describe("EngineHost keyed rediscovery (ENC-1785) — real wasm", () => {
     // A good chunk, then the reply fails: no answer. The request is not
     // re-queued by the engine (it is in flight — the host's ledger re-sends it),
     // and the re-sent reply is taken and answered.
+    const overlapping = () => host.takeRegionRequests()!.filter((r) => r.x0 < q.x1 && q.x0 < r.x1);
     expect(host.addRegionRecords("tp", q.ranges!, keyedFrame(q.x0, q.x0 + 2).slice(13)).ok).toBe(true);
-    expect(host.takeRegionRequests()).toEqual([]);
+    expect(overlapping()).toEqual([]);
     expect(host.addRegionRecords("tp", q.ranges!, keyedFrame(q.x0, q.x1).slice(13)).ok).toBe(true);
     expect(host.diagnosticKeyedState("tp")!.sources[0].rows).toHaveLength(20 + q.x1 - q.x0); // per key: no doubles
     expect(host.answerRegion("tp", q.ranges!).ok).toBe(true);
     expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 })).ok).toBe(true);
     expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 })).ok).toBe(true);
-    expect(host.takeRegionRequests()).toEqual([]);
+    expect(overlapping()).toEqual([]);
     host.shutdown();
   });
 
