@@ -39,6 +39,7 @@ type StyleLike = {
   borderRightWidth?: string;
   borderTopWidth?: string;
   borderBottomWidth?: string;
+  transform?: string;
 };
 
 const px = (s: string | undefined): number => {
@@ -55,38 +56,49 @@ const px = (s: string | undefined): number => {
  * 325 at 1.25) a hair short of it. But neither is what the user sees: Chrome
  * paints a canvas's content into its rect SNAPPED to device pixels, so on
  * screen its backing pixels span a whole number of device pixels, and a pointer
- * position in CSS px is a device position over devicePixelRatio. So, when no
- * CSS transform is scaling the box (the rect agrees with the computed size to
- * within the string's rounding), the size is that snapped device span over the
- * ratio — exact, and the same geometry the screen shows. Otherwise (a transform,
- * no rect, no ratio) the computed size as is.
+ * position in CSS px is a device position over devicePixelRatio. So, when the
+ * element has no transform of its own and the rect agrees with the computed
+ * size to within the string's rounding (nothing above it scales it either),
+ * BOTH ends of the content box are snapped: the painted image starts at the
+ * device pixel its leading edge rounds to — not at the layout edge offsetX is
+ * measured from — and spans a whole number of device pixels (the independent
+ * review: snapping the size alone left every canvas whose edge is not on a
+ * device pixel off by up to half one). Otherwise (a transform, no rect, no
+ * ratio) the computed box as is.
+ *
+ * Measured against Chrome's painted pixels only for a canvas at (0, 0)
+ * (LIMITATIONS.md DC-L-1859 item 6); a fractional origin is this model's.
  */
 function snapped(
+  lead: number,
   v: number,
   el: unknown,
   axis: "width" | "height",
   edge: number,
-  lead: number,
-): number {
+  inset: number,
+): { lead: number; size: number } {
+  const keep = { lead, size: v };
   const dpr = (globalThis as { devicePixelRatio?: unknown }).devicePixelRatio;
-  if (typeof dpr !== "number" || !(dpr > 0) || !Number.isFinite(dpr)) return v;
+  if (typeof dpr !== "number" || !(dpr > 0) || !Number.isFinite(dpr)) return keep;
   const rectOf = (el as { getBoundingClientRect?: () => Record<string, unknown> }).getBoundingClientRect;
-  if (typeof rectOf !== "function") return v;
+  if (typeof rectOf !== "function") return keep;
   let rect: Record<string, unknown>;
   try {
     rect = rectOf.call(el);
   } catch {
-    return v;
+    return keep;
   }
   const size = rect[axis];
   const start = rect[axis === "width" ? "left" : "top"];
   if (typeof size !== "number" || typeof start !== "number" || !Number.isFinite(size) || !Number.isFinite(start))
-    return v;
+    return keep;
   const tol = Math.pow(10, Math.floor(Math.log10(v)) - 5); // one unit in the 6th digit
-  if (!(Math.abs(size - edge - v) <= tol)) return v; // a transform scales the rect
-  const s0 = start + lead; // the content box's leading edge, viewport CSS px
-  const devicePx = Math.round((s0 + v) * dpr) - Math.round(s0 * dpr);
-  return devicePx > 0 ? devicePx / dpr : v;
+  if (!(Math.abs(size - edge - v) <= tol)) return keep; // something scales the rect
+  const s0 = start + inset; // the content box's leading edge, viewport CSS px
+  const d0 = Math.round(s0 * dpr);
+  const devicePx = Math.round((s0 + v) * dpr) - d0;
+  if (!(devicePx > 0)) return keep;
+  return { lead: lead + (d0 / dpr - s0), size: devicePx / dpr };
 }
 
 export function canvasLayoutBox(el: unknown): LayoutBox | null {
@@ -111,14 +123,14 @@ export function canvasLayoutBox(el: unknown): LayoutBox | null {
         h -= edgeY;
       }
       if (w > 0 && h > 0) {
+        // A transform of the element's own (a flip, a rotation, a centring
+        // translate) is not caught by comparing sizes: keep the computed box.
+        if (cs.transform && cs.transform !== "none") return { left: pl, top: pt, width: w, height: h };
         const bl = px(cs.borderLeftWidth);
         const bt = px(cs.borderTopWidth);
-        return {
-          left: pl,
-          top: pt,
-          width: snapped(w, el, "width", edgeX, bl + pl),
-          height: snapped(h, el, "height", edgeY, bt + pt),
-        };
+        const x = snapped(pl, w, el, "width", edgeX, bl + pl);
+        const y = snapped(pt, h, el, "height", edgeY, bt + pt);
+        return { left: x.lead, top: y.lead, width: x.size, height: y.size };
       }
     }
   }
