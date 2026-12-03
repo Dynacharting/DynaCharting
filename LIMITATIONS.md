@@ -2689,6 +2689,63 @@ real-Chrome zooms (NVIDIA ampere, DPR 1 and 2, Liberation Sans) in the ENC-1810 
 
 ---
 
+## DC-L-1884 — A region reply can be taken in chunks, but only a KEYED one, and the engine never re-asks what was not answered 🟡
+
+**Claim.** ENC-1884 splits a KEYED region reply (chart-fill SPEC D-q: "the region streams in
+progressively, so the user sees empty space filling in"; §2.2 I4) into two calls beside
+`ingestRegionRanges`. `addRegionRecords(stream, ranges, records)` merges one chunk per key, the
+higher watermark winning (ENC-1784), and draws it; it discovers **nothing** and retires **no**
+request, so the region's request stays in flight. `answerRegion(stream, ranges)` ends the reply:
+it discovers `ranges` (empty where no record came — never-ingested sub-ranges included) and
+retires every in-flight request they overlap along the discover key, adding no records.
+`ingestRegionRanges(s, r, records)` **is** `addRegionRecords(s, r, records)` then
+`answerRegion(s, r)` — the C++ composite is built from the same three steps, and
+`dc_enc1884_region_chunks` C compares rows, merged state, discovered and in-flight space, render
+bytes and the next requests between the two, for a reply with records, an empty one and three
+chunks (with a control that sees the difference when the answer is left out).
+
+What it does **not** do, each measured:
+
+1. **KEYED streams only.** `addRegionRecords` / `answerRegion` refuse an `[x][fields]` stream by
+   name, as `ingestRegionRanges` does; that layout's `ingestRegion(stream, x0, x1, …)` is still
+   one call per reply (DC-L-1718 (1)). No region source answers that layout today.
+2. **The engine never re-asks an unanswered request.** Records added and never answered (the reply
+   failed, timed out or was dropped as stale) leave the space undiscovered and the request **in
+   flight**: `takeRegionRequests()` does not repeat it. Asking again is the host's ledger's job
+   (customer-layer ENC-1788's timeout), exactly as for a reply that never arrived at all. The
+   records already added stay, which is correct (D-g, D-h): the re-sent reply's records merge per
+   key, so nothing is held twice (`dc_enc1884_region_chunks` B).
+3. **A refused chunk retires nothing** — unlike a refused whole `ingestRegionRanges`, which
+   retires and re-asks at once (DC-L-1785 (3), review F3). A chunk is part of a reply that has not
+   ended; the forwarder decides whether the reply failed.
+4. **A chunk is held to the reply's `ranges`, not to its `not_ingested` sub-ranges.** The engine
+   is never told those; a record inside one is merged like any other.
+5. **`ingestedRecords` is per bound source,** as for `ingestRegionRanges`: with two sources bound
+   to one stream a chunk of N records reports 2N. A forwarder summing it against
+   `RegionEnd.count` (ENC-1884's follow-on note) must count wire records itself, or divide by the
+   sources bound.
+6. **Size: +12,289 B of `.wasm`** (2,057,892 → 2,070,181, -O3). 49 Embind methods; still 87 of
+   199 `libdc.a` members extracted (no new TU).
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–D: drawn before the answer, failed reply, equivalence, refusals
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
+source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
+grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 49
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2070181 at ENC-1884
+```
+
+**Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
+`answerRegion` and re-send on timeout; (5) count wire records (`len / stride`) in the forwarder.
+
+**Ticket.** None for (1)–(4); (5) is for the customer-layer follow-on that switches ENC-1787's
+forwarder to the split calls.
+
+**Verified at** the ENC-1884 branch (base `a46ebc9`), 2026-12-02 — every re-check above as shown.
+
+---
+
 ## DC-L-1895 — A view-declared compact base is one fixed origin per key per stream, on the schema's grid 🟡
 
 **Claim.** ENC-1895 (Nick, 2026-12-02 15:16Z call; amends chart-fill SPEC D-m) lets the **view
@@ -3500,7 +3557,9 @@ What it does **not** do, each measured:
    that splits one reply into two calls gets the remainder asked once more between them. A
    refused reply (a record outside its ranges) also retires, and the call's own discover step
    asks for that space again at once (review finding F3; the `[x][fields]` form still waits for
-   the next view or data change, DC-L-1718 (1)).
+   the next view or data change, DC-L-1718 (1)). *ENC-1884 (2026-12-02): a reply can now be taken
+   in chunks without any of this — `addRegionRecords` per chunk retires nothing, and one
+   `answerRegion` at the end retires and discovers — DC-L-1884.*
 4. **Records on unreal steps still land.** A live record whose compact count lies past an INT64
    wrap is held (its column is the exact count) and discovered by live data, but no request ever
    reaches its step and no range can name it: the wrapped value is not on the key's line
