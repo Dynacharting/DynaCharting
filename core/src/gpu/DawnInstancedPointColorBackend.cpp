@@ -11,6 +11,7 @@
 #include "dc/gpu/DawnInstancedPointColorBackend.hpp"
 
 #include "dc/render/CpuBufferStore.hpp"
+#include "dc/render/PixelScale.hpp"
 #include "dc/scene/Scene.hpp"
 #include "dc/scene/Geometry.hpp"
 #include "dc/scene/Types.hpp"
@@ -252,8 +253,10 @@ BackendStats DawnInstancedPointColorBackend::renderDrawItem(GpuDevice& device,
   // fill color is per-instance (a_color attribute), and the size is per-instance
   // (a_size attribute), so no cornerRadius either.
   const float* xform = resolveTransform(di, scene);
-  const float viewport[2] = {static_cast<float>(viewW),
-                             static_cast<float>(viewH)};
+  // ENC-1815: the per-row size is LAYOUT px — the viewport is handed over in
+  // layout px (device / pxScale), so the dot is size * pxScale device px.
+  float viewport[2];
+  pointViewportLayoutPx(viewW, viewH, di.pxScale, viewport);
 
   UniformBinding uniforms[2];
   uniforms[0].kind = UniformBinding::Kind::Mat3;

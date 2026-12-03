@@ -157,6 +157,9 @@ struct AxisSpec {
   std::string title;
   double sizePx{0.0};   // the tick + label band
   double fontPx{kDefaultFontPx};
+  // ENC-1811: a y title's distance, layout px, from its band's outer edge (the
+  // pane edge for the outermost axis). The default is the historical kPadPx.
+  double titleInsetPx{kPadPx};
   int ticks{kDefaultTicks};
   Rgba tickColor{0.55f, 0.55f, 0.6f, 1.0f};
   Rgba labelColor{0.8f, 0.8f, 0.85f, 1.0f};
@@ -316,10 +319,10 @@ void generateAxis(const AxisSpec& s, const GuideContext& ctx, GuideOutput& out) 
         g.y = (tb.yMin + tb.yMax) * 0.5;
         g.alignV = TextAlignV::Middle;
         if (outward) {
-          g.x = std::min(band.xMin + ctx.pxX(kPadPx), box.pane.xMax - w);
+          g.x = std::min(band.xMin + ctx.pxX(s.titleInsetPx), box.pane.xMax - w);
           g.alignH = TextAlignH::Left;
         } else {
-          g.x = std::max(band.xMax - ctx.pxX(kPadPx), box.pane.xMin + w);
+          g.x = std::max(band.xMax - ctx.pxX(s.titleInsetPx), box.pane.xMin + w);
           g.alignH = TextAlignH::Right;
         }
       } else {
@@ -447,6 +450,17 @@ void registerAxisUnit(InstructionRegistry& r, GuideDir dir) {
       ParamSpec::of("tickColor", kParamString, "Spine + tick colour, \"#rrggbb[aa]\"."),
       ParamSpec::of("labelColor", kParamString, "Label + title colour, \"#rrggbb[aa]\"."),
   };
+  if (y) {
+    // ENC-1811: keep the title off the pane (canvas) edge without moving the
+    // plot box: it shifts the title inside its own top band, reserves nothing.
+    d.params.push_back(rangedNumber(
+        "titleInset", 0, 2000,
+        "Distance from the title to the outer edge of this axis's band (the pane "
+        "edge for the outermost axis), layout px, measured along the axis's side: "
+        "from the left edge for `left`, the right edge for `right`. Default 3. "
+        "Moves only the title; the gutters and the plot box are unchanged. The "
+        "title is still kept inside the pane."));
+  }
   d.references = {{"scale", InstructionCategory::Scale}};
   d.doc =
       y ? "An optional vertical axis for one Y scale: a spine along the plot box's "
@@ -541,6 +555,7 @@ void registerAxisUnit(InstructionRegistry& r, GuideDir dir) {
     }
     s.fontPx = numberParam(v, "fontPx", kDefaultFontPx);
     s.sizePx = numberParam(v, "size", y ? kDefaultYSizePx : defaultXSizePx(s.fontPx));
+    s.titleInsetPx = numberParam(v, "titleInset", kPadPx);
     s.ticks = static_cast<int>(numberParam(v, "ticks", kDefaultTicks));
     for (const char* key : {"tickColor", "labelColor"}) {
       auto it = v.FindMember(key);

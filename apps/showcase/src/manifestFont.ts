@@ -23,7 +23,8 @@ const withFont = params.get('font') !== '0';
 // `?baseMs=&periodMs=` move it (ENC-1810 shot second labels like 18:58:30).
 const BASE_MS = Number(params.get('baseMs') ?? Date.UTC(2026, 11, 1, 9, 30));
 const PERIOD_MS = params.get('periodMs') ?? '60000';
-const BARS = 150;
+// `?bars=<n>` draws fewer, wider bars (ENC-1815 measured the wick at DPR 1 and 2).
+const BARS = Number(params.get('bars') ?? 150);
 const BUFFER_ID = 7;
 
 const schema = {
@@ -75,6 +76,11 @@ const manifest: Record<string, unknown> = {
 // `?fontPx=<n>` sets both axes' label size (default 11; ENC-1810 shot 11 and 13).
 const FONT_PX = params.get('fontPx');
 if (FONT_PX) for (const a of manifest.axes as Record<string, unknown>[]) a.fontPx = Number(FONT_PX);
+// `?titleInset=<n>` sets axis.y@1's title inset, layout px (ENC-1811; default 3).
+const TITLE_INSET = params.get('titleInset');
+if (TITLE_INSET)
+  for (const a of manifest.axes as Record<string, unknown>[])
+    if (a.type === 'axis.y@1') a.titleInset = Number(TITLE_INSET);
 if (withFont) manifest.font = { type: 'resource', src: FONT_URL };
 // `?line=1` adds a close-price line mark (lineAA@1, 1 layout px) over the
 // candles — ENC-1813 shot its width at devicePixelRatio 1 and 2.
