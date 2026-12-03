@@ -2722,10 +2722,9 @@ What it does **not** do, each measured:
    them; that is the customer-layer follow-on ticket. Until it does, nothing a browser user sees
    changes.
 2. **The forms without ids keep the old rule, race included.** They are unchanged (kept so
-   customer-layer's current forwarder keeps working): an answer retires every request it
-   overlaps and discovers its whole ranges less lost steps. One small change: a request split in
-   two by live data is now retired whole by an answer over either piece (it was retired piece by
-   piece), so the piece the answer did not cover is asked again rather than left in flight.
+   customer-layer's current forwarder keeps working): an answer retires every in-flight piece it
+   overlaps and discovers its whole ranges less lost steps. A request they retire closes once no
+   piece of it is left in flight, so a later named call for it is stale.
 3. **Live data covering a request's space does not close it.** Its chunks still merge (they can
    carry other keys of the same steps); its answer discovers nothing new and closes it.
 4. **`ingestRegion(stream, x0, x1, …)` (the `[x][fields]` layout) takes no ids.** No region

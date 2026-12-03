@@ -365,8 +365,8 @@ class ManifestSceneBinding {
 
   // ENC-1916 — the same three calls, naming the requests they answer (the ids
   // takeRegionRequests gave). A request is OPEN from the moment it is queued
-  // until it is answered (by a call naming it, or by an unnamed one that
-  // overlaps it), or superseded: a load or clear, a changed discover key, or
+  // until it is answered (by a call naming it, or by unnamed ones that retire
+  // every piece of it left in flight), or superseded: a load or clear, a changed discover key, or
   // discover.bound@1 clipping it away entirely. Live data covering a request's
   // space does not close it. With ids:
   //   - none of them open: the call is IGNORED, never applied — nothing
@@ -972,8 +972,8 @@ class ManifestSceneBinding {
   static void subtractFlights(std::vector<Flight>& fl, XInterval iv);
   // Close every open request of `sourceId`.
   void closeRequests(const std::string& sourceId);
-  // Retire, whole, every request of `sourceId` with space in flight that
-  // overlaps [x0, x1) (the unnamed answer's rule), closing it.
+  // Retire every in-flight piece of `sourceId` that overlaps [x0, x1) (the
+  // unnamed answer's rule); a request with no piece left closes.
   void retireOverlapping(const std::string& sourceId, double x0, double x1);
   std::uint64_t nextRequestId_{1};
   // ENC-1786: sources whose discover.start@1 range this load has asked for.
