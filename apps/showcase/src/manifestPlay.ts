@@ -14,7 +14,7 @@
 // the bar's row); `?mark=line2d` draws the line at 1 px on line2d@1 (ENC-1859);
 // `?play=0&rewrite=<ms>` rewrites the one frame held, with no play. State for a driver:
 // window.__manifestPlay; the host is window.__engine.
-import { EngineHost, type ManifestOutcome, type PickResult } from '@repo/dc-wasm';
+import { EngineHost, canvasLayoutBox, type ManifestOutcome, type PickResult } from '@repo/dc-wasm';
 import type { DcEngineHostInstance } from '@repo/dc-wasm';
 
 const params = new URLSearchParams(location.search);
@@ -213,9 +213,21 @@ if (params.get('region') !== '0' && !control) {
 // ENC-1881: every click on the canvas is picked and its result kept in
 // state.clicks — the mark's id and the row under the cursor. (Rect-only until
 // ENC-1859, which clicks dots and a 1 px line2d@1 line the same way.)
-canvas.addEventListener('click', (e) => {
-  const x = (e.offsetX * canvas.width) / canvas.clientWidth;
-  const y = (e.offsetY * canvas.height) / canvas.clientHeight;
+// ENC-1887: a click is taken at its POINTERUP, not the `click` event. Chrome
+// reports a MouseEvent's (click, mousedown) offsetX/Y ROUNDED to whole CSS px —
+// measured at DPR 1.25: a pointer at x 467.5 gives click offsetX 468 (and
+// clientX 467), naming the neighbouring CSS pixel — while a PointerEvent carries
+// the exact fractional position (467.5). EventSurface listens to pointer events
+// for the same reason.
+canvas.addEventListener('pointerup', (e) => {
+  if (e.button !== 0) return;
+  // ENC-1887: through the canvas's fractional content box, the size pickAsync's
+  // pointer cell divides back by — never the integer clientWidth, which at a
+  // fractional devicePixelRatio drifts by up to half a CSS px.
+  const box = canvasLayoutBox(canvas);
+  if (!box) return;
+  const x = ((e.offsetX - box.left) * canvas.width) / box.width;
+  const y = ((e.offsetY - box.top) * canvas.height) / box.height;
   void host.pickAsync(x, y).then((hit) => state.clicks.push({ x, y, hit }));
 });
 

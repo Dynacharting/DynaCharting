@@ -47,6 +47,7 @@ import {
   type ThumbnailCanvasFactory,
 } from "./thumbnail";
 import { EventSurface, type EventSurfaceOptions } from "./interaction/EventSurface";
+import { canvasLayoutBox } from "./interaction/layoutBox";
 
 // ---- Public types: re-exported to match @repo/engine-host (retired), except ----
 // ---- PickResult, which since ENC-1881 also carries the row ------------------
@@ -84,9 +85,12 @@ export function pointerCell(v: number, size: number, cssSize: number): { lo: num
   // boundary short of it, so that much slack only undoes the rounding.
   const c = Math.floor((v * cssSize) / size + 1e-6);
   // Its canvas pixels: [c, c+1) CSS px is [c*size/cssSize, (c+1)*size/cssSize)
-  // canvas px. Integer products first, so an exact boundary divides exactly.
-  const lo = Math.max(0, Math.min(p, Math.floor((c * size) / cssSize)));
-  const hi = Math.min(size - 1, Math.max(p, Math.ceil(((c + 1) * size) / cssSize) - 1));
+  // canvas px. Products first, so an integer boundary divides exactly; with a
+  // fractional cssSize (ENC-1887: 1282.4 at DPR 1.25) a boundary can land a hair
+  // either side of a whole canvas px, so the same 1e-6 slack keeps the cell from
+  // taking in the neighbouring CSS pixel's canvas pixel.
+  const lo = Math.max(0, Math.min(p, Math.floor((c * size) / cssSize + 1e-6)));
+  const hi = Math.min(size - 1, Math.max(p, Math.ceil(((c + 1) * size) / cssSize - 1e-6) - 1));
   return { lo, hi };
 }
 
@@ -1593,8 +1597,12 @@ export class EngineHost {
     // (x, y) covers (a 2x2 block at devicePixelRatio 2). A pointer cannot name
     // one canvas pixel inside it, so a 1 px mark (points@1 / line2d@1) lit
     // anywhere in the cell is hit; every other mark still needs (px, row).
-    const cx = pointerCell(x, w, canvas.clientWidth);
-    const cy = pointerCell(y, h, canvas.clientHeight);
+    // ENC-1887: the canvas's fractional content-box size, the same one
+    // EventSurface.pickPx scales by — never the integer clientWidth, which at a
+    // fractional devicePixelRatio drifts the cell up to half a CSS px.
+    const box = canvasLayoutBox(canvas);
+    const cx = pointerCell(x, w, box ? box.width : 0);
+    const cy = pointerCell(y, h, box ? box.height : 0);
     const generation = this.generation;
     this.rendering = true;
     let id: number;
