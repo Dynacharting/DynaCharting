@@ -45,6 +45,32 @@ const px = (s: string | undefined): number => {
   return Number.isFinite(v) ? v : 0;
 };
 
+/**
+ * The computed style's width is a SERIALIZED string, rounded to 6 significant
+ * digits ("1283.2px"; a 1000.203125 px box reads "1000.2px"), and above 1000 px
+ * that 0.01 px is enough to move a cell boundary across a canvas pixel. The
+ * bounding rect carries the layout size at float precision but is scaled by
+ * any CSS transform on the element or an ancestor. So: take the rect's content
+ * size when it agrees with the computed one to within the string's rounding —
+ * then no transform is scaling it, and it is the more exact of the two — and
+ * the computed size otherwise.
+ */
+function refine(v: number, el: unknown, axis: "width" | "height", edge: number): number {
+  const rectOf = (el as { getBoundingClientRect?: () => { width?: unknown; height?: unknown } })
+    .getBoundingClientRect;
+  if (typeof rectOf !== "function") return v;
+  let r: unknown;
+  try {
+    r = rectOf.call(el)[axis];
+  } catch {
+    return v;
+  }
+  if (typeof r !== "number" || !Number.isFinite(r)) return v;
+  const exact = r - edge;
+  const tol = Math.pow(10, Math.floor(Math.log10(v)) - 5); // one unit in the 6th digit
+  return exact > 0 && Math.abs(exact - v) <= tol ? exact : v;
+}
+
 export function canvasLayoutBox(el: unknown): LayoutBox | null {
   const gcs = (globalThis as { getComputedStyle?: (e: unknown) => StyleLike }).getComputedStyle;
   if (typeof gcs === "function" && el && typeof (el as { nodeType?: unknown }).nodeType === "number") {
