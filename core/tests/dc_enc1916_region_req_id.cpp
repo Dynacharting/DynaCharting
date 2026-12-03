@@ -27,6 +27,8 @@
 //      chunks still merge).
 //   D. Named ingestRegionRanges == named chunks + named answer.
 //   E. Refusals, by name, with nothing changed: no id, a malformed id list.
+//   F. Review findings: a named answer keeps another open request's chunks
+//      held; an unnamed answer closes a request live data already covered.
 
 #include "dc/commands/CommandProcessor.hpp"
 #include "dc/manifest/KeyedRecords.hpp"
@@ -349,6 +351,56 @@ void testOpen() {
   }
 }
 
+// F. Review findings. (1) A named answer must not forget ANOTHER open
+// request's chunks in its range: R1 (live-covered, still open) is answered
+// while R4, re-asked over part of its space, holds a chunk; R4's rows are then
+// dropped and R4 answered — the dropped steps must be asked again, not marked
+// discovered with no rows. (2) An unnamed answer over a request live data had
+// already covered closes it.
+void testReview() {
+  std::printf("F. review findings\n");
+  {
+    Host h;
+    const Asked r1 = setupAsked(h);
+    check(r1.ok, "R1 is taken");
+    if (!r1.ok) return;
+    check(live(h, grid(r1.n0, r1.n1, 3)) && h.mb.regionRequestOpen(r1.id),
+          "live data covers R1; R1 stays open with nothing in flight");
+    check(h.mb.evictOutside("d", 100, 200).result.ok(), "the host evicts everything before 100");
+    check(pan(h, -0.3).ok(), "pan: the view re-enters R1's space");
+    const auto qs = h.mb.takeRegionRequests();
+    check(qs.size() == 1 && qs[0].x0 < r1.n1 && r1.n0 < qs[0].x1, "R4 re-asks part of it");
+    if (qs.size() != 1) return;
+    Asked r4;
+    r4.id = qs[0].id;
+    r4.n0 = static_cast<int>(qs[0].x0);
+    r4.n1 = static_cast<int>(qs[0].x1);
+    r4.ranges = dc::keyRangesJson(qs[0].ranges);
+    const auto p = recs(grid(r4.n0, r4.n1, 5));
+    check(h.mb.addRegionRecords("tp", r4.ranges, p.data(), p.size(), ids(r4.id)).result.ok(),
+          "R4's chunk merges");
+    const auto a1 = h.mb.answerRegion("tp", r1.ranges, ids(r1.id));
+    check(a1.result.ok() && !a1.stale, "R1's answer is applied (R1 was open)");
+    check(h.mb.evictOutside("d", 100, 200).result.ok(), "the host evicts R4's rows");
+    check(h.mb.answerRegion("tp", r4.ranges, ids(r4.id)).result.ok(), "R4's answer");
+    check(!anyDiscovered(h, r4.n0, r4.n1),
+          "R4's dropped steps are NOT discovered: " + fmt(h.mb.discoveredExtents("d")));
+    bool reasked = false;
+    for (const auto& q : h.mb.takeRegionRequests()) reasked = reasked || (q.x0 <= r4.n0 && q.x1 >= r4.n1);
+    check(reasked, "they are asked again");
+  }
+  {
+    Host h;
+    const Asked r1 = setupAsked(h);
+    check(r1.ok && live(h, grid(r1.n0, r1.n1, 3)), "R1 taken, live data covers it");
+    if (!r1.ok) return;
+    check(h.mb.answerRegion("tp", r1.ranges).result.ok(), "an unnamed answer over it");
+    check(!h.mb.regionRequestOpen(r1.id), "closes R1");
+    const auto again = h.mb.answerRegion("tp", r1.ranges, ids(r1.id));
+    check(again.result.ok() && again.stale, "so a named duplicate is stale");
+  }
+}
+
 // D. Named ingestRegionRanges == named chunks + named answer.
 void testEquivalence() {
   std::printf("D. named ingestRegionRanges == named chunks + named answer\n");
@@ -422,6 +474,7 @@ int main(int argc, char** argv) {
   testOpen();
   testEquivalence();
   testRefusals();
+  testReview();
   std::printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }
