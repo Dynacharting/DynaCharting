@@ -759,7 +759,7 @@ ManifestResult ManifestSceneBinding::load(const std::string& jsonText) {
   viewBase_ = manifest_->model().follow.declared;  // ENC-1698
   queue_.clear();  // ENC-1718: requests were for the previous view
   inFlight_.clear();
-  resetRegionChunks();  // ENC-1884: chunks of an unanswered reply are gone
+  loseRegionChunks();  // ENC-1884: chunks of an unanswered reply are gone
   startAsked_.clear();  // ENC-1786: the new manifest's starting ranges are asked anew
   if (ManifestResult s = sync(*manifest_); !s.ok()) return s;
   return discoverStep();
@@ -1640,47 +1640,40 @@ void ManifestSceneBinding::retireRegion(const RegionPlan& plan) {
 }
 
 // Discovered — with or without records (discovered-and-empty, SPEC D-s (ii)) —
-// except space whose chunks were added and then dropped before this answer
-// (ENC-1884 review): it stays undiscovered, so it is asked again.
+// except LOST steps: chunks were added there and their rows dropped before an
+// answer, and no request has asked for them since (ENC-1884 review). An answer
+// over them retires its request but leaves them undiscovered, so they are
+// asked again; the re-ask (askFor) clears them, and its answer discovers.
 void ManifestSceneBinding::discoverRegion(const RegionPlan& plan) {
   for (const RegionAlong& a : plan.along) {
     if (!(a.n1 > a.n0)) continue;
     const XInterval iv{static_cast<double>(a.n0), static_cast<double>(a.n1)};
     auto ch = regionChunks_.find(a.sourceId);
-    if (ch == regionChunks_.end()) {
-      if (a.discovers) addExtent(rows_[a.sourceId].extents, iv);
-      continue;
+    std::vector<XInterval> pieces{iv};
+    if (ch != regionChunks_.end()) {
+      for (const XInterval& l : ch->second.lost) subtractExtent(pieces, l);
+      subtractExtent(ch->second.held, iv);  // this reply has ended
+      if (ch->second.held.empty() && ch->second.lost.empty()) regionChunks_.erase(ch);
     }
-    RegionChunks& c = ch->second;
-    if (a.discovers) {
-      if (c.reset) {
-        c.reset = false;  // this answer is the one that straddled the reset
-      } else {
-        std::vector<XInterval> pieces{iv};
-        for (const XInterval& d : c.dropped) subtractExtent(pieces, d);
-        for (const XInterval& p : pieces) addExtent(rows_[a.sourceId].extents, p);
-      }
-    }
-    subtractExtent(c.held, iv);
-    subtractExtent(c.dropped, iv);
-    if (c.held.empty() && c.dropped.empty() && !c.reset) regionChunks_.erase(ch);
+    if (a.discovers)
+      for (const XInterval& p : pieces) addExtent(rows_[a.sourceId].extents, p);
   }
 }
 
-void ManifestSceneBinding::resetRegionChunks(const std::string& sourceId) {
+// The rows of every chunk not yet answered are gone (reload, clear, a changed
+// discover key): their steps are lost until asked again.
+void ManifestSceneBinding::loseRegionChunks(const std::string& sourceId) {
   auto ch = regionChunks_.find(sourceId);
   if (ch == regionChunks_.end()) return;
-  RegionChunks& c = ch->second;
-  if (!c.held.empty() || !c.dropped.empty()) c.reset = true;
-  c.held.clear();
-  c.dropped.clear();
-  if (!c.reset) regionChunks_.erase(ch);
+  for (const XInterval& h : ch->second.held) addExtent(ch->second.lost, h);
+  ch->second.held.clear();
+  if (ch->second.lost.empty()) regionChunks_.erase(ch);
 }
 
-void ManifestSceneBinding::resetRegionChunks() {
+void ManifestSceneBinding::loseRegionChunks() {
   std::vector<std::string> ids;
   for (const auto& [id, c] : regionChunks_) ids.push_back(id);
-  for (const auto& id : ids) resetRegionChunks(id);
+  for (const auto& id : ids) loseRegionChunks(id);
 }
 
 ManifestResult ManifestSceneBinding::mergeRegionRecords(const char* who, const RegionPlan& plan,
@@ -1889,7 +1882,7 @@ ManifestSceneBinding::EvictResult ManifestSceneBinding::evictOutside(
     std::vector<XInterval> outside = c.held;
     subtractExtent(outside, XInterval{x0, x1});
     for (const XInterval& o : outside) {
-      addExtent(c.dropped, o);
+      addExtent(c.lost, o);
       subtractExtent(c.held, o);
     }
   }
@@ -1995,6 +1988,11 @@ void ManifestSceneBinding::askFor(const std::string& sourceId, const ManifestMod
     queue_.push_back(std::move(q));
     // Unmerged: each request is retired whole by the reply that answers it.
     inFlight_[sourceId].push_back(w);
+    // ENC-1884: asked anew, so its answer may discover it (regionChunks_).
+    if (auto ch = regionChunks_.find(sourceId); ch != regionChunks_.end()) {
+      subtractExtent(ch->second.lost, w);
+      if (ch->second.held.empty() && ch->second.lost.empty()) regionChunks_.erase(ch);
+    }
   }
 }
 
@@ -2424,7 +2422,7 @@ ManifestResult ManifestSceneBinding::registerStreamSchema(const std::string& jso
       }
       if (same) continue;
       inFlight_.erase(src.id);
-      resetRegionChunks(src.id);  // ENC-1884: its steps changed meaning
+      loseRegionChunks(src.id);  // ENC-1884: its steps changed meaning
       queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
                                   [&](const RegionRequest& q) { return q.source == src.id; }),
                    queue_.end());
@@ -4164,7 +4162,7 @@ void ManifestSceneBinding::clear() {
   playFrame_ = 0;
   queue_.clear();        // ENC-1718
   inFlight_.clear();
-  resetRegionChunks();   // ENC-1884
+  loseRegionChunks();   // ENC-1884
   startAsked_.clear();   // ENC-1786
   // ENC-1695: everything the binding holds, stream schemas and counters too.
   schemas_.clear();

@@ -344,9 +344,10 @@ class ManifestSceneBinding {
   // every in-flight request they overlap along the discover key. Adds no
   // records; ingestedRecords is 0. Space whose chunks were added and then
   // dropped before the answer — evicted (evictOutside, discover.bound@1), or
-  // gone with a reload / clear / discover-key change — is NOT discovered: its
-  // request is still retired, so it is asked again. (Whole-call ingestRegion
-  // obeys the same rule, so the two forms stay equivalent.)
+  // gone with a reload / clear / discover-key change — is NOT discovered until
+  // a new request asks for it: the answer still retires its request, so it is
+  // asked again, and that request's answer discovers it. (Whole-call
+  // ingestRegion obeys the same rule, so the two forms stay equivalent.)
   // Refused, with nothing retired: no manifest;
   // an unknown or [x][fields] stream, or one no loaded source uses; a malformed
   // range.
@@ -789,24 +790,24 @@ class ManifestSceneBinding {
   // Mark the plan's discovered steps (with or without records) — less any
   // whose added chunks were dropped before this answer (regionChunks_).
   void discoverRegion(const RegionPlan& plan);
-  // ENC-1884 (review): per source, the discover-key steps of chunks added by
-  // addRegionRecords and not yet answered. Rows can be dropped between a chunk
-  // and its answer; the answer must then not mark that space discovered, or
-  // it would be discovered-and-empty with its records gone, never asked again.
-  //   held    — steps of chunks added and (as far as we know) still held;
-  //   dropped — steps of such chunks whose rows evictOutside dropped;
-  //   reset   — chunks were added, then the view was reloaded / cleared or the
-  //             discover key changed (old steps mean nothing now): the next
-  //             answer for this source discovers nothing.
+  // ENC-1884 (review): per source, in discover-key steps. Rows can be dropped
+  // between a chunk and its answer; that answer must not mark the space
+  // discovered, or it would be discovered-and-empty with its records gone and
+  // never asked again.
+  //   held — steps of chunks added by addRegionRecords and not yet answered;
+  //   lost — steps of such chunks whose rows went before the answer (evicted
+  //          by evictOutside / discover.bound@1, or with a reload, a clear or
+  //          a changed discover key). No answer discovers them until a new
+  //          request asks for them (askFor clears them), so a stale answer
+  //          cannot and a fresh one always can.
   // Keyed by source id; survives load/clear (that is the point).
   struct RegionChunks {
     std::vector<XInterval> held;
-    std::vector<XInterval> dropped;
-    bool reset{false};
+    std::vector<XInterval> lost;
   };
   std::unordered_map<std::string, RegionChunks> regionChunks_;
-  void resetRegionChunks(const std::string& sourceId);  // one source
-  void resetRegionChunks();                             // every source
+  void loseRegionChunks(const std::string& sourceId);  // one source's held -> lost
+  void loseRegionChunks();                             // every source
 
   // ENC-1795 — play. Whether `sourceId` is the played source; the frame shown
   // over merged state `st` (false: none — following, and nothing held); and the
