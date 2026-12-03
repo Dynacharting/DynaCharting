@@ -2743,7 +2743,7 @@ What it does **not** do, each measured:
    reply id, so a chunk of a reply that is never answered marks the source, and the next answer
    over those steps (or, after a reset, the next answer at all) pays for it. `ingestRegionRanges`
    obeys the same rule, so the two forms stay equivalent.
-7. **Size: +16,630 B of `.wasm`** (2,057,892 → 2,074,522, -O3). 49 Embind methods; still 87 of
+7. **Size: +16,631 B of `.wasm`** (2,058,798 → 2,075,429, -O3, merged over ENC-1811). 49 Embind methods; still 87 of
    199 `libdc.a` members extracted (no new TU).
 
 **Re-check.**
@@ -2752,7 +2752,7 @@ ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 49
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2074522 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2075429 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
