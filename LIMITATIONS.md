@@ -2711,7 +2711,10 @@ only where those requests still hold space in flight (less lost steps, as DC-L-1
 through the calls without ids and must report exactly the 3 failures the race causes (the late
 chunk merged, R2's space discovered with no rows, R2 retired). Disabling the stale guard on the
 answer turns 3 checks red; the in-flight intersection alone already keeps a stale answer from
-discovering anything.
+discovering anything. Independent review (ENC-1916) found that a named answer still forgot
+ANOTHER open request's unanswered chunks over its range, so dropping those rows later left a
+hole; a named answer now forgets only chunks inside its own requests' space
+(`dc_enc1916_region_req_id` F; reverting it turns 2 checks red).
 
 What it does **not** do, each measured:
 
@@ -2723,28 +2726,37 @@ What it does **not** do, each measured:
    changes.
 2. **The forms without ids keep the old rule, race included.** They are unchanged (kept so
    customer-layer's current forwarder keeps working): an answer retires every in-flight piece it
-   overlaps and discovers its whole ranges less lost steps. A request they retire closes once no
-   piece of it is left in flight, so a later named call for it is stale.
+   overlaps and discovers its whole ranges less lost steps. An open request whose ASKED space such
+   an answer overlaps closes once no piece of it is left in flight (live data may already have
+   covered it all), so a later named call for it is stale.
 3. **Live data covering a request's space does not close it.** Its chunks still merge (they can
    carry other keys of the same steps); its answer discovers nothing new and closes it.
 4. **`ingestRegion(stream, x0, x1, …)` (the `[x][fields]` layout) takes no ids.** No region
    source answers that layout (DC-L-1718 (1)).
-5. **Size: +37,690 B of `.wasm`** (2,075,622 → 2,113,312, -O3). Three more Embind bindings, all
+5. **A stale call is still REFUSED, not reported `stale`, when its stream no longer resolves**
+   (e.g. after `clearManifest`, which also drops the schemas): the call is checked against the
+   loaded view before its ids are. After a reload it is `stale`, as A shows. Either way nothing
+   changes.
+6. **A request split in two by live data is answered once, whole.** A named answer for either
+   piece retires the request; a second named answer for the other piece is then stale, and that
+   piece is asked again when the view next reaches it. Answer a request with one call (DC-L-1785
+   (3)).
+7. **Size: +37,690 B of `.wasm`** (2,075,622 → 2,113,312, -O3). Three more Embind bindings, all
    overloads by argument count of existing names, so still **49 methods** (52 `.function(` lines);
    no new `libdc.a` member extracted.
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1916_region_req_id --output-on-failure   # both: A–E pass; the _unnamed twin prints "RACE FAILED (3 failures)"
+ctest --test-dir build -R dc_enc1916_region_req_id --output-on-failure   # both: A–F pass; the _unnamed twin prints "RACE FAILED (3 failures)"
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A14 'ENC-1916)' | grep -c FAIL   # -> 0 (the shipped module)
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                         # 52
 stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2113312
 ```
 
-**Working around it.** (1)/(2): pass the ids. (4): none needed today.
+**Working around it.** (1)/(2): pass the ids. (4): none needed today. (6): one call per request.
 
 **Ticket.** (1), (2): the customer-layer forwarder follow-on (ENC-1884's), which passes `req_id`'s
-engine ids through. None for (3)–(5).
+engine ids through. None for (3)–(7).
 
 **Verified at** the ENC-1916 branch (base `4733412`), 2026-12-02 — every re-check above as shown.
 

@@ -27,6 +27,8 @@
 //      chunks still merge).
 //   D. Named ingestRegionRanges == named chunks + named answer.
 //   E. Refusals, by name, with nothing changed: no id, a malformed id list.
+//   F. Review findings: a named answer keeps another open request's chunks
+//      held; an unnamed answer closes a request live data already covered.
 
 #include "dc/commands/CommandProcessor.hpp"
 #include "dc/manifest/KeyedRecords.hpp"
