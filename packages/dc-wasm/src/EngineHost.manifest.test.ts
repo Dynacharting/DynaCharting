@@ -681,6 +681,65 @@ describe("EngineHost keyed rediscovery (ENC-1785) — real wasm", () => {
     host.shutdown();
   });
 
+  // ENC-1916 — a reply names the requests it answers; one that outlived them
+  // (the view reloaded mid-reply and the engine asked the space again) is
+  // ignored, queued or not, and cannot retire or discover the new request.
+  it("a stale chunk and answer are ignored after a reload re-asks the space (ENC-1916)", async () => {
+    const regionRecords = (from: number, to: number) => keyedFrame(from, to).slice(13);
+    const outcomes: ManifestOutcome[] = [];
+    const host = await readyHost((o) => outcomes.push(o));
+    const look = () => {
+      expect(host.ingestFrame(keyedFrame(100, 120)).ok).toBe(true);
+      for (const q of host.takeRegionRequests()!) expect(host.answerRegion(q.stream, q.ranges!, q.id).ok).toBe(true);
+      expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -3 })).ok).toBe(true);
+      const q = host.takeRegionRequests()!;
+      expect(q).toHaveLength(1);
+      return q[0];
+    };
+    expect(host.registerStreamSchema(JSON.stringify(tpSchema)).ok).toBe(true);
+    expect(host.loadManifest(JSON.stringify(tpManifest)).error).toBe("");
+    const r1 = look();
+    const mid = Math.floor((r1.x0 + r1.x1) / 2);
+    expect(host.addRegionRecords("tp", r1.ranges!, regionRecords(r1.x0, mid), r1.id)).toMatchObject({
+      ok: true,
+      stale: false,
+      ingestedRecords: mid - r1.x0,
+    });
+    expect(host.loadManifest(JSON.stringify(tpManifest)).error).toBe(""); // reload mid-reply
+    const r2 = look(); // the engine asks the same space again
+    expect(r2.id).not.toBe(r1.id);
+    expect(r2.x0 < r1.x1 && r1.x0 < r2.x1).toBe(true);
+    const rows = host.diagnosticKeyedState("tp")!.sources[0].rows.length;
+    // R1's tail lands queued behind a render, then runs.
+    setRendering(host, true);
+    expect(host.addRegionRecords("tp", r1.ranges!, regionRecords(mid, r1.x1), [r1.id])).toMatchObject({ deferred: true });
+    expect(host.answerRegion("tp", r1.ranges!, [r1.id])).toMatchObject({ deferred: true });
+    setRendering(host, false);
+    outcomes.length = 0;
+    drain(host);
+    expect(outcomes.filter((o) => o.op !== "manifestFont").map((o) => [o.op, o.ok, o.stale])).toEqual([
+      ["addRegionRecords", true, true],
+      ["answerRegion", true, true],
+    ]);
+    expect(host.diagnosticKeyedState("tp")!.sources[0].rows).toHaveLength(rows); // nothing merged
+    // R2 is untouched: still in flight, so none of its space is asked again...
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: 0.4 })).ok).toBe(true);
+    expect(host.setViewportInput(JSON.stringify({ op: "pan", dx: -0.4 })).ok).toBe(true);
+    expect(host.takeRegionRequests()!.filter((q) => q.x0 < r2.x1 && r2.x0 < q.x1)).toEqual([]);
+    // ...and its own reply (re-sent after R2's first one failed) fills it.
+    expect(host.ingestRegionRanges("tp", r2.ranges!, regionRecords(r2.x0, r2.x1), r2.id)).toMatchObject({
+      ok: true,
+      stale: false,
+      ingestedRecords: r2.x1 - r2.x0,
+    });
+    // An outcome without ids carries no `stale`; an empty id list is refused.
+    expect(host.answerRegion("tp", r2.ranges!)).not.toHaveProperty("stale");
+    const bad = host.answerRegion("tp", r2.ranges!, []);
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain("answerRegion");
+    host.shutdown();
+  });
+
   // ENC-1890 — each ingestFrame reports, per keyed stream, every declared key's
   // [min, max] over the batch: decoded (the compact time as base + n * step),
   // int64 exact as a string, float64 as a number. ENC-1889 clears its
