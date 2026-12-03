@@ -781,8 +781,27 @@ class ManifestSceneBinding {
                                     const std::vector<KeyRange>& ranges,
                                     const std::uint8_t* records, std::size_t len,
                                     RegionResult& out);
-  // Mark the plan's discovered steps (with or without records).
+  // Mark the plan's discovered steps (with or without records) — less any
+  // whose added chunks were dropped before this answer (regionChunks_).
   void discoverRegion(const RegionPlan& plan);
+  // ENC-1884 (review): per source, the discover-key steps of chunks added by
+  // addRegionRecords and not yet answered. Rows can be dropped between a chunk
+  // and its answer; the answer must then not mark that space discovered, or
+  // it would be discovered-and-empty with its records gone, never asked again.
+  //   held    — steps of chunks added and (as far as we know) still held;
+  //   dropped — steps of such chunks whose rows evictOutside dropped;
+  //   reset   — chunks were added, then the view was reloaded / cleared or the
+  //             discover key changed (old steps mean nothing now): the next
+  //             answer for this source discovers nothing.
+  // Keyed by source id; survives load/clear (that is the point).
+  struct RegionChunks {
+    std::vector<XInterval> held;
+    std::vector<XInterval> dropped;
+    bool reset{false};
+  };
+  std::unordered_map<std::string, RegionChunks> regionChunks_;
+  void resetRegionChunks(const std::string& sourceId);  // one source
+  void resetRegionChunks();                             // every source
 
   // ENC-1795 — play. Whether `sourceId` is the played source; the frame shown
   // over merged state `st` (false: none — following, and nothing held); and the

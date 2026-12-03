@@ -1638,12 +1638,48 @@ void ManifestSceneBinding::retireRegion(const RegionPlan& plan) {
   }
 }
 
-// Discovered — with or without records (discovered-and-empty, SPEC D-s (ii)).
+// Discovered — with or without records (discovered-and-empty, SPEC D-s (ii)) —
+// except space whose chunks were added and then dropped before this answer
+// (ENC-1884 review): it stays undiscovered, so it is asked again.
 void ManifestSceneBinding::discoverRegion(const RegionPlan& plan) {
-  for (const RegionAlong& a : plan.along)
-    if (a.discovers && a.n1 > a.n0)
-      addExtent(rows_[a.sourceId].extents,
-                XInterval{static_cast<double>(a.n0), static_cast<double>(a.n1)});
+  for (const RegionAlong& a : plan.along) {
+    if (!(a.n1 > a.n0)) continue;
+    const XInterval iv{static_cast<double>(a.n0), static_cast<double>(a.n1)};
+    auto ch = regionChunks_.find(a.sourceId);
+    if (ch == regionChunks_.end()) {
+      if (a.discovers) addExtent(rows_[a.sourceId].extents, iv);
+      continue;
+    }
+    RegionChunks& c = ch->second;
+    if (a.discovers) {
+      if (c.reset) {
+        c.reset = false;  // this answer is the one that straddled the reset
+      } else {
+        std::vector<XInterval> pieces{iv};
+        for (const XInterval& d : c.dropped) subtractExtent(pieces, d);
+        for (const XInterval& p : pieces) addExtent(rows_[a.sourceId].extents, p);
+      }
+    }
+    subtractExtent(c.held, iv);
+    subtractExtent(c.dropped, iv);
+    if (c.held.empty() && c.dropped.empty() && !c.reset) regionChunks_.erase(ch);
+  }
+}
+
+void ManifestSceneBinding::resetRegionChunks(const std::string& sourceId) {
+  auto ch = regionChunks_.find(sourceId);
+  if (ch == regionChunks_.end()) return;
+  RegionChunks& c = ch->second;
+  if (!c.held.empty() || !c.dropped.empty()) c.reset = true;
+  c.held.clear();
+  c.dropped.clear();
+  if (!c.reset) regionChunks_.erase(ch);
+}
+
+void ManifestSceneBinding::resetRegionChunks() {
+  std::vector<std::string> ids;
+  for (const auto& [id, c] : regionChunks_) ids.push_back(id);
+  for (const auto& id : ids) resetRegionChunks(id);
 }
 
 ManifestResult ManifestSceneBinding::mergeRegionRecords(const char* who, const RegionPlan& plan,
@@ -1723,6 +1759,14 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::addRegionRecords(
     out = RegionResult{};
     out.result = r;
     return out;
+  }
+  // Remember the steps this chunk's region spans, until its answer: if their
+  // rows are dropped first, the answer must not discover them (discoverRegion).
+  if (out.ingestedRecords) {
+    for (const RegionAlong& a : plan.along)
+      if (a.n1 > a.n0)
+        addExtent(regionChunks_[a.sourceId].held,
+                  XInterval{static_cast<double>(a.n0), static_cast<double>(a.n1)});
   }
   // The data moved (and with it, maybe, a followed view): run the discover step
   // like every other ingest. The region's own requests are still in flight, so
