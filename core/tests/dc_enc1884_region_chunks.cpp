@@ -166,7 +166,8 @@ std::vector<std::uint8_t> columnBytes(const Host& h, const char* col) {
 // Every render-store buffer's bytes, in id order: what the line draws from.
 std::string renderBytes(const Host& h) {
   std::string out;
-  for (dc::Id id = 1; id < 200000; ++id) {
+  const dc::Id base = dc::ManifestSceneBinding::kIdBase;
+  for (dc::Id id = base; id < base + 200000; ++id) {
     const std::uint32_t n = h.store.getCpuDataSize(id);
     if (!n) continue;
     out += std::to_string(id) + ":" + std::to_string(n) + ":";
@@ -348,9 +349,6 @@ void testEquivalence() {
     const Asked b = setupAsked(two);
     check(a.ok && b.ok && a.ranges == b.ranges, std::string(what) + ": two identical views");
     if (!a.ok || !b.ok) continue;
-    // Some of the region is a key the live data already holds at a lower
-    // watermark — no: the region lies before the data; overlap it instead with
-    // a re-send at a higher watermark inside the region.
     std::vector<Rec> rs = mode == 1 ? std::vector<Rec>{} : grid(a.n0, a.n1, 5);
     const auto p = recs(rs);
     auto r1 = one.mb.ingestRegionRanges("tp", a.ranges, p.empty() ? nullptr : p.data(), p.size());
