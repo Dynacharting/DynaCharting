@@ -2771,7 +2771,7 @@ What it does **not** do, each measured:
 ctest --test-dir build -R dc_enc1916_region_req_id --output-on-failure   # both: A–F pass; the _unnamed twin prints "RACE FAILED (3 failures)"
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A14 'ENC-1916)' | grep -c FAIL   # -> 0 (the shipped module)
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                         # 52
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2113404 since ENC-1929 (+688 B, the parsedRecords field), 2112716 at ENC-1916
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2113852 since ENC-1929 (+688 B the parsedRecords field, +448 B ENC-1860's backend change, merged without a rebuild), 2112716 at ENC-1916
 ```
 
 **Working around it.** (1)/(2): pass the ids. (4): none needed today. (6): one call per request.
@@ -2876,7 +2876,7 @@ node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A11 'ENC-1929)' | grep -c PASS   # -> 10 (two sources: parsed = wire, ingested = 2x)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 52 since ENC-1916 (49 names; 3 are overloads), 49 at ENC-1884
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2113404 at ENC-1929, 2112716 at ENC-1916, 2075622 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2113852 at ENC-1929 (incl. ENC-1860), 2112716 at ENC-1916, 2075622 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
