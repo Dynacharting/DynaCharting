@@ -987,6 +987,46 @@ public:
     return out;
   }
 
+  // ENC-1884 — the same reply in parts (chart-fill SPEC D-q: the region fills
+  // in as it streams). addRegionRecords merges one chunk of a KEYED region's
+  // records (held to `rangesJson`, the reply header's ranges) and draws it; it
+  // discovers nothing and retires no request. answerRegion ends the reply:
+  // its ranges are discovered (empty where no record came) and every request
+  // they overlap is retired; it adds no records. ingestRegionRanges(records)
+  // == addRegionRecords(records) then answerRegion.
+  DcRegionResult addRegionRecords(const std::string& stream, const std::string& rangesJson,
+                                  emscripten::val records) {
+    DcRegionResult out;
+    if (!records.instanceof(emscripten::val::global("Uint8Array"))) {
+      out.ok = false;
+      out.error = "BadParam: addRegionRecords: pass the records as a Uint8Array";
+      return out;
+    }
+    const std::vector<std::uint8_t> buf =
+        emscripten::convertJSArrayToNumberVector<std::uint8_t>(records);
+    const dc::ManifestSceneBinding::RegionResult r =
+        manifest_.addRegionRecords(stream, rangesJson, buf.data(), buf.size());
+    out.ok = r.result.ok();
+    if (!out.ok)
+      out.error = std::string(dc::toString(r.result.status)) + ": " + r.result.message;
+    else
+      ingestedBytesAccum_ += buf.size();
+    out.ingestedRecords = static_cast<double>(r.ingestedRecords);
+    out.replacedRows = static_cast<double>(r.replacedRows);
+    return out;
+  }
+
+  DcRegionResult answerRegion(const std::string& stream, const std::string& rangesJson) {
+    DcRegionResult out;
+    const dc::ManifestSceneBinding::RegionResult r = manifest_.answerRegion(stream, rangesJson);
+    out.ok = r.result.ok();
+    if (!out.ok)
+      out.error = std::string(dc::toString(r.result.status)) + ": " + r.result.message;
+    out.ingestedRecords = static_cast<double>(r.ingestedRecords);
+    out.replacedRows = static_cast<double>(r.replacedRows);
+    return out;
+  }
+
 private:
   // "" when `v` is a numeric typed array (not BigInt) or an Array whose every
   // element is a JS number; otherwise why it is not.
@@ -1171,5 +1211,8 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       // ENC-1718 — discover.*: region requests out, region records in.
       .function("takeRegionRequests", &DcEngineHost::takeRegionRequests)
       .function("ingestRegion", &DcEngineHost::ingestRegion)
-      .function("ingestRegionRanges", &DcEngineHost::ingestRegionRanges);
+      .function("ingestRegionRanges", &DcEngineHost::ingestRegionRanges)
+      // ENC-1884 — a region reply in parts: records per chunk, then the answer.
+      .function("addRegionRecords", &DcEngineHost::addRegionRecords)
+      .function("answerRegion", &DcEngineHost::answerRegion);
 }

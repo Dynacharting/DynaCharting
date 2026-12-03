@@ -748,6 +748,14 @@ if (DC_BUILD_TESTS)
   )
   target_link_libraries(dc_enc1785_keyed_discover PRIVATE dc)
   add_test(NAME dc_enc1785_keyed_discover COMMAND dc_enc1785_keyed_discover)
+  # ENC-1884 (chart-fill SPEC D-q, D-s, §2.2 I4): a region reply in parts —
+  # addRegionRecords draws each chunk and retires nothing; answerRegion
+  # discovers and retires; together they equal ingestRegionRanges.
+  add_executable(dc_enc1884_region_chunks
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1884_region_chunks.cpp"
+  )
+  target_link_libraries(dc_enc1884_region_chunks PRIVATE dc)
+  add_test(NAME dc_enc1884_region_chunks COMMAND dc_enc1884_region_chunks)
   # ENC-1786 (chart-fill SPEC D-s (iv)): discover.start@1, a manifest-declared
   # starting range — a view loaded with no live data asks for it.
   add_executable(dc_enc1786_discover_start
