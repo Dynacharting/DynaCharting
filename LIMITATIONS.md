@@ -2729,7 +2729,7 @@ What it does **not** do, each measured:
    carry other keys of the same steps); its answer discovers nothing new and closes it.
 4. **`ingestRegion(stream, x0, x1, …)` (the `[x][fields]` layout) takes no ids.** No region
    source answers that layout (DC-L-1718 (1)).
-5. **Size: +37,300 B of `.wasm`** (2,075,622 → 2,112,922, -O3). Three more Embind bindings, all
+5. **Size: +37,690 B of `.wasm`** (2,075,622 → 2,113,312, -O3). Three more Embind bindings, all
    overloads by argument count of existing names, so still **49 methods** (52 `.function(` lines);
    no new `libdc.a` member extracted.
 
@@ -2738,7 +2738,7 @@ What it does **not** do, each measured:
 ctest --test-dir build -R dc_enc1916_region_req_id --output-on-failure   # both: A–E pass; the _unnamed twin prints "RACE FAILED (3 failures)"
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A14 'ENC-1916)' | grep -c FAIL   # -> 0 (the shipped module)
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                         # 52
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2112922
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2113312
 ```
 
 **Working around it.** (1)/(2): pass the ids. (4): none needed today.
@@ -2829,7 +2829,7 @@ ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 52 since ENC-1916 (49 names; 3 are overloads), 49 at ENC-1884
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2112922 at ENC-1916, 2075622 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2113312 at ENC-1916, 2075622 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
