@@ -24,6 +24,11 @@
 //   D. Refusals, by name and with nothing changed: answerRegion with no
 //      manifest, an [x][fields] stream, a malformed range; addRegionRecords of a
 //      record outside the ranges. answerRegion reports 0 records.
+//   F. (ENC-1929) With two sources bound to one stream, every chunk call's
+//      parsedRecords is the records on the wire, counted once — ingestedRecords
+//      is twice that (the per-source fan-out) — and summed over a reply's
+//      chunks it equals the reply's record count. answerRegion, a refused chunk
+//      and a stale (ENC-1916) chunk report 0. Control: one source, the two agree.
 #include "dc/commands/CommandProcessor.hpp"
 #include "dc/manifest/KeyedRecords.hpp"
 #include "dc/manifest/ManifestSceneBinding.hpp"
@@ -192,9 +197,9 @@ struct Asked {
   std::string ranges;
   bool ok{false};
 };
-Asked setupAsked(Host& h) {
+Asked setupAsked(Host& h, const std::string& manifest = kManifest) {
   Asked a;
-  if (!h.mb.registerStreamSchema(kSchema).ok() || !h.mb.load(kManifest).ok()) return a;
+  if (!h.mb.registerStreamSchema(kSchema).ok() || !h.mb.load(manifest).ok()) return a;
   if (!live(h, grid(100, 120))) return a;
   drainEmpty(h);
   if (!pan(h, -1.0).ok()) return a;
@@ -431,6 +436,31 @@ void testRefusals() {
   r = x.mb.addRegionRecords("bars", std::vector<dc::KeyRange>{}, nullptr, 0);
   check(!r.result.ok() && has(r.result.message, "[x][fields]"),
         "and so is addRegionRecords: " + r.result.message);
+
+  // ENC-1929 (review): the [x][fields] ingestRegion reports parsedRecords too,
+  // before the fan-out — two sources of the bars stream.
+  Host y;
+  std::string m2 = m;
+  const std::string src = R"("consume":"append"}]})";
+  const auto at = m2.find(src);
+  check(at != std::string::npos, "F[x]: the bars manifest has a source to add a second beside");
+  if (at == std::string::npos) return;
+  m2.replace(at, src.size(),
+             R"("consume":"append"},{"id":"b2","type":"stream","stream":"bars","fields":["c"],"consume":"append"}]})");
+  const auto ry = y.mb.registerStreamSchema(bars);
+  const auto ly = ry.ok() ? y.mb.load(m2) : ry;
+  check(ly.ok(), "F[x]: two sources of an [x][fields] stream load" +
+                     (ly.ok() ? std::string() : ": " + ly.message));
+  W xs;
+  for (int i = 0; i < 3; ++i) {
+    xs.f32(static_cast<float>(i));
+    xs.f32(100.0f + i);
+  }
+  r = y.mb.ingestRegion("bars", 0.0, 3.0, xs.b.data(), xs.b.size());
+  check(r.result.ok() && r.parsedRecords == 3 && r.ingestedRecords == 6,
+        "F[x]: ingestRegion([x][fields]) parsed " + std::to_string(r.parsedRecords) +
+            " of 3 wire records, ingested " + std::to_string(r.ingestedRecords) +
+            (r.result.ok() ? std::string() : ": " + r.result.message));
 }
 
 void testDroppedBeforeAnswer() {
@@ -552,6 +582,108 @@ void testDroppedBeforeAnswer() {
   }
 }
 
+// ENC-1929: two sources bound to one stream. ingestedRecords counts each
+// record once per bound source; parsedRecords counts the wire records once.
+void testParsedCount() {
+  std::printf("F. parsedRecords is the wire record count, before the per-source fan-out\n");
+  std::string twoSources = kManifest;
+  const std::string first = R"("consume":"latestPerBucket"}]})";
+  const auto at = twoSources.find(first);
+  check(at != std::string::npos, "F: the manifest has one source to add a second beside");
+  if (at == std::string::npos) return;
+  twoSources.replace(at, first.size(),
+                     R"("consume":"latestPerBucket"},{"id":"e","type":"stream","stream":"tp",)"
+                     R"("keys":["time","price","side"],"fields":["size"],"consume":"latestPerBucket"}]})");
+
+  Host h;
+  const Asked a = setupAsked(h, twoSources);
+  check(a.ok, "F: two sources of one stream load; one request in flight");
+  if (!a.ok) return;
+  check(h.mb.rowCount("e") == h.mb.rowCount("d") && h.mb.rowCount("e") == 40,
+        "F: the live frame fanned out to both sources");
+
+  const int mid = (a.n0 + a.n1) / 2;
+  const auto c1 = grid(a.n0, mid, 5), c2 = grid(mid, a.n1, 5);
+  const std::size_t wire = c1.size() + c2.size();
+  auto p = recs(c1);
+  auto r = h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size());
+  check(r.result.ok() && r.parsedRecords == c1.size() && r.ingestedRecords == 2 * c1.size(),
+        "F: chunk 1 parsed " + std::to_string(r.parsedRecords) + " of " +
+            std::to_string(c1.size()) + " wire records (ingested " +
+            std::to_string(r.ingestedRecords) + ", fanned out to 2 sources)");
+  std::size_t sum = r.parsedRecords;
+  p = recs(c2);
+  r = h.mb.addRegionRecords("tp", a.ranges, p.data(), p.size());
+  check(r.result.ok() && r.parsedRecords == c2.size() && r.ingestedRecords == 2 * c2.size(),
+        "F: chunk 2 parsed its own wire records, once");
+  sum += r.parsedRecords;
+  r = h.mb.answerRegion("tp", a.ranges);
+  check(r.result.ok() && r.parsedRecords == 0, "F: the answer parses nothing");
+  sum += r.parsedRecords;
+  check(sum == wire, "F: summed over the reply, parsedRecords is the reply's record count: " +
+                         std::to_string(sum) + " == " + std::to_string(wire));
+  check(h.mb.rowCount("d") == h.mb.rowCount("e") && h.mb.rowCount("d") == 40 + wire,
+        "F: and both sources hold every record");
+
+  // The whole-reply form and the named (ENC-1916) forms report the same.
+  {
+    Host w;
+    const Asked b = setupAsked(w, twoSources);
+    p = recs(grid(b.n0, b.n1, 5));
+    const std::size_t k = p.size() / (4 + 8 + 8 + 4 + 8);
+    r = w.mb.ingestRegionRanges("tp", b.ranges, p.data(), p.size());
+    check(b.ok && r.result.ok() && r.parsedRecords == k && r.ingestedRecords == 2 * k,
+          "F: ingestRegionRanges parses " + std::to_string(r.parsedRecords) + " == " +
+              std::to_string(k));
+  }
+  {
+    Host n;
+    if (!n.mb.registerStreamSchema(kSchema).ok() || !n.mb.load(twoSources).ok() ||
+        !live(n, grid(100, 120))) {
+      check(false, "F: named: setup");
+      return;
+    }
+    drainEmpty(n);
+    (void)pan(n, -1.0);
+    const auto q = n.mb.takeRegionRequests();
+    check(q.size() == 1, "F: named: one request");
+    if (q.size() != 1) return;
+    const std::string rg = dc::keyRangesJson(q[0].ranges);
+    const std::string ids = "[" + std::to_string(q[0].id) + "]";
+    const auto rs = grid(static_cast<int>(q[0].x0), static_cast<int>(q[0].x1), 5);
+    p = recs(rs);
+    r = n.mb.addRegionRecords("tp", rg, p.data(), p.size(), ids);
+    check(r.result.ok() && !r.stale && r.parsedRecords == rs.size() &&
+              r.ingestedRecords == 2 * rs.size(),
+          "F: named: a chunk parses its wire records once");
+    r = n.mb.answerRegion("tp", rg, ids);
+    check(r.result.ok() && !r.stale && r.parsedRecords == 0, "F: named: the answer parses none");
+    r = n.mb.addRegionRecords("tp", rg, p.data(), p.size(), ids);
+    check(r.result.ok() && r.stale && r.parsedRecords == 0 && r.ingestedRecords == 0,
+          "F: named: a stale chunk is not parsed (0)");
+  }
+  // Refused: nothing parsed is reported, even though the payload decoded.
+  {
+    Host c;
+    const Asked b = setupAsked(c, twoSources);
+    auto bad = grid(b.n0, b.n1, 5);
+    bad.push_back({b.n1, 100.0, 0, 9.0f, 5});
+    p = recs(bad);
+    r = c.mb.addRegionRecords("tp", b.ranges, p.data(), p.size());
+    check(b.ok && !r.result.ok() && r.parsedRecords == 0, "F: a refused chunk reports 0 parsed");
+  }
+  // Control: with ONE source the two counts agree, so the two-source split is
+  // what the check above observes, not a different counting rule.
+  {
+    Host o;
+    const Asked b = setupAsked(o);
+    p = recs(grid(b.n0, b.n1, 5));
+    r = o.mb.addRegionRecords("tp", b.ranges, p.data(), p.size());
+    check(b.ok && r.result.ok() && r.parsedRecords == r.ingestedRecords && r.parsedRecords > 0,
+          "F control: one source: parsed == ingested == " + std::to_string(r.parsedRecords));
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -560,6 +692,7 @@ int main() {
   testEquivalence();
   testRefusals();
   testDroppedBeforeAnswer();
+  testParsedCount();
   std::printf("%s (%d failure%s)\n", g_fail ? "FAILED" : "OK", g_fail, g_fail == 1 ? "" : "s");
   return g_fail ? 1 : 0;
 }

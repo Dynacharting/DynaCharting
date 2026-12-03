@@ -143,6 +143,10 @@ struct DcRegionResult {
   bool ok{true};
   std::string error;
   double ingestedRecords{0};
+  // ENC-1929: records parsed from this call's payload, before the per-source
+  // fan-out (ingestedRecords = parsedRecords × bound sources). Sum it over a
+  // reply's chunks to check RegionEnd.count.
+  double parsedRecords{0};
   double replacedRows{0};
   // ENC-1916: the call named its requests and none is open: ignored.
   bool stale{false};
@@ -959,6 +963,7 @@ public:
       ingestedBytesAccum_ += buf.size();
     out.ingestedRecords = static_cast<double>(r.ingestedRecords);
     out.replacedRows = static_cast<double>(r.replacedRows);
+    out.parsedRecords = static_cast<double>(r.parsedRecords);
     return out;
   }
 
@@ -986,6 +991,7 @@ public:
       ingestedBytesAccum_ += buf.size();
     out.ingestedRecords = static_cast<double>(r.ingestedRecords);
     out.replacedRows = static_cast<double>(r.replacedRows);
+    out.parsedRecords = static_cast<double>(r.parsedRecords);
     return out;
   }
 
@@ -1015,6 +1021,7 @@ public:
       ingestedBytesAccum_ += buf.size();
     out.ingestedRecords = static_cast<double>(r.ingestedRecords);
     out.replacedRows = static_cast<double>(r.replacedRows);
+    out.parsedRecords = static_cast<double>(r.parsedRecords);
     return out;
   }
 
@@ -1069,6 +1076,7 @@ private:
       ingestedBytesAccum_ += bytes;
     out.ingestedRecords = static_cast<double>(r.ingestedRecords);
     out.replacedRows = static_cast<double>(r.replacedRows);
+    out.parsedRecords = static_cast<double>(r.parsedRecords);
     out.stale = r.stale;
     return out;
   }
@@ -1192,6 +1200,7 @@ EMSCRIPTEN_BINDINGS(dc_engine_host) {
       .field("error", &DcRegionResult::error)
       .field("ingestedRecords", &DcRegionResult::ingestedRecords)
       .field("replacedRows", &DcRegionResult::replacedRows)
+      .field("parsedRecords", &DcRegionResult::parsedRecords)
       .field("stale", &DcRegionResult::stale);
 
   em::value_object<DcEngineStats>("DcEngineStats")

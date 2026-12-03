@@ -283,7 +283,7 @@ export interface DcEngineHostInstance {
     x0: number,
     x1: number,
     records: Uint8Array,
-  ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
+  ): DcRegionResult;
   /**
    * ENC-1785 — ingest the reply to a region of a KEYED stream: `rangesJson` is
    * a JSON array of protojson KeyRange (treaty dataplane.v1), exactly the
@@ -294,7 +294,7 @@ export interface DcEngineHostInstance {
     stream: string,
     rangesJson: string,
     records: Uint8Array,
-  ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
+  ): DcRegionResult;
   /**
    * ENC-1916 — the same, naming the requests it answers: `idsJson` a JSON array
    * of RegionRequest ids. All of them closed: ignored, `stale` true.
@@ -314,7 +314,7 @@ export interface DcEngineHostInstance {
     stream: string,
     rangesJson: string,
     records: Uint8Array,
-  ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
+  ): DcRegionResult;
   /** ENC-1916 — the same, naming its requests (a chunk of a closed one is ignored). */
   addRegionRecords(
     stream: string,
@@ -329,7 +329,7 @@ export interface DcEngineHostInstance {
   answerRegion(
     stream: string,
     rangesJson: string,
-  ): { ok: boolean; error: string; ingestedRecords: number; replacedRows: number };
+  ): DcRegionResult;
   /**
    * ENC-1916 — the same, naming its requests: it retires exactly the open ones
    * and discovers only the space they hold in flight; all closed: ignored.
@@ -338,12 +338,26 @@ export interface DcEngineHostInstance {
   delete(): void;
 }
 
-/** ENC-1916 — a region call that named its requests. */
-export type DcRegionNamedResult = {
+/** The result of a region call (ingestRegion, ingestRegionRanges, addRegionRecords, answerRegion). */
+export type DcRegionResult = {
   ok: boolean;
   error: string;
+  /** Records ingested, counted once per source bound to the stream. */
   ingestedRecords: number;
+  /**
+   * ENC-1929 — records parsed from this call's payload, counted ONCE, before
+   * the per-source fan-out (ingestedRecords = parsedRecords × bound sources).
+   * Sum it over a reply's chunks to check RegionEnd's `count` without knowing
+   * the record layout. It counts what was merged: 0 for answerRegion, a stale
+   * call and one refused before merging; a call that merged and then failed its
+   * discover step has `ok` false WITH its count — sum it whatever `ok` says.
+   */
+  parsedRecords: number;
   replacedRows: number;
+};
+
+/** ENC-1916 — a region call that named its requests. */
+export type DcRegionNamedResult = DcRegionResult & {
   /** None of the named requests was open: the call was ignored. */
   stale: boolean;
 };

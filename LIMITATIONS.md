@@ -2771,7 +2771,7 @@ What it does **not** do, each measured:
 ctest --test-dir build -R dc_enc1916_region_req_id --output-on-failure   # both: A–F pass; the _unnamed twin prints "RACE FAILED (3 failures)"
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A14 'ENC-1916)' | grep -c FAIL   # -> 0 (the shipped module)
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                         # 52
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2112716
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2113852 since ENC-1929 (+688 B the parsedRecords field, +448 B ENC-1860's backend change, merged without a rebuild), 2112716 at ENC-1916
 ```
 
 **Working around it.** (1)/(2): pass the ids. (4): none needed today. (6): one call per request.
@@ -2814,10 +2814,23 @@ What it does **not** do, each measured:
    ended; the forwarder decides whether the reply failed.
 4. **A chunk is held to the reply's `ranges`, not to its `not_ingested` sub-ranges.** The engine
    is never told those; a record inside one is merged like any other.
-5. **`ingestedRecords` is per bound source,** as for `ingestRegionRanges`: with two sources bound
+5. ~~**`ingestedRecords` is per bound source,** as for `ingestRegionRanges`: with two sources bound
    to one stream a chunk of N records reports 2N. A forwarder summing it against
    `RegionEnd.count` (ENC-1884's follow-on note) must count wire records itself, or divide by the
-   sources bound.
+   sources bound.~~ — **CLOSED by ENC-1929 (2026-12-02).** `ingestedRecords` is still per bound
+   source, but every region call (`ingestRegion`, `ingestRegionRanges`, `addRegionRecords`,
+   `answerRegion`, with or without ids) now also reports **`parsedRecords`**: the records the
+   engine decoded from that call's payload, counted once, before the per-source fan-out. Summed
+   over a reply's chunks it is the reply's wire record count, so the forwarder checks
+   `RegionEnd.count` against it and the record layout stays in the engine. It counts what was
+   **merged**: 0 for `answerRegion`, a stale (ENC-1916) call — never decoded, so a forwarder
+   still counting a superseded reply sees 0, not its records — and a call refused before merging.
+   A call that merged and then failed its discover step (a `discover.bound@1` eviction failing)
+   returns `ok: false` **with** its count, as `ingestedRecords` always has: sum it whatever `ok`
+   says (independent review, ENC-1929).
+   `dc_enc1884_region_chunks` F binds two sources to one stream (chunk of 50 → parsed 50,
+   ingested 100; summed = the wire count) with a one-source control; validate-node's ENC-1929
+   block shows the same on the shipped module.
 6. **Space whose chunks were dropped before the answer stays undiscovered until it is asked
    again** (review findings, ENC-1884). Between a chunk and its answer the chunk's rows can go:
    `evictOutside` / `discover.bound@1`, or a reload, `clearManifest` or a discover-key change.
@@ -2858,20 +2871,23 @@ What it does **not** do, each measured:
 
 **Re-check.**
 ```bash
-ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E: drawn before the answer, failed reply, equivalence, refusals, dropped before the answer
+ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–F: drawn before the answer, failed reply, equivalence, refusals, dropped before the answer, parsed count (ENC-1929)
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A11 'ENC-1929)' | grep -c PASS   # -> 10 (two sources: parsed = wire, ingested = 2x)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 52 since ENC-1916 (49 names; 3 are overloads), 49 at ENC-1884
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2112716 at ENC-1916, 2075622 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2113852 at ENC-1929 (incl. ENC-1860), 2112716 at ENC-1916, 2075622 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
-`answerRegion` and re-send on timeout; (5) count wire records (`len / stride`) in the forwarder.
+`answerRegion` and re-send on timeout; (5) closed — sum `parsedRecords` (ENC-1929).
 
-**Ticket.** None for (1)–(4), (6), (7); (5) is for the customer-layer follow-on that switches ENC-1787's
-forwarder to the split calls.
+**Ticket.** None for (1)–(4), (6), (7); (5) closed by ENC-1929, consumed by ENC-1917 (the
+customer-layer forwarder's count check).
 
 **Verified at** the ENC-1884 branch (base `a46ebc9`), 2026-12-02 — every re-check above as shown.
+Restamped on the ENC-1929 branch (base `ce90732`), 2026-12-02: the region-chunk ctest (A–F, plus
+the `[x][fields]` two-source check in D), both validate-node lines and the size line, as shown.
 Restamped on the ENC-1916 branch (base `4733412`), 2026-12-02: `dc_enc1884_region_chunks` passes
 unchanged and the shipped module's ENC-1884 block reports 0 FAIL; (6)'s last hole is closed for
 named calls (above).

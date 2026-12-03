@@ -39,6 +39,7 @@ import {
   type DcEngineHostFactory,
   type DcEngineHostInstance,
   type DcEngineHostModule,
+  type DcRegionResult,
 } from "./wasm";
 import {
   DEFAULT_THUMB_W,
@@ -390,6 +391,17 @@ export type ManifestOutcome = {
    * region (or chunk) superseded.
    */
   replacedRows?: number;
+  /**
+   * ENC-1929 — ingestRegion / ingestRegionRanges / addRegionRecords /
+   * answerRegion only: the records the engine parsed from this call's payload,
+   * counted ONCE — before the per-source fan-out that multiplies
+   * `ingestedRecords` by the sources bound to the stream. Sum it over a reply's
+   * chunks to check RegionEnd's `count`; the record layout stays in the engine.
+   * It counts what was merged: 0 for answerRegion, a stale call and one refused
+   * before merging; a call that merged and then failed its discover step has
+   * `ok` false WITH its count — so sum it whatever `ok` says.
+   */
+  parsedRecords?: number;
   /**
    * ENC-1916 — ingestRegionRanges / addRegionRecords / answerRegion called with
    * request ids only: true when none of them was still open, so the call was
@@ -998,6 +1010,7 @@ export class EngineHost {
           error: r.ok ? "" : r.error,
           deferred,
           ingestedRecords: r.ingestedRecords,
+          parsedRecords: r.parsedRecords,
           replacedRows: r.replacedRows,
         };
         break;
@@ -1006,7 +1019,7 @@ export class EngineHost {
       case "addRegionRecords":
       case "answerRegion": {
         // ENC-1916: with ids, the overload that names its requests.
-        const r: { ok: boolean; error: string; ingestedRecords: number; replacedRows: number; stale?: boolean } =
+        const r: DcRegionResult & { stale?: boolean } =
           op.op === "answerRegion"
             ? op.ids === undefined
               ? core.answerRegion(op.stream, op.ranges)
@@ -1020,6 +1033,7 @@ export class EngineHost {
           error: r.ok ? "" : r.error,
           deferred,
           ingestedRecords: r.ingestedRecords,
+          parsedRecords: r.parsedRecords,
           replacedRows: r.replacedRows,
           ...(op.ids === undefined ? {} : { stale: r.stale }),
         };
