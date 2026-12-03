@@ -2014,7 +2014,7 @@ ManifestSceneBinding::RegionResult ManifestSceneBinding::regionAnswer(
       out.result = r;
       return out;
     }
-    if (open.empty()) {  // the answer of a superseded reply: never applied
+    if (false) {  // MUTANT
       out.stale = true;
       return out;
     }
