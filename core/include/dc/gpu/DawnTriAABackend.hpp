@@ -55,17 +55,8 @@ class DawnTriAABackend final : public IRendererBackend {
     BufferHandle indexBuffer{};
     std::uint32_t vertexCount{0};
     std::uint32_t indexCount{0};
-    // ENC-1860: the CpuBufferStore versions the buffers were built from; a bump
-    // rebuilds them (DawnLine2dBackend's ENC-569 rule).
-    std::uint64_t vtxVersion{0};
-    std::uint64_t idxVersion{0};
-    bool built{false};
   };
   std::vector<std::pair<std::uint32_t, GeoBuffers>> geoBuffers_;
-
-  void buildGeoBuffers(GpuDevice& device, const Scene& scene,
-                       CpuBufferStore& gpu, std::uint32_t geometryId,
-                       GeoBuffers& gb);
 
   GeoBuffers& ensureGeoBuffers(GpuDevice& device, const Scene& scene,
                                CpuBufferStore& gpu, std::uint32_t geometryId);

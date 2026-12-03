@@ -1,8 +1,8 @@
 // ENC-487 (P2.4) — DawnTriAABackend implementation. See header.
 //
 // Dawn mirror of Renderer::drawTriAA (kTriAAVert/kTriAAFrag). Owns the triAA
-// render pipeline, uploads the geometry's vertex/index data into Dawn buffers
-// (re-uploading when the CPU bytes' version moves — ENC-1860), builds a per-draw bind group with the packed transform+color uniform,
+// render pipeline, statically uploads the geometry's vertex/index data into Dawn
+// buffers, builds a per-draw bind group with the packed transform+color uniform,
 // and issues the indexed-or-arrays TriangleList draw. The per-vertex alpha rides
 // the vertex buffer (pos.xy + alpha at +8) and feeds the fragment's v_alpha.
 #include "dc/gpu/DawnTriAABackend.hpp"
@@ -102,73 +102,35 @@ bool DawnTriAABackend::init(GpuDevice& device) {
   return pipeline_.valid();
 }
 
-// ENC-1860: (re)upload gb's vertex/index buffers from the geometry's CURRENT CPU
-// bytes — DawnLine2dBackend's ENC-569 rule. Only WHEN to upload changes: the draw
-// counts stay the geometry's declared ones, as before, which is also what the
-// pick pass draws for triAA@1 (DawnPickBackend, ENC-1846).
-void DawnTriAABackend::buildGeoBuffers(GpuDevice& device, const Scene& scene,
-                                       CpuBufferStore& gpu,
-                                       std::uint32_t geometryId,
-                                       GeoBuffers& gb) {
-  if (gb.vertexBuffer.valid()) {
-    device.destroyBuffer(gb.vertexBuffer);
-    gb.vertexBuffer = {};
-  }
-  if (gb.indexBuffer.valid()) {
-    device.destroyBuffer(gb.indexBuffer);
-    gb.indexBuffer = {};
-  }
-  gb.vertexCount = 0;
-  gb.indexCount = 0;
-
-  const Geometry* geo = scene.getGeometry(geometryId);
-  // Stamp the versions up front so an empty build is still a cache hit until
-  // the source changes.
-  gb.vtxVersion = geo ? gpu.getCpuDataVersion(geo->vertexBufferId) : 0;
-  gb.idxVersion = geo ? gpu.getCpuDataVersion(geo->indexBufferId) : 0;
-  gb.built = true;
-  if (!geo) return;
-
-  const std::uint8_t* vtx = gpu.getCpuData(geo->vertexBufferId);
-  const std::uint32_t vtxBytes = gpu.getCpuDataSize(geo->vertexBufferId);
-  if (vtx && vtxBytes > 0) {
-    gb.vertexBuffer = device.createBuffer(vtxBytes, vtx, vtxBytes);
-  }
-  gb.vertexCount = geo->vertexCount;
-
-  if (geo->indexBufferId != 0 && geo->indexCount > 0) {
-    const std::uint8_t* idx = gpu.getCpuData(geo->indexBufferId);
-    const std::uint32_t idxBytes = gpu.getCpuDataSize(geo->indexBufferId);
-    if (idx && idxBytes > 0) {
-      gb.indexBuffer = device.createBuffer(idxBytes, idx, idxBytes);
-      gb.indexCount = geo->indexCount;
-    }
-  }
-}
-
 DawnTriAABackend::GeoBuffers& DawnTriAABackend::ensureGeoBuffers(
     GpuDevice& device, const Scene& scene, CpuBufferStore& gpu,
     std::uint32_t geometryId) {
-  GeoBuffers* gb = nullptr;
   for (auto& kv : geoBuffers_) {
-    if (kv.first == geometryId) { gb = &kv.second; break; }
-  }
-  if (!gb) {
-    geoBuffers_.emplace_back(geometryId, GeoBuffers{});
-    gb = &geoBuffers_.back().second;
+    if (kv.first == geometryId) return kv.second;
   }
 
-  // ENC-1860: rebuild on first use OR when either CPU buffer changed since the
-  // last build (in-place rewrite / streaming grow); otherwise a pure cache hit.
+  GeoBuffers gb;
   const Geometry* geo = scene.getGeometry(geometryId);
-  const std::uint64_t vtxVer =
-      geo ? gpu.getCpuDataVersion(geo->vertexBufferId) : 0;
-  const std::uint64_t idxVer =
-      geo ? gpu.getCpuDataVersion(geo->indexBufferId) : 0;
-  if (!gb->built || vtxVer != gb->vtxVersion || idxVer != gb->idxVersion) {
-    buildGeoBuffers(device, scene, gpu, geometryId, *gb);
+  if (geo) {
+    const std::uint8_t* vtx = gpu.getCpuData(geo->vertexBufferId);
+    const std::uint32_t vtxBytes = gpu.getCpuDataSize(geo->vertexBufferId);
+    if (vtx && vtxBytes > 0) {
+      gb.vertexBuffer = device.createBuffer(vtxBytes, vtx, vtxBytes);
+    }
+    gb.vertexCount = geo->vertexCount;
+
+    if (geo->indexBufferId != 0 && geo->indexCount > 0) {
+      const std::uint8_t* idx = gpu.getCpuData(geo->indexBufferId);
+      const std::uint32_t idxBytes = gpu.getCpuDataSize(geo->indexBufferId);
+      if (idx && idxBytes > 0) {
+        gb.indexBuffer = device.createBuffer(idxBytes, idx, idxBytes);
+        gb.indexCount = geo->indexCount;
+      }
+    }
   }
-  return *gb;
+
+  geoBuffers_.emplace_back(geometryId, gb);
+  return geoBuffers_.back().second;
 }
 
 BackendStats DawnTriAABackend::renderDrawItem(GpuDevice& device,
