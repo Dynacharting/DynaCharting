@@ -430,6 +430,91 @@ int main() {
     check(inTop >= 5, "D: the title's glyphs sit in the top gutter (" + std::to_string(inTop) + ")");
   }
 
+  // ===== D2. ENC-1811: titleInset moves the y title, never the plot box =======
+  // Acceptance: a manifest can put the y title >= N layout px from the canvas
+  // edge without changing the plot box; the default is the historical 3 px.
+  {
+    struct Case {
+      const char* side;
+      const char* inset;  // "" = default
+      double wantPx;      // expected distance from the pane edge, layout px
+      double ratio;
+    };
+    const std::vector<Case> cases = {
+        {"left", "", 3, 1.0},    {"left", "40", 40, 1.0},  {"right", "", 3, 1.0},
+        {"right", "40", 40, 1.0}, {"left", "40", 40, 2.0}, {"left", "0", 0, 1.0},
+    };
+    for (const auto& c : cases) {
+      Host h(true, c.ratio);
+      std::string ax = std::string(R"([{"type":"y","scale":"y","title":"Price","side":")") +
+                       c.side + "\"";
+      if (*c.inset) ax += std::string(R"(,"titleInset":)") + c.inset;
+      ax += "}]";
+      const std::string name = std::string("D2 ") + c.side + " inset " +
+                               (*c.inset ? c.inset : "default") + " @" + str(c.ratio) + "x";
+      auto r = h.mb.load(manifestWith(kLayout, ax));
+      check(r.ok(), name + ": loads [" + r.message + "]");
+      dc::ManifestValidator v;
+      check(v.validate(manifestWith(kLayout, ax)).valid(), name + ": the validator accepts it");
+      h.mb.ingestColumns("s", rows(40));
+      const dc::PlotBox& b = h.mb.plotBox();
+      const bool left = std::string(c.side) == "left";
+      // The reference: the same axis with no titleInset, same pixel ratio.
+      Host ref(true, c.ratio);
+      ref.mb.load(manifestWith(kLayout, std::string(R"([{"type":"y","scale":"y","title":"Price","side":")") +
+                                            c.side + "\"}]"));
+      ref.mb.ingestColumns("s", rows(40));
+      const dc::PlotBox& d0 = ref.mb.plotBox();
+      check(near(b.plot.xMin, d0.plot.xMin, 0) && near(b.plot.xMax, d0.plot.xMax, 0) &&
+                near(b.plot.yMin, d0.plot.yMin, 0) && near(b.plot.yMax, d0.plot.yMax, 0),
+            name + ": the plot box is exactly the default-inset one");
+      const double dpx = b.clipPerPxX();  // one layout px in clip x, ratio included
+      check(near(dpx, 2.0 * c.ratio / W), name + ": one layout px is " + str(c.ratio) +
+                                              " surface px");
+      const auto labels = labelsOf(*h.mb.manifest(), b);
+      const dc::GuideText* t = nullptr;
+      for (const auto& l : labels)
+        if (l.text == "Price") t = &l;
+      const double dist = !t ? -1 : left ? (t->x - (-1.0)) / dpx : (1.0 - t->x) / dpx;
+      check(t && near(dist, c.wantPx, 1e-6) &&
+                t->alignH == (left ? dc::TextAlignH::Left : dc::TextAlignH::Right),
+            name + ": the title's anchor is " + str(dist) + " layout px from the " + c.side +
+                " canvas edge (want " + str(c.wantPx) + ")");
+      // And on the real glyphs: the title's ink starts >= the inset from the edge.
+      const Item* text = find(guideItems(h), "textSDF@1");
+      double edgeInk = 1e9;
+      if (text)
+        for (std::size_t i = 0; i + 7 < text->data.size(); i += 8)
+          if (text->data[i + 1] >= b.plot.yMax - 1e-6)  // a glyph in the top band
+            edgeInk = std::min(edgeInk, left ? inkCorner(*text, i, 0) + 1.0
+                                             : 1.0 - inkCorner(*text, i, 2));
+      check(text && edgeInk / dpx >= c.wantPx - 1e-3,
+            name + ": the title's drawn ink is " + str(edgeInk / dpx) + " layout px from the edge");
+      // Default == today: an explicit 3 draws byte-identically to no titleInset.
+      if (c.wantPx == 3) {
+        const auto a = guideItems(h), r0 = guideItems(ref);
+        bool same = a.size() == r0.size();
+        for (std::size_t i = 0; same && i < a.size(); ++i)
+          same = a[i].pipeline == r0[i].pipeline && a[i].data == r0[i].data;
+        check(same, name + ": every guide buffer is byte-identical to no titleInset");
+      }
+    }
+    // Explicit 3 is the default, byte for byte.
+    {
+      Host a, b2;
+      a.mb.load(manifestWith(kLayout, R"([{"type":"y","scale":"y","title":"Price"}])"));
+      b2.mb.load(manifestWith(kLayout, R"([{"type":"y","scale":"y","title":"Price","titleInset":3}])"));
+      a.mb.ingestColumns("s", rows(40));
+      b2.mb.ingestColumns("s", rows(40));
+      const auto ia = guideItems(a), ib = guideItems(b2);
+      bool same = !ia.empty() && ia.size() == ib.size();
+      for (std::size_t i = 0; same && i < ia.size(); ++i)
+        same = ia[i].pipeline == ib[i].pipeline && ia[i].data == ib[i].data;
+      check(same, "D2: titleInset 3 draws byte-identically to the default");
+    }
+  }
+  }
+
   // ===== E. axis.x@1 on a time scale: bottom gutter, ISO labels ==============
   {
     Host h;
