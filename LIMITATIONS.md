@@ -2768,7 +2768,7 @@ What it does **not** do, each measured:
 ctest --test-dir build -R dc_enc1916_region_req_id --output-on-failure   # both: A–F pass; the _unnamed twin prints "RACE FAILED (3 failures)"
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A14 'ENC-1916)' | grep -c FAIL   # -> 0 (the shipped module)
 grep -c '      .function("' core/wasm/dc_engine_host.cpp                         # 52
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2112716
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2113404 since ENC-1929 (+688 B, the parsedRecords field), 2112716 at ENC-1916
 ```
 
 **Working around it.** (1)/(2): pass the ids. (4): none needed today. (6): one call per request.
@@ -2874,10 +2874,10 @@ stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
-`answerRegion` and re-send on timeout; (5) count wire records (`len / stride`) in the forwarder.
+`answerRegion` and re-send on timeout; (5) closed — sum `parsedRecords` (ENC-1929).
 
-**Ticket.** None for (1)–(4), (6), (7); (5) is for the customer-layer follow-on that switches ENC-1787's
-forwarder to the split calls.
+**Ticket.** None for (1)–(4), (6), (7); (5) closed by ENC-1929, consumed by ENC-1917 (the
+customer-layer forwarder's count check).
 
 **Verified at** the ENC-1884 branch (base `a46ebc9`), 2026-12-02 — every re-check above as shown.
 Restamped on the ENC-1916 branch (base `4733412`), 2026-12-02: `dc_enc1884_region_chunks` passes
