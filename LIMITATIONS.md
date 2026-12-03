@@ -25,13 +25,13 @@ and corrected them.
 
 ## DC-L01 — A green default `ctest` says nothing about the renderer 🔴
 
-**Claim.** `cmake -B build && ctest --test-dir build` runs **232** tests and builds **no
+**Claim.** `cmake -B build && ctest --test-dir build` runs **234** tests and builds **no
 renderer at all**. `dc_gpu`, `dc_json_host`, all four headless demo servers and **57 render
 tests** are excluded at *configure* time by `DC_FETCH_DAWN` (default `OFF`,
 `core/CMakeLists.txt:165`). They are not "skipped" — they never enter `CTestTestfile.cmake`,
 so nothing reports them as missing.
 
-**Why it bites.** "232/232 passed" is the most reassuring possible output and it is compatible
+**Why it bites.** "234/234 passed" is the most reassuring possible output and it is compatible
 with the renderer being completely broken. Every pixel-level guarantee in this engine lives in
 the 57 tests that did not run — **including the tier-0 check that the chart depicts its data at
 all** (ENC-1249, `scripts/tier0.sh`), and **every test that knows which way up the renderer
@@ -39,15 +39,17 @@ draws** (ENC-1432, `dc_parity_origin` + the three `dc_parity_*_flipped` negative
 
 **Re-check.**
 ```bash
-grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 289  — all tests that exist
-grep -c '^add_test('  build/core/CTestTestfile.cmake     # 232  — all tests you just ran
+grep -cE '^\s*add_test\(' core/CMakeLists.txt            # 291  — all tests that exist
+grep -c '^add_test('  build/core/CTestTestfile.cmake     # 234  — all tests you just ran
 grep -n 'DC_FETCH_DAWN:BOOL' build/CMakeCache.txt        # OFF
 ```
 All **57** excluded tests sit in the single `if (DC_HAS_DAWN)` block at
-`core/CMakeLists.txt:2334-3045` — verified by counting, not assumed: 57 `add_test(` inside that
-one block, 232 outside, 289 total — restamped by ENC-1860 on 2026-12-02 at `4ec486c`+ENC-1860,
+`core/CMakeLists.txt:2347-3058` — verified by counting, not assumed: 57 `add_test(` inside that
+one block, 234 outside, 291 total — restamped by ENC-1860 on 2026-12-02 at `ce90732`+ENC-1860,
 which added the Dawn-only `dc_enc1860_triaa_texquad_redraw` and so moved the **gap** from 56 to
-57 with the registered half unchanged. (It was `2334-3033`, 232/288, at ENC-1815's stamp, which
+57 with the registered half unchanged. (ENC-1916 had added the two default-build
+`dc_enc1916_region_req_id{,_unnamed}` cases, 234/290, without restamping this entry; it was
+`2334-3033`, 232/288, at ENC-1815's stamp, which
 added the Dawn-only `dc_enc1815_px_scale` (gap 55 → 56); `2334-3022`, 232/287, at ENC-1884's
 stamp, which added the default-build `dc_enc1884_region_chunks` (the gap stayed 55); it was
 `2326-3014`, 231/286, at ENC-1895's stamp, which added the default-build
@@ -2714,6 +2716,73 @@ real-Chrome zooms (NVIDIA ampere, DPR 1 and 2, Liberation Sans) in the ENC-1810 
 
 ---
 
+## DC-L-1916 — A region reply is matched to its requests only when the host names them, by the engine's ids 🟡
+
+**Claim.** ENC-1916 closes the race ENC-1884 left (DC-L-1884 (6)): a view reloads mid-reply, the
+engine asks the same space again, and the old reply's chunk and answer land after the re-ask.
+`ingestRegionRanges`, `addRegionRecords` and `answerRegion` each take one more argument, the
+engine request ids they answer (`RegionRequest.id`, as `takeRegionRequests` gave them; a JSON
+array in the wasm form, `number | number[]` on `EngineHost`). A request is **open** from when it
+is queued until it is answered, or superseded: a load, a clear, a changed discover key, or
+`discover.bound@1` clipping it away entirely. With ids, a call whose requests are all closed is
+**ignored** — nothing merged, retired or discovered, `ok` with `stale: true`; otherwise a chunk
+merges as before, and an answer retires **exactly** its open requests and discovers its ranges
+only where those requests still hold space in flight (less lost steps, as DC-L-1884 (6)).
+`dc_enc1916_region_req_id` A drives the four steps and passes; its `--unnamed` twin drives them
+through the calls without ids and must report exactly the 3 failures the race causes (the late
+chunk merged, R2's space discovered with no rows, R2 retired). Disabling the stale guard on the
+answer turns 3 checks red; the in-flight intersection alone already keeps a stale answer from
+discovering anything. Independent review (ENC-1916) found that a named answer still forgot
+ANOTHER open request's unanswered chunks over its range, so dropping those rows later left a
+hole; a named answer now forgets only chunks inside its own requests' space
+(`dc_enc1916_region_req_id` F; reverting it turns 2 checks red).
+
+What it does **not** do, each measured:
+
+1. **The ids are the engine's, not the wire's.** The wire's `req_id` (treaty `RegionRequest`,
+   `RegionHeader`, `RegionEnd`, `RegionError` — no treaty change was needed) is the requester's
+   own string; customer-layer's forwarder mints `r<n>`, and its ledger merges engine asks into
+   one wire ask (ENC-1908). The host must keep, per wire ask, the engine ids it carries and pass
+   them; that is the customer-layer follow-on ticket. Until it does, nothing a browser user sees
+   changes.
+2. **The forms without ids keep the old rule, race included.** They are unchanged (kept so
+   customer-layer's current forwarder keeps working): an answer retires every in-flight piece it
+   overlaps and discovers its whole ranges less lost steps. An open request whose ASKED space such
+   an answer overlaps closes once no piece of it is left in flight (live data may already have
+   covered it all), so a later named call for it is stale.
+3. **Live data covering a request's space does not close it.** Its chunks still merge (they can
+   carry other keys of the same steps); its answer discovers nothing new and closes it.
+4. **`ingestRegion(stream, x0, x1, …)` (the `[x][fields]` layout) takes no ids.** No region
+   source answers that layout (DC-L-1718 (1)).
+5. **A stale call is still REFUSED, not reported `stale`, when its stream no longer resolves**
+   (e.g. after `clearManifest`, which also drops the schemas): the call is checked against the
+   loaded view before its ids are. After a reload it is `stale`, as A shows. Either way nothing
+   changes.
+6. **A request split in two by live data is answered once, whole.** A named answer for either
+   piece retires the request; a second named answer for the other piece is then stale, and that
+   piece is asked again when the view next reaches it. Answer a request with one call (DC-L-1785
+   (3)).
+7. **Size: +36,660 B of `.wasm`** (2,076,056 → 2,112,716, -O3, merged over ENC-1815). Three more Embind bindings, all
+   overloads by argument count of existing names, so still **49 methods** (52 `.function(` lines);
+   no new `libdc.a` member extracted.
+
+**Re-check.**
+```bash
+ctest --test-dir build -R dc_enc1916_region_req_id --output-on-failure   # both: A–F pass; the _unnamed twin prints "RACE FAILED (3 failures)"
+node packages/dc-wasm/scripts/validate-node.mjs | grep -A14 'ENC-1916)' | grep -c FAIL   # -> 0 (the shipped module)
+grep -c '      .function("' core/wasm/dc_engine_host.cpp                         # 52
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                             # 2112716
+```
+
+**Working around it.** (1)/(2): pass the ids. (4): none needed today. (6): one call per request.
+
+**Ticket.** (1), (2): the customer-layer forwarder follow-on (ENC-1884's), which passes `req_id`'s
+engine ids through. None for (3)–(7).
+
+**Verified at** the ENC-1916 branch (base `4733412`), 2026-12-02 — every re-check above as shown.
+
+---
+
 ## DC-L-1884 — A region reply can be taken in chunks, but only a KEYED one, and the engine never re-asks what was not answered 🟡
 
 **Claim.** ENC-1884 splits a KEYED region reply (chart-fill SPEC D-q: "the region streams in
@@ -2768,13 +2837,22 @@ What it does **not** do, each measured:
    drops such a stale reply by manifest hash, SPEC D-s (iii)), and are cleared as space is asked.
    Two overlapping replies in flight for one source (which `askFor` does not issue) share `held`:
    the first answer forgets the other's chunk steps.
-   **One hole remains, and closing it needs the answer to name its request.** If the lost space
+   ~~**One hole remains, and closing it needs the answer to name its request.** If the lost space
    is asked again (R2) and only THEN does the stale reply's answer land, that answer retires R2
    and discovers the space (review pass 3, probe H: `discovered=[19,120)` with 25 steps holding
    no rows). R2's own reply still fills it when it lands, because records merge whether or not
    the request is in flight. The hole is permanent only if R2's reply then fails. A request id or
    load generation echoed by `answerRegion` would close it; that is a wire/API decision (treaty
-   `RegionEnd`, customer-layer's forwarder), not made here.
+   `RegionEnd`, customer-layer's forwarder), not made here.~~ — **CLOSED by ENC-1916
+   (2026-12-02) for a host that names its requests.** No treaty change was needed: `req_id` was
+   already on `RegionRequest`, `RegionHeader`, `RegionEnd` and `RegionError`. The three calls
+   now take the engine request ids (`RegionRequest.id`) they answer; one whose requests are all
+   closed is ignored (`stale`), and a named answer retires only its own requests and discovers
+   only the space they still hold in flight. The exact four-step race is
+   `dc_enc1916_region_req_id` A; its `--unnamed` twin (`dc_enc1916_region_req_id_unnamed`) drives
+   the same steps through the calls without ids and is pinned to the 3 failures the hole causes.
+   **The forms without ids keep the hole**, unchanged, until customer-layer's forwarder passes
+   `req_id` through (its follow-on ticket) — DC-L-1916.
 7. **Size: +16,824 B of `.wasm`** (2,058,798 → 2,075,622, -O3, merged over ENC-1811). 49 Embind methods; still 87 of
    199 `libdc.a` members extracted (no new TU).
 
@@ -2783,8 +2861,8 @@ What it does **not** do, each measured:
 ctest --test-dir build -R dc_enc1884_region_chunks --output-on-failure   # A–E: drawn before the answer, failed reply, equivalence, refusals, dropped before the answer
 node packages/dc-wasm/scripts/validate-node.mjs | grep -A16 'ENC-1884)' | grep -c FAIL   # -> 0 (the shipped module)
 source ~/emsdk/emsdk_env.sh && bash packages/dc-wasm/scripts/wasm-census.sh addRegionRecords answerRegion   # PRESENT x2
-grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 49
-stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2075622 at ENC-1884
+grep -c '      .function("' core/wasm/dc_engine_host.cpp                     # 52 since ENC-1916 (49 names; 3 are overloads), 49 at ENC-1884
+stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2112716 at ENC-1916, 2075622 at ENC-1884
 ```
 
 **Working around it.** (1) none needed today; (2) keep the request in the host's ledger until
@@ -2794,6 +2872,9 @@ stat -c %s packages/dc-wasm/wasm/dc_engine_host.wasm                         # 2
 forwarder to the split calls.
 
 **Verified at** the ENC-1884 branch (base `a46ebc9`), 2026-12-02 — every re-check above as shown.
+Restamped on the ENC-1916 branch (base `4733412`), 2026-12-02: `dc_enc1884_region_chunks` passes
+unchanged and the shipped module's ENC-1884 block reports 0 FAIL; (6)'s last hole is closed for
+named calls (above).
 
 ---
 
@@ -3684,7 +3765,8 @@ What it does **not** do, each measured:
    asks for that space again at once (review finding F3; the `[x][fields]` form still waits for
    the next view or data change, DC-L-1718 (1)). *ENC-1884 (2026-12-02): a reply can now be taken
    in chunks without any of this — `addRegionRecords` per chunk retires nothing, and one
-   `answerRegion` at the end retires and discovers — DC-L-1884.*
+   `answerRegion` at the end retires and discovers — DC-L-1884.* *ENC-1916 (2026-12-02): a call
+   that names its requests retires exactly those, not every request it overlaps — DC-L-1916.*
 4. **Records on unreal steps still land.** A live record whose compact count lies past an INT64
    wrap is held (its column is the exact count) and discovered by live data, but no request ever
    reaches its step and no range can name it: the wrapped value is not on the key's line
