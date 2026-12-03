@@ -2706,6 +2706,18 @@ if (DC_BUILD_TESTS)
     target_link_libraries(dc_enc1859_pick_footprint PRIVATE dc_gpu)
     add_test(NAME dc_enc1859_pick_footprint COMMAND dc_enc1859_pick_footprint)
 
+    # ENC-1860 — triAA@1 and texturedQuad@1 get ENC-569's rule: a draw item
+    # whose vertex (or, for texturedQuad's D26 gather, index) buffer is rewritten
+    # in place must redraw its NEW bytes. Command path (no manifest unit reaches
+    # either pipeline). Requires the warm renderer's redraw to equal a cold
+    # renderer's draw, with a control that the two frames differ. No adapter /
+    # Null backend is exit 3. LIMITATIONS.md DC-L-1846 item 4.
+    add_executable(dc_enc1860_triaa_texquad_redraw
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/dc_enc1860_triaa_texquad_redraw.cpp"
+    )
+    target_link_libraries(dc_enc1860_triaa_texquad_redraw PRIVATE dc_gpu)
+    add_test(NAME dc_enc1860_triaa_texquad_redraw COMMAND dc_enc1860_triaa_texquad_redraw)
+
     # ENC-1815 — the candle wick and instancedPointColor@1's per-row size follow
     # the device pixel ratio (DrawItem::pxScale, set by the manifest binding):
     # measured on the rendered frame at ratio 1 and 2, with the pick footprint

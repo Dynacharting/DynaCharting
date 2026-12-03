@@ -132,52 +132,86 @@ bool DawnTexturedQuadBackend::init(GpuDevice& device) {
   return pipeline_.valid();
 }
 
+// ENC-1860: (re)build gb's instance buffer from the geometry's CURRENT CPU bytes
+// — DawnLine2dBackend's ENC-569 rule, as DawnInstancedRectBackend applies it.
+// Only WHEN to upload changes; the instance counts are the declared ones, as
+// before. The D26 gather reads both buffers, so either version moving rebuilds.
+void DawnTexturedQuadBackend::buildGeoBuffers(GpuDevice& device,
+                                              const Scene& scene,
+                                              CpuBufferStore& gpu,
+                                              std::uint32_t geometryId,
+                                              GeoBuffers& gb) {
+  if (gb.instanceBuffer.valid()) {
+    device.destroyBuffer(gb.instanceBuffer);
+    gb.instanceBuffer = {};
+  }
+  gb.instanceCount = 0;
+
+  const Geometry* geo = scene.getGeometry(geometryId);
+  // Stamp the versions up front so an empty build is still a cache hit until
+  // the source changes.
+  gb.vtxVersion = geo ? gpu.getCpuDataVersion(geo->vertexBufferId) : 0;
+  gb.idxVersion = geo ? gpu.getCpuDataVersion(geo->indexBufferId) : 0;
+  gb.built = true;
+  if (!geo) return;
+
+  const std::uint8_t* vtx = gpu.getCpuData(geo->vertexBufferId);
+  const std::uint32_t vtxBytes = gpu.getCpuDataSize(geo->vertexBufferId);
+
+  if (geo->indexBufferId != 0 && geo->indexCount > 0) {
+    // D26 indexed gather: pack only the selected instances into a scratch
+    // per-instance buffer (mirrors the GL scratch-VBO gather). The index
+    // buffer holds u32 instance indices into the Pos2Uv4 vertex buffer.
+    const std::uint8_t* idx = gpu.getCpuData(geo->indexBufferId);
+    if (vtx && idx && vtxBytes > 0) {
+      const std::uint32_t count = geo->indexCount;
+      const auto* indices = reinterpret_cast<const std::uint32_t*>(idx);
+      std::vector<std::uint8_t> scratch(
+          static_cast<std::size_t>(count) * kQuadStride, 0);
+      for (std::uint32_t i = 0; i < count; ++i) {
+        const std::uint32_t off = indices[i] * kQuadStride;
+        if (off + kQuadStride <= vtxBytes) {
+          std::memcpy(scratch.data() + static_cast<std::size_t>(i) * kQuadStride,
+                      vtx + off, kQuadStride);
+        }
+      }
+      if (!scratch.empty()) {
+        gb.instanceBuffer = device.createBuffer(
+            scratch.size(), scratch.data(), scratch.size());
+        gb.instanceCount = count;
+      }
+    }
+  } else if (vtx && vtxBytes > 0) {
+    // Non-indexed: upload the Pos2Uv4 records directly; one instance/vertex.
+    gb.instanceBuffer = device.createBuffer(vtxBytes, vtx, vtxBytes);
+    gb.instanceCount = geo->vertexCount;
+  }
+}
+
 DawnTexturedQuadBackend::GeoBuffers&
 DawnTexturedQuadBackend::ensureGeoBuffers(GpuDevice& device, const Scene& scene,
                                           CpuBufferStore& gpu,
                                           std::uint32_t geometryId) {
+  GeoBuffers* gb = nullptr;
   for (auto& kv : geoBuffers_) {
-    if (kv.first == geometryId) return kv.second;
+    if (kv.first == geometryId) { gb = &kv.second; break; }
+  }
+  if (!gb) {
+    geoBuffers_.emplace_back(geometryId, GeoBuffers{});
+    gb = &geoBuffers_.back().second;
   }
 
-  GeoBuffers gb;
+  // ENC-1860: rebuild on first use OR when either CPU buffer changed since the
+  // last build (in-place rewrite / streaming grow); otherwise a pure cache hit.
   const Geometry* geo = scene.getGeometry(geometryId);
-  if (geo) {
-    const std::uint8_t* vtx = gpu.getCpuData(geo->vertexBufferId);
-    const std::uint32_t vtxBytes = gpu.getCpuDataSize(geo->vertexBufferId);
-
-    if (geo->indexBufferId != 0 && geo->indexCount > 0) {
-      // D26 indexed gather: pack only the selected instances into a scratch
-      // per-instance buffer (mirrors the GL scratch-VBO gather). The index
-      // buffer holds u32 instance indices into the Pos2Uv4 vertex buffer.
-      const std::uint8_t* idx = gpu.getCpuData(geo->indexBufferId);
-      if (vtx && idx && vtxBytes > 0) {
-        const std::uint32_t count = geo->indexCount;
-        const auto* indices = reinterpret_cast<const std::uint32_t*>(idx);
-        std::vector<std::uint8_t> scratch(
-            static_cast<std::size_t>(count) * kQuadStride, 0);
-        for (std::uint32_t i = 0; i < count; ++i) {
-          const std::uint32_t off = indices[i] * kQuadStride;
-          if (off + kQuadStride <= vtxBytes) {
-            std::memcpy(scratch.data() + static_cast<std::size_t>(i) * kQuadStride,
-                        vtx + off, kQuadStride);
-          }
-        }
-        if (!scratch.empty()) {
-          gb.instanceBuffer = device.createBuffer(
-              scratch.size(), scratch.data(), scratch.size());
-          gb.instanceCount = count;
-        }
-      }
-    } else if (vtx && vtxBytes > 0) {
-      // Non-indexed: upload the Pos2Uv4 records directly; one instance/vertex.
-      gb.instanceBuffer = device.createBuffer(vtxBytes, vtx, vtxBytes);
-      gb.instanceCount = geo->vertexCount;
-    }
+  const std::uint64_t vtxVer =
+      geo ? gpu.getCpuDataVersion(geo->vertexBufferId) : 0;
+  const std::uint64_t idxVer =
+      geo ? gpu.getCpuDataVersion(geo->indexBufferId) : 0;
+  if (!gb->built || vtxVer != gb->vtxVersion || idxVer != gb->idxVersion) {
+    buildGeoBuffers(device, scene, gpu, geometryId, *gb);
   }
-
-  geoBuffers_.emplace_back(geometryId, gb);
-  return geoBuffers_.back().second;
+  return *gb;
 }
 
 TextureHandle DawnTexturedQuadBackend::ensureTexture(GpuDevice& device,
