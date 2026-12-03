@@ -481,7 +481,8 @@ int main() {
             name + ": the title's anchor is " + str(dist) + " layout px from the " + c.side +
                 " canvas edge (want " + str(c.wantPx) + ")");
       // And on the real glyphs: the title's ink starts >= the inset from the edge.
-      const Item* text = find(guideItems(h), "textSDF@1");
+      const auto items = guideItems(h);
+      const Item* text = find(items, "textSDF@1");
       double edgeInk = 1e9;
       if (text)
         for (std::size_t i = 0; i + 7 < text->data.size(); i += 8)
@@ -504,7 +505,6 @@ int main() {
         same = ia[i].pipeline == ib[i].pipeline && ia[i].data == ib[i].data;
       check(same, "D2: titleInset 3 draws byte-identically to the default");
     }
-  }
   }
 
   // ===== E. axis.x@1 on a time scale: bottom gutter, ISO labels ==============
