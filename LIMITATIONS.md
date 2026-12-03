@@ -3212,7 +3212,7 @@ retirement verified at `aabf3cf` + the ENC-1859 branch, 2026-12-02 (DC-L-1859).
 
 ---
 
-## DC-L-1859 — A 1 px dot or line is picked on its drawn pixels, widened to the pointer's CSS pixel — and no further 🟡
+## DC-L-1859 — A 1 px dot or line is picked on its drawn pixels, widened to the pointer's CSS pixel — and no further *(item 6 — a fractional layout width drifted the pick — RETIRED by ENC-1887)* 🟡
 
 **Claim.** The pick footprint of a **hairline** — a `points@1` dot or a `line2d@1` line, both
 drawn exactly 1 canvas px wide on Dawn (DC-L-1830 (2)) — is decided (ENC-1859, ruled by Nick
@@ -3310,9 +3310,10 @@ What it does **not** do:
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
   ctest --test-dir build-dawn -R dc_enc1859_pick_footprint --output-on-failure  # passes
 grep -c 'isHairlinePipeline' core/src/gpu/DawnPickBackend.cpp      # 3 (0 before ENC-1859)
-npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-1859 block passes
+npx vitest run packages/dc-wasm/src/EngineHost.pick.test.ts        # the ENC-1859 and ENC-1887 blocks pass
+npx vitest run packages/dc-wasm/src/interaction/layoutBox.test.ts  # ENC-1887: passes
 # live: showcase dev server + Chrome with the harness's three flags, at --force-device-scale-factor
-# 1 and 2, /manifest-play.html?play=0&region=0&mark=point (or mark=line2d): click the CSS pixel
+# 1, 1.25, 1.5 and 2, /manifest-play.html?play=0&region=0&mark=point (or mark=line2d): click the CSS pixel
 # holding a drawn dot / line pixel -> __manifestPlay.clicks.at(-1).hit.drawItemId 1879048209;
 # a CSS pixel holding none of them (beside it, or between dots) -> null.
 ```
@@ -3329,7 +3330,7 @@ its 60 pixels; the raw line 656 undrawn pixels); with the cell candidate disable
 (every hairline cell check and D2); with the cell widening every pipeline — D1 fails (17 of 17
 edge cells pick the fill).
 
-**Ticket.** ENC-1859 (done). (6) ENC-1887. Hover / snap tolerance: none (not decided).
+**Ticket.** ENC-1859 (done). (6) ENC-1887 (done). Hover / snap tolerance: none (not decided).
 
 **Verified at** `aabf3cf` + the ENC-1859 branch, 2026-12-02 — the native test on Vulkan / NVIDIA
 GeForce RTX 3070 Ti and on lavapipe; in Chrome 158 on nvidia / ampere
@@ -3341,7 +3342,8 @@ The same run with `origin/main`'s wasm and `EngineHost.ts`: 3 of 20 dots and 0 o
 hit, and 19 (DPR 1) / 15 (DPR 2) empty cells between dots hit. At DPR 1.25 (1603 × 889): every
 dot and line cell hits; for the empty cells see item (6). Re-run on the final branch, after the
 independent review's fixes (single-rectangle readback, exact `pointerCell`, the clamp): the
-counts above unchanged at DPR 1 and 2.
+counts above unchanged at DPR 1 and 2. Item 6's retirement verified at `a46ebc9` + the ENC-1887
+branch, 2026-12-02, in Chrome 158 on nvidia / ampere at DPR 1.25 and 1.5 (the counts in item 6).
 
 ---
 
